@@ -9,6 +9,12 @@ from .models import Choice, WorldConfig, WorldState
 from .presets import DEFAULT_PRESET, PRESETS, Preset
 
 CHAPTER_WORDS = {"short": 500, "medium": 1000, "long": 2000}
+# Models keep to a number of scenes and paragraphs far better than to a word count.
+CHAPTER_SHAPE = {
+    "short": "one short scene of 4 to 6 paragraphs",
+    "medium": "one scene of 8 to 11 paragraphs",
+    "long": "two scenes, 16 to 22 paragraphs in all",
+}
 CHOICE_COUNT = 3
 
 MATURITY = {
@@ -81,7 +87,8 @@ def chapter_messages(
     )
     task.append(
         "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
-        f"Then write about {target_words(chapter_length):,} words of prose and stop."
+        f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
+        f"{target_words(chapter_length):,} words, and stop. Keep to this length even if earlier chapters were longer."
     )
 
     choice = readers_choice(state)
