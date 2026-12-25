@@ -57,7 +57,7 @@ The web app opens at `http://localhost:8001`. New installs use **Ollama for loca
 2. Open **Settings → Story generation**, select Ollama, and click **Check connection**. Choose an installed model and save.
 3. Open **Library → New world**. Add a title and premise, then begin the story.
 
-Already running LM Studio, vLLM, llama.cpp, or NInfer? Choose **Local OpenAI-compatible server**, enter its loopback URL (including `/v1`), and check the connection. Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Hardware, electricity, and model licenses are still your responsibility.
+Already running LM Studio, vLLM, llama.cpp, or NInfer? Choose **Local OpenAI-compatible server**, enter its address (including `/v1`), and check the connection. The server can be on this computer or another one on your network, such as `http://192.168.1.20:1234/v1`. Set **Context size** to the size your server was started with (Ollama is given the size you choose). The app uses it to decide how much of the story to send. Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Hardware, electricity, and model licenses are still your responsibility.
 
 For hosted generation, [Gemini](https://ai.google.dev/gemini-api/docs/pricing) and [Groq](https://console.groq.com/docs/rate-limits) offer quota-limited free tiers that require keys. OpenRouter also offers a free models router. Paid providers are optional and labeled in Settings. Generation stays on your selected provider, even when another key is saved. For free illustrations, choose **AI Horde** with a free account key. Community queues can be slow; requests time out after five minutes. Prompts go to volunteer workers. Anonymous keys are not supported because anonymous images are shared with a dataset.
 
@@ -89,11 +89,11 @@ Click "New world" to set a title, premise, story tone, art style, audience, and 
 
 ### 4. Reading & Making Choices
 
-The reader shows chapter text, choices when enabled, and an illustration when one has been generated. Chapter navigation, lore, and reading appearance are available beside the story.
+A new chapter appears in the reader while the model writes it. You can read along, open another chapter, or stop it, and a stopped chapter is not saved. The reader also shows choices when enabled and an illustration when one has been generated. Chapter navigation, lore, and reading appearance are available beside the story.
 
 ![Clean reading interface](screenshots/reading-mode.jpg)
 
-At key moments in the story, you'll be presented with choices that influence how the narrative unfolds. Select an option to guide the direction of the next chapter.
+At key moments in the story, you'll be presented with choices that influence how the narrative unfolds. Select an option to guide the direction of the next chapter, or let the app pick one for you.
 
 You can change the latest chapter's choice until you generate the next chapter. Earlier chapters keep their established choices.
 
@@ -103,11 +103,11 @@ You can change the latest chapter's choice until you generate the next chapter. 
 
 ## Features
 
-- **Persistent Memory** - Stories remember characters and locations across chapters (entity graph tracks continuity)
+- **Persistent Memory** - Each new chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now
 - **Multi-Provider Support** - Use Ollama or a local OpenAI-compatible server, or choose a hosted text and image provider in Settings
 - **Visual Styles** - 8 illustration styles from storybook ink to pixel art to oil paintings
 - **Genre Presets** - 12 narrative presets tuned for different story types (fantasy, mystery, sci-fi, horror, etc.)
-- **Real-Time Progress** - Server-Sent Events with status polling to recover from a dropped connection
+- **Live Writing** - Read a chapter while it is written and stop it at any point, with status polling to recover from a dropped connection
 - **Choice System** - Choose the next chapter's direction, with changes allowed while it is still the latest chapter
 - **Image Caching** - Avoids redundant API calls by hashing prompts
 - **Random Worlds** - Generator creates unique world combinations with pre-built lore
@@ -139,6 +139,8 @@ result = provider.generate(
 print(result.content)
 ```
 
+`generate()` also takes `on_text`, a function that receives the reply so far while the model writes, and `schema`, a JSON schema for the reply.
+
 Now I can A/B test providers side-by-side or switch when one goes down. Currently supports: Ollama, local OpenAI-compatible servers, OpenAI, Groq, Together AI, Hugging Face, OpenRouter, and Gemini.
 
 Same pattern for image providers (ComfyUI, AI Horde, OpenAI, Replicate, Hugging Face, Pollinations, and fal.ai).
@@ -159,19 +161,19 @@ worlds/<slug>/
     └── index.html       # Static HTML export (via build command)
 ```
 
-Entity extraction happens automatically via structured JSON in chapter metadata:
+Every chapter takes two requests. The first asks for prose only, so the model can concentrate on the story and the reader can follow along. The second reads the finished chapter and takes notes as JSON:
 
-```html
-<!-- {
-  "scene_prompt": "...",
-  "characters_in_scene": ["char-001"],
-  "new_characters": [{"id": "char-002", "name": "...", "description": "..."}],
-  "new_locations": [...],
-  "summary": "..."
-} -->
+```json
+{
+  "summary": "...",
+  "characters": [{"name": "...", "description": "...", "status": "..."}],
+  "locations": [{"name": "...", "description": "..."}],
+  "image_prompt": "...",
+  "choices": [{"text": "...", "description": "..."}]
+}
 ```
 
-New entities get registered into `WorldState` during generation, building a persistent knowledge graph. This is how the system remembers that "Lyra" is a character and "Thornhaven" is a location across chapters.
+The server is asked to enforce that shape where it supports JSON schemas. If the notes fail twice, the chapter is still saved and the reader shows a warning. Characters and places are merged into `WorldState` by name. A character's `status` (where they are and what is true for them now) is replaced after each chapter they appear in.
 
 ### Real-Time Progress Streaming
 
@@ -180,8 +182,9 @@ Chapter generation uses Server-Sent Events for live progress updates, with statu
 | Request | Response |
 | --- | --- |
 | `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job |
-| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` carries stage, percent, and message; `complete` carries the chapter; `error` carries `{"error":"..."}` |
-| `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, or `error`) plus progress, chapter, and error fields |
+| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"..."}`; `stopped` means it was stopped before it was saved |
+| `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, `stopped`, or `error`) plus progress, chapter, and error fields |
+| `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Stops the job. Once the chapter is saved, this skips its illustration |
 
 Listen with `addEventListener("progress", ...)` and `addEventListener("complete", ...)`, rather than `onmessage`, because the stream uses named events. The React [useEventStream hook](frontend/src/hooks/useEventStream.ts) handles terminal events and status recovery.
 
@@ -189,16 +192,21 @@ The backend emits structured events during generation. Reconnecting readers rece
 
 ### Memory System (NovelAI-Inspired)
 
-Context is built via layered injection:
+You write these, and every chapter gets them:
 
-1. **Memory** (always included) - World lore, background, key facts
-2. **Author's Note** (inserted at strategic point) - Style guidance, tone directives
+1. **Memory** - World lore, background, key facts
+2. **Author's Note** - Style guidance, placed after the story so far
 3. **World Instructions** - Custom world-specific rules
-4. **Preset System Directive** - Genre-specific generation guidance
-5. **Chapter History** - Recent chapter summaries for continuity
-6. **Entity Context** - Active characters and locations in scene
+4. **Preset** - Genre-specific guidance
 
-This gives you control over different "levels" of context like NovelAI's lorebooks, but simpler.
+The app adds as much of the story as fits the model's context size, in this order:
+
+1. The people and places so far, with each character's current status
+2. The latest chapters in full, up to three
+3. Summaries of earlier chapters, starting with the three most recent and the ones related to what comes next. A chapter whose summary does not fit is listed by title
+4. Up to five passages from earlier chapters that share the most distinctive words with the last chapter and the reader's choice
+
+The search in steps 3 and 4 runs on your computer without an embedding model.
 
 ---
 
@@ -320,7 +328,7 @@ Local writing needs no cloud key. For optional hosted services, add a key under 
 
 If your local OpenAI-compatible server requires a key, save it under Connections or set `LOCAL_API_KEY`. Environment keys take precedence over saved keys for both connection checks and generation.
 
-Existing world and model settings are preserved. To have an older world follow current app defaults, open **Edit world → Additional details** and clear its model overrides. Saved model IDs must match the provider selected in Settings. Retired Gemini models produce an actionable error instead of silently changing the story's model.
+Worlds use the model chosen in Settings. To give one world its own model, open **Edit world → Additional details**. That override is only used while its provider is the one selected in Settings, so switching providers never sends a model name to the wrong service. Retired Gemini models produce an actionable error instead of silently changing the story's model.
 
 ### Security Notes
 
@@ -330,7 +338,7 @@ Some basic protections in place:
 - Slug validation prevents path traversal attacks (`../../../etc/passwd` won't work)
 - The shared URL image downloader limits downloads to 50 MB with a 30-second request timeout; other image paths have provider-specific limits
 - HTML output is escaped to prevent XSS
-- CORS is locked to localhost origins
+- CORS is locked to localhost origins, and changes requested by other websites are refused
 - Settings saves attempt owner-only file permissions (`600`); protection depends on the operating system and filesystem
 
 Good enough for a local tool, not production-ready.
@@ -342,7 +350,8 @@ Good enough for a local tool, not production-ready.
 ### Current Limitations
 
 - The local API runs one mutation per world at a time. Run a single server process; CLI writes and multiple server processes do not share this guard.
-- Entity extraction relies on LLM structured output—can be flaky with smaller models
+- Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
+- Chapter length is a target. A 31B local model wrote about 1.6 times the chosen length in testing
 - Image generation time depends on the model, hardware, and service queue; AI Horde and ComfyUI jobs time out after five minutes.
 - No built-in story branching visualization (choice tree)
 - Reroll, deletion, and choice changes are limited to the latest chapter so later chapters retain their established history.
@@ -351,7 +360,7 @@ Good enough for a local tool, not production-ready.
 ### Future Ideas
 
 - WebSocket support for collaborative story editing
-- RAG-style long-term memory (vector DB for searching chapter history)
+- Search the story by meaning (it matches on words now)
 - Character portrait generation with consistent face models (LoRA fine-tuning?)
 - Export to EPUB/PDF with embedded images
 - Story branching visualization (interactive choice tree)
