@@ -85,7 +85,9 @@ async def run_chapter_job(
                 return
 
         live = _LiveText()
-        writing = in_thread(write_chapter, cfg, state, chapter_length=request.chapter_length, on_text=live.update)
+        writing = in_thread(
+            write_chapter, dirs["base"], cfg, state, chapter_length=request.chapter_length, on_text=live.update
+        )
         draft = await _report(queue, writing, partial(_writing_progress, live, target_words(request.chapter_length)))
 
         warnings = []

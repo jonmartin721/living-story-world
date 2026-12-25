@@ -50,7 +50,7 @@ def section(heading: str, body: Optional[str]) -> str:
     return f"## {heading}\n{body.strip()}\n\n" if body and body.strip() else ""
 
 
-def _readers_choice(state: WorldState) -> Optional[Choice]:
+def readers_choice(state: WorldState) -> Optional[Choice]:
     if not state.chapters:
         return None
     latest = state.chapters[-1]
@@ -84,7 +84,7 @@ def chapter_messages(
         f"Then write about {target_words(chapter_length):,} words of prose and stop."
     )
 
-    choice = _readers_choice(state)
+    choice = readers_choice(state)
     decision = None
     if choice:
         decision = f"{choice.text}\n{choice.description or ''}".strip()

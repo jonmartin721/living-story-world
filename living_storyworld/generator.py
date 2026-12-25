@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import remember
+from .memory import remember, story_so_far, without_comments
 from .models import (
     Chapter,
     ChapterNotes,
@@ -18,7 +18,7 @@ from .models import (
     WorldConfig,
     WorldState,
 )
-from .prompts import chapter_messages, notes_messages, notes_schema, preset_for
+from .prompts import chapter_messages, notes_messages, notes_schema, preset_for, readers_choice, target_words
 from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS, default_model
 from .providers.text import Messages, TextGenerationResult
@@ -26,6 +26,10 @@ from .settings import get_api_key_for_provider, load_user_settings
 from .storage import write_text
 
 logger = logging.getLogger(__name__)
+
+# Hosted models take far more than this. It bounds the cost of a long story.
+HOSTED_CONTEXT_TOKENS = 32_768
+CHARACTERS_PER_TOKEN = 3.6
 
 OnText = Callable[[str], None]
 T = TypeVar("T")
@@ -108,7 +112,21 @@ def ask_for_json(
     raise LivingStoryworldError("The model did not reply in the format the app needs")
 
 
+def _story_budget(settings, chapter_length: str, prompt: Messages) -> int:
+    """How many characters of the story so far fit next to the rest of the prompt and the reply."""
+    if settings.text_provider in {"local", "ollama"}:
+        context = settings.local_context_tokens
+        reasoning = 0 if settings.local_reasoning_effort == "none" else context // 4
+    else:
+        context, reasoning = HOSTED_CONTEXT_TOKENS, 0
+    # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
+    reply = min(int(target_words(chapter_length) * 2.5), context // 2)
+    room = (context - reply - reasoning) * CHARACTERS_PER_TOKEN
+    return max(0, int(room) - sum(len(message["content"]) for message in prompt))
+
+
 def write_chapter(
+    base_dir: Path,
     cfg: WorldConfig,
     state: WorldState,
     *,
@@ -117,14 +135,15 @@ def write_chapter(
     on_text: Optional[OnText] = None,
 ) -> GeneratedChapterDraft:
     """Write the next chapter's prose."""
-    messages = chapter_messages(
-        cfg,
-        state,
-        _story_so_far(state),
-        chapter_length,
-        focus,
-        load_user_settings().global_instructions,
-    )
+    settings = load_user_settings()
+
+    def prompt(story: str) -> Messages:
+        return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions)
+
+    choice = readers_choice(state)
+    wanted = "\n".join(filter(None, [focus, choice and choice.text, choice and choice.description]))
+    budget = _story_budget(settings, chapter_length, prompt(""))
+    messages = prompt(story_so_far(state, base_dir / "chapters", wanted, budget))
     result = ask(messages, preset_for(cfg).temperature, cfg, on_text=on_text)
     title, markdown = _tidy_chapter(result.content, state.next_chapter)
     return GeneratedChapterDraft(markdown=markdown, title=title, text_model_used=result.model)
@@ -176,7 +195,7 @@ def _entries(value, required: str) -> list[dict[str, str]]:
 
 def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     """Return the chapter's title and its Markdown, starting with the title as a heading."""
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip()
+    text = without_comments(text).strip()
     fence = re.fullmatch(r"```\w*\n(.*?)\n?```", text, flags=re.DOTALL)
     text = fence.group(1).strip() if fence else text
     first, _, rest = text.partition("\n")
@@ -186,13 +205,6 @@ def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     title = (heading.group(1) or heading.group(2)).strip("*_ ")
     title = re.sub(r"^chapter\s+\w+\s*[:.–—-]\s*", "", title, flags=re.IGNORECASE)
     return title, f"# {title}\n\n{rest.strip()}"
-
-
-def _story_so_far(state: WorldState) -> str:
-    parts = []
-    for chapter in state.chapters[-4:]:
-        parts.append(f"Chapter {chapter.number}: {chapter.title}\n{chapter.ai_summary or chapter.summary or ''}")
-    return "## Story so far\n" + "\n\n".join(parts) + "\n\n" if parts else ""
 
 
 def persist_generated_chapter(
@@ -241,7 +253,7 @@ def generate_chapter(
     chapter_length: str = "medium",
     focus: Optional[str] = None,
 ) -> Chapter:
-    draft = write_chapter(cfg, state, chapter_length=chapter_length, focus=focus)
+    draft = write_chapter(base_dir, cfg, state, chapter_length=chapter_length, focus=focus)
     try:
         notes = take_notes(cfg, state, draft.markdown)
     except LivingStoryworldError as exc:

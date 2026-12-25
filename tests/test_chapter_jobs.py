@@ -23,7 +23,7 @@ async def _run_reroll(cfg, state, base, *, target=None, failing_save=False):
     save_world(cfg.slug, cfg, state)
     observed = []
 
-    def draft(config, context, **kwargs):
+    def draft(base_dir, config, context, **kwargs):
         observed.append(context.to_dict())
         return GeneratedChapterDraft(markdown="# New\nNew story", title="New")
 
@@ -202,7 +202,7 @@ async def test_progress_follows_the_words_written(stored_world):
     cfg, _, _ = stored_world
     queue = asyncio.Queue()
 
-    def write(cfg, state, *, chapter_length, on_text):
+    def write(base_dir, cfg, state, *, chapter_length, on_text):
         for text in ("", "word " * 250, "word " * 600):
             on_text(text)
             time.sleep(0.25)

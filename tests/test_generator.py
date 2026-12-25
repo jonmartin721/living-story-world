@@ -1,6 +1,7 @@
 """Chapter writing: what the model is asked, how its replies are read and what is saved."""
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -113,7 +114,7 @@ class TestWriteChapter:
     def test_returns_the_prose_and_its_title(self, model):
         model.replies = ["# The Lantern\n\nBryn climbed the pier."]
         seen = []
-        draft = write_chapter(world(), WorldState(), on_text=seen.append)
+        draft = write_chapter(Path("unused"), world(), WorldState(), on_text=seen.append)
         assert (draft.title, draft.markdown) == ("The Lantern", "# The Lantern\n\nBryn climbed the pier.")
         assert draft.text_model_used == "story-model"
         assert model.requests[0]["on_text"] == seen.append
@@ -132,7 +133,7 @@ class TestWriteChapter:
     )
     def test_tidies_what_models_put_around_a_chapter(self, model, reply, title, markdown):
         model.replies = [reply]
-        draft = write_chapter(world(), WorldState())
+        draft = write_chapter(Path("unused"), world(), WorldState())
         assert (draft.title, draft.markdown) == (title, markdown)
 
 
@@ -181,7 +182,7 @@ class TestAsk:
     def test_errors_are_written_for_the_reader(self, model):
         model.replies = [KeyError("choices")]
         with pytest.raises(LivingStoryworldError) as error:
-            write_chapter(world(), WorldState())
+            write_chapter(Path("unused"), world(), WorldState())
         assert error.value.user_message == "Unexpected error with Local OpenAI-compatible server"
 
     def test_stopping_is_not_an_error(self, model):
@@ -194,7 +195,7 @@ class TestAsk:
         monkeypatch.delenv("GROQ_API_KEY", raising=False)
         monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="groq"))
         with pytest.raises(LivingStoryworldError, match="Groq API key not found. Add it in Settings"):
-            write_chapter(world(), WorldState())
+            write_chapter(Path("unused"), world(), WorldState())
 
 
 class TestModelChoice:
