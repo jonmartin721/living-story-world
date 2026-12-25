@@ -89,8 +89,9 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
 
-    # Suppress httpx INFO logs to reduce noise during API calls
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # Both log every request they send
+    for client in ("httpx", "httpx2"):
+        logging.getLogger(client).setLevel(logging.WARNING)
 
     settings = load_user_settings()
 
