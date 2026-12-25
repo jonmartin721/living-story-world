@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Worlds follow the model in Settings unless you give them their own, and a world's own model is only used with providers that offer it
 - The app stays on the provider you chose. It used to switch to another one with a saved key when a request failed
 
+### Removed
+- The terminal UI and its `play` command. `python -m living_storyworld` now opens the web app
+
 ### Fixed
 - A failed illustration no longer loses the finished chapter
 - Errors show the cause, such as a rejected key or a model server that isn't running

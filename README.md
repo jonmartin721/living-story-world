@@ -111,7 +111,7 @@ You can change the latest chapter's choice until you generate the next chapter. 
 - **Choice System** - Choose the next chapter's direction, with changes allowed while it is still the latest chapter
 - **Image Caching** - Avoids redundant API calls by hashing prompts
 - **Random Worlds** - Generator creates unique world combinations with pre-built lore
-- **Web + TUI + CLI** - Three interfaces (browser, terminal UI, command-line)
+- **Web + Desktop + CLI** - Three interfaces (browser, desktop window, command-line)
 
 ---
 
@@ -220,9 +220,9 @@ Simpler server implementation and automatic reconnect handling. Generation is un
 
 JSON persistence keeps the project dependency-light and makes the world files human-readable. For a narrative tool, being able to `cat world.json` and see your entity graph is genuinely useful for debugging. Also avoids the overhead of an ORM for what's essentially a document store.
 
-### Why FastAPI + Textual + PyWebView?
+### Why FastAPI + PyWebView?
 
-I wanted to build three interfaces (CLI, TUI, web) from one backend. FastAPI's async support made SSE easy, Textual handles the terminal UI, and PyWebView wraps the web interface for a "desktop app" feel without Electron bloat.
+I wanted to build three interfaces (web, desktop, CLI) from one backend. FastAPI's async support made SSE easy, and PyWebView wraps the web interface for a "desktop app" feel without Electron bloat.
 
 ### Why multiple providers instead of just OpenAI?
 
@@ -301,8 +301,8 @@ python3 -m living_storyworld.cli setup
 # Launch web interface
 python3 -m living_storyworld.cli web --no-browser --port 8001
 
-# Interactive TUI (terminal interface)
-python3 -m living_storyworld.cli play
+# Launch the desktop app
+python3 -m living_storyworld.cli desktop
 ```
 
 ## Frontend Development

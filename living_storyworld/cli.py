@@ -5,6 +5,7 @@ import dataclasses
 import html as html_lib
 import os
 import random
+import sys
 from getpass import getpass
 from typing import Optional
 
@@ -21,7 +22,6 @@ from .settings import (
     save_user_settings,
 )
 from .storage import WORLDS_DIR, get_current_world, set_current_world, slugify
-from .tui import run_tui
 from .world import init_world, load_world, save_world, tick_world
 
 
@@ -243,7 +243,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
 def main(argv: Optional[list[str]] = None) -> None:
     p = argparse.ArgumentParser(
         prog="story",
-        description="Living Storyworld CLI (no-args opens the interactive UI)",
+        description="Living Storyworld CLI (opens the web app when no command is given)",
     )
     sub = p.add_subparsers(dest="cmd", required=False)
 
@@ -353,13 +353,6 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp.set_defaults(func=_web)
 
-    sp = sub.add_parser("play", help="Launch the interactive terminal UI")
-
-    def _play(_: argparse.Namespace) -> None:
-        run_tui()
-
-    sp.set_defaults(func=_play)
-
     sp = sub.add_parser("desktop", help="Launch the desktop application")
     sp.add_argument(
         "--port",
@@ -375,11 +368,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp.set_defaults(func=_desktop)
 
-    args = p.parse_args(argv)
-    if not args.cmd:
-        # No subcommand provided: launch TUI by default
-        run_tui()
-        return
+    args = p.parse_args((sys.argv[1:] if argv is None else argv) or ["web"])
     try:
         args.func(args)
     except LivingStoryworldError as exc:

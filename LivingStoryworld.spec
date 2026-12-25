@@ -18,8 +18,6 @@ hiddenimports = [
     'living_storyworld.presets',
     'living_storyworld.settings',
     'living_storyworld.image',
-    'living_storyworld.wizard',
-    'living_storyworld.tui',
     'living_storyworld.exceptions',
     'living_storyworld.api',
     'living_storyworld.api.worlds',

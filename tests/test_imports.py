@@ -68,16 +68,6 @@ class TestCoreModules:
         import living_storyworld.image
         assert living_storyworld.image is not None
 
-    def test_wizard_module(self):
-        """Test wizard module can be imported."""
-        import living_storyworld.wizard
-        assert living_storyworld.wizard is not None
-
-    def test_tui_module(self):
-        """Test TUI module can be imported."""
-        import living_storyworld.tui
-        assert living_storyworld.tui is not None
-
 
 class TestAPIModules:
     """Test that all API modules can be imported."""
@@ -186,11 +176,6 @@ class TestRequiredPackages:
         """Test Rich is available."""
         import rich
         assert rich is not None
-
-    def test_textual_available(self):
-        """Test Textual is available."""
-        import textual
-        assert textual is not None
 
     def test_webview_available(self):
         """Test PyWebView is available."""
