@@ -238,9 +238,8 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
 
     # Handle OpenAI SDK errors
     try:
-        from openai import APIConnectionError
+        from openai import APIConnectionError, APITimeoutError
         from openai import APIError as OpenAIAPIError
-        from openai import APITimeoutError
         from openai import AuthenticationError as OpenAIAuthError
         from openai import RateLimitError as OpenAIRateLimit
 

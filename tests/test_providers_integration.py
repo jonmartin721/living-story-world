@@ -2,9 +2,8 @@
 
 import os
 import sys
-import types
 from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -26,7 +25,6 @@ from living_storyworld.providers.text import (
     TogetherAIProvider,
     get_text_provider,
 )
-
 
 # ============================================================================
 # Text Provider Core Tests
@@ -391,7 +389,6 @@ class TestProviderErrorHandling:
         provider = OpenAIProvider(api_key="sk-test")
 
         # Patch at import level to simulate missing SDK
-        import sys
         with patch.dict(sys.modules, {"openai": None}):
             with pytest.raises(RuntimeError, match="OpenAI SDK not installed"):
                 provider.generate([{"role": "user", "content": "test"}])

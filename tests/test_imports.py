@@ -223,13 +223,13 @@ class TestProviderClasses:
     def test_text_provider_classes_available(self):
         """Test all text provider classes exist."""
         from living_storyworld.providers.text import (
-            TextProvider,
-            OpenAIProvider,
+            GeminiProvider,
             GroqProvider,
-            TogetherAIProvider,
             HuggingFaceProvider,
+            OpenAIProvider,
             OpenRouterProvider,
-            GeminiProvider
+            TextProvider,
+            TogetherAIProvider,
         )
         assert TextProvider is not None
         assert OpenAIProvider is not None
@@ -242,11 +242,11 @@ class TestProviderClasses:
     def test_image_provider_classes_available(self):
         """Test all image provider classes exist."""
         from living_storyworld.providers.image import (
-            ImageProvider,
-            ReplicateProvider,
+            FalAIProvider,
             HuggingFaceImageProvider,
+            ImageProvider,
             PollinationsProvider,
-            FalAIProvider
+            ReplicateProvider,
         )
         assert ImageProvider is not None
         assert ReplicateProvider is not None

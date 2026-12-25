@@ -1,18 +1,20 @@
 """Tests for API error handling and user-friendly error messages."""
 
+from unittest.mock import Mock, patch
+
 import httpx
 import pytest
-from unittest.mock import Mock, patch
+
 from living_storyworld.exceptions import (
-    RateLimitError,
     AuthenticationError,
-    QuotaExceededError,
     ContentPolicyError,
+    InvalidModelError,
+    NetworkError,
+    QuotaExceededError,
+    RateLimitError,
     ServerError,
     TimeoutError,
-    NetworkError,
-    InvalidModelError,
-    handle_api_error
+    handle_api_error,
 )
 
 
@@ -222,8 +224,8 @@ class TestProviderErrorPropagation:
 
     def test_openai_provider_invalid_model(self):
         """Test OpenAI provider handles invalid model."""
-        from living_storyworld.providers.text import OpenAIProvider
         from living_storyworld.exceptions import InvalidModelError
+        from living_storyworld.providers.text import OpenAIProvider
 
         with patch.dict('os.environ', {'OPENAI_API_KEY': 'test-key'}):
             provider = OpenAIProvider()
@@ -237,10 +239,12 @@ class TestProviderErrorPropagation:
     @patch('requests.get')
     def test_pollinations_provider_network_error(self, mock_get):
         """Test Pollinations provider handles network errors."""
-        from living_storyworld.providers.image import PollinationsProvider
-        from living_storyworld.exceptions import NetworkError
         from pathlib import Path
+
         import requests
+
+        from living_storyworld.exceptions import NetworkError
+        from living_storyworld.providers.image import PollinationsProvider
 
         provider = PollinationsProvider(api_key="test-pollinations")
 
@@ -256,10 +260,12 @@ class TestProviderErrorPropagation:
     @patch('requests.get')
     def test_pollinations_provider_timeout(self, mock_get):
         """Test Pollinations provider handles timeouts."""
-        from living_storyworld.providers.image import PollinationsProvider
-        from living_storyworld.exceptions import TimeoutError as LSTimeoutError
         from pathlib import Path
+
         import requests
+
+        from living_storyworld.exceptions import TimeoutError as LSTimeoutError
+        from living_storyworld.providers.image import PollinationsProvider
 
         provider = PollinationsProvider(api_key="test-pollinations")
 

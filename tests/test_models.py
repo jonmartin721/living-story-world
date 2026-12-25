@@ -1,7 +1,6 @@
 from dataclasses import asdict
-from living_storyworld.models import (
-    Character, Location, Item, Choice, Chapter, WorldState, WorldConfig
-)
+
+from living_storyworld.models import Chapter, Character, Choice, Item, Location, WorldConfig, WorldState
 from living_storyworld.world import _deserialize_world_state
 
 
