@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App";
 import { api } from "./api/client";
 import { useEventStream } from "./hooks/useEventStream";
@@ -9,6 +9,7 @@ vi.mock("./api/client", () => ({
       .fn()
       .mockResolvedValue({ text: {}, image: {}, reviewed_on: "2026-09-21" }),
     startChapterGeneration: vi.fn(),
+    stopChapterJob: vi.fn(),
     selectChoice: vi.fn(),
     getCurrentChapterJob: vi.fn().mockResolvedValue(null),
     listWorlds: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock("./hooks/useEventStream", () => ({
   useEventStream: vi.fn(() => ({
     status: "idle",
     progress: null,
+    draft: "",
     error: null,
   })),
 }));
@@ -116,6 +118,7 @@ it.each(["idle", "discovered", "restored"])(
             job_id: "saved-job",
             status: "running",
             progress: null,
+            text: "",
             chapter: null,
             error: null,
           }
@@ -214,8 +217,99 @@ it("starts the next chapter with the reader's generation options", async () => {
       no_images: true,
     }),
   );
-  expect(await screen.findByRole("button", { name: /Writing/ })).toBeDisabled();
+  expect(
+    await screen.findByRole("region", { name: "Writing the next chapter" }),
+  ).toBeInTheDocument();
   expect(sessionStorage.getItem("activeChapterJob")).toContain("next-job");
+});
+
+describe("a chapter being written", () => {
+  const stream = (stage: "text" | "image", draft: string) =>
+    vi.mocked(useEventStream).mockImplementation((path) => ({
+      status: path ? "streaming" : "idle",
+      progress: path
+        ? { stage, percent: 40, message: "312 words", number: 2 }
+        : null,
+      draft: path ? draft : "",
+      error: null,
+    }));
+  const start = async () => {
+    window.scrollTo = vi.fn();
+    vi.mocked(api.startChapterGeneration).mockResolvedValue({ job_id: "job" });
+    render(<App />);
+    await screen.findByText("Only the Harbor story.");
+    fireEvent.click(screen.getByRole("button", { name: /Continue story/ }));
+  };
+  const finish = () => vi.mocked(useEventStream).mock.lastCall![1]!;
+  afterEach(() =>
+    vi.mocked(useEventStream).mockImplementation(() => ({
+      status: "idle",
+      progress: null,
+      draft: "",
+      error: null,
+    })),
+  );
+
+  it("appears in the reader and leaves the saved chapters within reach", async () => {
+    stream("text", "# Chapter 2: The Lantern\n\nBryn climbed the pier.");
+    await start();
+    expect(
+      await screen.findByRole("heading", { name: "The Lantern", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Bryn climbed the pier.")).toBeInTheDocument();
+    expect(screen.getByText("312 words")).toBeInTheDocument();
+    expect(screen.queryByText(/Continue story|min read/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Opening/ }));
+    expect(screen.getByText("Only the Harbor story.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Read along" }));
+    expect(screen.getByText("Bryn climbed the pier.")).toBeInTheDocument();
+  });
+
+  it("can be stopped", async () => {
+    stream("text", "# The Lantern\n\nBryn climbed.");
+    vi.mocked(api.stopChapterJob).mockResolvedValue({ message: "Stopping" });
+    await start();
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job");
+    expect(
+      await screen.findByRole("button", { name: "Stopping…" }),
+    ).toBeDisabled();
+    act(() => finish().onStopped!());
+    expect(await screen.findByText("Only the Harbor story.")).toBeVisible();
+    expect(screen.getByText(/not saved/)).toBeInTheDocument();
+  });
+
+  it("gives way to the saved chapter and keeps its warning", async () => {
+    stream("image", "# The Lantern\n\nBryn climbed.");
+    await start();
+    expect(
+      await screen.findByRole("button", { name: "Skip illustration" }),
+    ).toBeInTheDocument();
+    const chapter = {
+      number: 2,
+      title: "The Lantern",
+      filename: "chapter-0002.md",
+      characters_in_scene: [],
+      choices: [],
+    };
+    const getWorld = vi.mocked(api.getWorld).getMockImplementation()!;
+    vi.mocked(api.getWorld).mockImplementation(async (slug) => {
+      const detail = await getWorld(slug);
+      return { ...detail, chapters: [...detail.chapters, chapter] };
+    });
+    vi.mocked(api.getChapterContent).mockResolvedValue({
+      content: "# The Lantern\n\nBryn climbed, saved.",
+    });
+    await act(async () =>
+      finish().onComplete!({ ...chapter, warning: "Its illustration failed." }),
+    );
+    expect(screen.getByText("Bryn climbed, saved.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Its illustration failed.",
+    );
+    expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled();
+  });
 });
 
 it("waits for a choice before continuing the story", async () => {

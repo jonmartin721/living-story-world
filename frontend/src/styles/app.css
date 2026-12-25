@@ -293,6 +293,11 @@ p {
 .chapter-link[aria-current="page"] .chapter-link__number {
   color: inherit;
 }
+.chapter-link__note {
+  display: block;
+  color: var(--muted);
+  font: 0.75rem/1.6 var(--sans);
+}
 .world-details {
   margin: auto 26px 0;
   padding: 28px 0 20px;
@@ -583,6 +588,8 @@ p {
   padding: 18px 0 0;
 }
 .progress-card {
+  position: sticky;
+  bottom: 16px;
   margin: 24px 0 0;
   max-width: 540px;
   background: var(--surface);
@@ -617,8 +624,17 @@ p {
 .progress-card progress::-moz-progress-bar {
   background: var(--accent);
 }
+.progress-card__status,
+.progress-card__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
 .progress-card p {
   color: var(--muted);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 .lore-rail {
   border-left: 1px solid var(--line);
@@ -816,6 +832,9 @@ textarea {
 .lore-content p {
   font-size: 0.88rem;
   color: var(--muted);
+}
+.lore-content .lore-status {
+  color: var(--text);
 }
 .lore-intro {
   font: 1.15rem/1.65 var(--serif) !important;

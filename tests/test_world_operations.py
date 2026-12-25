@@ -1,4 +1,5 @@
 import asyncio
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -128,6 +129,37 @@ async def test_job_can_be_reconnected_and_read_by_multiple_clients(stored_world)
         assert len(events) == 1 and '"title": "Saved"' in events[0]
     assert (await chapters.chapter_job_status(cfg.slug, job.job_id))["status"] == "complete"
     assert await chapters.current_chapter_job(cfg.slug) is None
+
+
+@pytest.mark.asyncio
+async def test_readers_get_the_text_as_it_grows_and_can_join_late(stored_world):
+    from living_storyworld.api.chapter_progress import ChapterProgress
+
+    cfg, _, _ = stored_world
+    job = ChapterProgress(cfg.slug, "live")
+    chapters.active_jobs[job.job_id] = job
+    stream = (await chapters.stream_chapter_progress(cfg.slug, job.job_id)).body_iterator
+
+    async def write(text):
+        await job.put({"stage": "text", "percent": 10, "message": "Writing", "text": text})
+        progress = await anext(stream)
+        assert progress.startswith("event: progress") and "text" not in progress.replace('"stage": "text"', "")
+        return json.loads((await anext(stream)).split("data: ")[1])
+
+    await anext(stream)
+    assert await write("The ") == {"text": "The ", "append": True}
+    assert await write("The tide") == {"text": "tide", "append": True}
+    assert await write("A new start") == {"text": "A new start", "append": False}
+    late = (await chapters.stream_chapter_progress(cfg.slug, job.job_id)).body_iterator
+    await anext(late)
+    assert '"A new start"' in await anext(late)
+    assert (await chapters.chapter_job_status(cfg.slug, job.job_id))["text"] == "A new start"
+
+    await chapters.stop_chapter_job(cfg.slug, job.job_id)
+    assert job.stop.is_set()
+    await job.put({"stage": "stopped"})
+    assert await anext(stream) == "event: stopped\ndata: {}\n\n"
+    assert (await chapters.chapter_job_status(cfg.slug, job.job_id))["status"] == "stopped"
 
 
 @pytest.mark.asyncio

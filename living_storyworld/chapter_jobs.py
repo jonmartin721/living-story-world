@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from functools import partial
 from typing import Callable, Optional, Protocol
 
-from .exceptions import LivingStoryworldError, describe_error
+from .exceptions import GenerationStopped, LivingStoryworldError, describe_error
 from .generator import (
     find_chapter_scene_path,
     persist_generated_chapter,
@@ -18,7 +19,7 @@ from .generator import (
     write_chapter,
 )
 from .image import generate_scene_result
-from .models import Chapter, ChapterNotes, WorldState
+from .models import ChapterNotes, WorldState
 from .prompts import target_words
 from .settings import load_user_settings
 from .world import load_world, save_world
@@ -39,9 +40,14 @@ async def run_chapter_job(
     executor,
     *,
     chapter_num: Optional[int] = None,
+    stop: Optional[threading.Event] = None,
 ) -> None:
-    """Write a chapter, save it, then illustrate it. chapter_num rewrites that chapter instead."""
+    """Write a chapter, save it, then illustrate it. chapter_num rewrites that chapter instead.
+
+    Setting stop discards the chapter, or only skips its illustration once the chapter is saved.
+    """
     loop = asyncio.get_running_loop()
+    stop = stop or threading.Event()
 
     def in_thread(function, *args, **kwargs) -> asyncio.Future:
         return loop.run_in_executor(executor, partial(function, *args, **kwargs))
@@ -84,23 +90,25 @@ async def run_chapter_job(
                 )
                 return
 
-        live = _LiveText()
+        number = chapter_num or state.next_chapter
+        await queue.put({"stage": "init", "percent": 2, "message": "Starting…", "number": number})
+        live = _LiveText(stop)
         writing = in_thread(
             write_chapter, dirs["base"], cfg, state, chapter_length=request.chapter_length, on_text=live.update
         )
-        draft = await _report(queue, writing, partial(_writing_progress, live, target_words(request.chapter_length)))
+        progress = partial(_writing_progress, live, target_words(request.chapter_length))
+        draft = await _report(queue, writing, progress, stop)
 
         warnings = []
-        reading = in_thread(take_notes, cfg, state, draft.markdown)
+        reading = in_thread(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
         try:
-            notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters…"))
+            notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters…"), stop)
         except LivingStoryworldError as exc:
             logger.warning("No notes for %s: %s", job_id, exc)
             notes = ChapterNotes()
             missing = "summary, character updates or choices" if cfg.enable_choices else "summary or character updates"
             warnings.append(f"The chapter is saved, but it has no {missing}. {describe_error(exc, '')}")
 
-        number = chapter_num or state.next_chapter
         chapter = await in_thread(
             persist_generated_chapter,
             dirs["base"],
@@ -122,10 +130,23 @@ async def run_chapter_job(
         await in_thread(save_world, slug, cfg, state, dirs)
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
-            drawing = in_thread(_illustrate, dirs["base"], cfg, settings, chapter, new_version=bool(replaced))
+            drawing = in_thread(
+                generate_scene_result,
+                dirs["base"],
+                resolve_image_model(cfg, settings),
+                cfg.style_pack,
+                chapter.image_prompt,
+                chapter.number,
+                bypass_cache=bool(replaced),
+                revision=True,
+            )
             try:
-                await _report(queue, drawing, _timer("image", 92, "Drawing the illustration…"))
+                image = await _report(queue, drawing, _timer("image", 92, "Drawing the illustration…"), stop)
+                chapter.scene_filename = image.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+                chapter.image_model_used = image.model
                 await in_thread(save_world, slug, cfg, state, dirs)
+            except GenerationStopped:
+                logger.info("Illustration skipped for %s", job_id)
             except Exception as exc:
                 logger.exception("Illustration failed for %s", job_id)
                 reason = describe_error(exc, "Something went wrong while drawing it.")
@@ -136,6 +157,8 @@ async def run_chapter_job(
         if warnings:
             chapter_data["warning"] = "\n".join(warnings)
         await queue.put({"stage": "complete", "percent": 100, "message": "Chapter saved", "chapter": chapter_data})
+    except GenerationStopped:
+        await queue.put({"stage": "stopped"})
     except Exception as exc:
         logger.exception("Chapter job failed for %s", job_id)
         await queue.put(
@@ -147,28 +170,16 @@ async def run_chapter_job(
         )
 
 
-def _illustrate(base_dir, cfg, settings, chapter: Chapter, *, new_version: bool) -> None:
-    result = generate_scene_result(
-        base_dir,
-        resolve_image_model(cfg, settings),
-        cfg.style_pack,
-        chapter.image_prompt or "",
-        chapter.number,
-        "16:9",
-        new_version,
-        revision=True,
-    )
-    chapter.scene_filename = result.image_path.relative_to(base_dir / "media" / "scenes").as_posix()
-    chapter.image_model_used = result.model
-
-
 class _LiveText:
     """The reply so far, written by the model's thread and read by the job."""
 
-    def __init__(self) -> None:
+    def __init__(self, stop: threading.Event) -> None:
         self.text = ""
+        self._stop = stop
 
     def update(self, text: str) -> None:
+        if self._stop.is_set():
+            raise GenerationStopped
         self.text = text
 
 
@@ -187,10 +198,16 @@ def _timer(stage: str, percent: int, message: str) -> Callable[[int], dict]:
     return lambda seconds: {"stage": stage, "percent": percent, "message": f"{message} {seconds}s"}
 
 
-async def _report(queue: ProgressSink, work: asyncio.Future, describe: Callable[[int], dict]):
-    """Pass on describe(seconds so far) whenever it changes, until the work is done."""
+async def _report(
+    queue: ProgressSink, work: asyncio.Future, describe: Callable[[int], dict], stop: threading.Event
+):
+    """Pass on describe(seconds so far) whenever it changes, until the work is done or stopped."""
     started, latest = time.monotonic(), None
     while True:
+        if stop.is_set():
+            # A thread cannot be interrupted. It ends at its next piece of text, unwatched.
+            work.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
+            raise GenerationStopped
         done = work.done()
         update = describe(int(time.monotonic() - started))
         if update != latest:

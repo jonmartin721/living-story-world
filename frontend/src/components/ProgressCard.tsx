@@ -1,14 +1,14 @@
+import type { ReactNode } from "react";
 import type { JobProgress } from "../api/types";
 
 type Props = {
   title: string;
   progress: JobProgress | null;
-  busy: boolean;
   error?: string | null;
+  actions?: ReactNode;
 };
 
-export function ProgressCard({ title, progress, busy, error }: Props) {
-  if (!busy && !error) return null;
+export function ProgressCard({ title, progress, error, actions }: Props) {
   return (
     <section className="progress-card" aria-label={title}>
       <div className="progress-card__heading">
@@ -16,9 +16,10 @@ export function ProgressCard({ title, progress, busy, error }: Props) {
         <span>{progress?.percent ?? 0}%</span>
       </div>
       <progress max={100} value={progress?.percent ?? 0} aria-label={title} />
-      <p role="status">
-        {error ?? progress?.message ?? "Starting generation…"}
-      </p>
+      <div className="progress-card__status">
+        <p role="status">{error ?? progress?.message ?? "Starting…"}</p>
+        {actions}
+      </div>
     </section>
   );
 }

@@ -33,14 +33,17 @@ function Harness({
   label,
   onComplete,
   onError,
+  onStopped,
 }: {
   label: string;
+  onStopped?: () => void;
   onComplete?: (chapter: { title: string }) => void;
   onError?: (message: string) => void;
 }) {
   const state = useEventStream("/stream/test", {
     onComplete,
     onError,
+    onStopped,
   });
 
   return (
@@ -48,6 +51,7 @@ function Harness({
       <span>{label}</span>
       <span>{state.progress?.message ?? "idle"}</span>
       <span>{state.status}</span>
+      <p data-testid="draft">{state.draft}</p>
     </div>
   );
 }
@@ -74,6 +78,22 @@ describe("useEventStream", () => {
 
     await waitFor(() => expect(screen.getByText("Writing...")).toBeInTheDocument());
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith({ title: "Done" }));
+  });
+
+  it("collects the text of the chapter and reports a stop", async () => {
+    const onStopped = vi.fn();
+    render(<Harness label="draft" onStopped={onStopped} />);
+    const source = MockEventSource.instances[0];
+    act(() => {
+      source.emit("draft", { text: "The ", append: true });
+      source.emit("draft", { text: "tide 🌊", append: true });
+      source.emit("progress", { stage: "text", percent: 45, message: "2 words" });
+    });
+    expect(screen.getByTestId("draft")).toHaveTextContent("The tide 🌊");
+    act(() => source.emit("draft", { text: "A new start", append: false }));
+    expect(screen.getByTestId("draft")).toHaveTextContent("A new start");
+    act(() => source.emit("stopped", {}));
+    expect(onStopped).toHaveBeenCalledTimes(1);
   });
 
   it("handles reroll progress errors", async () => {

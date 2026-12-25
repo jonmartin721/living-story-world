@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import type { ChapterSummary } from "../../api/types";
+import { storyBody } from "./storyText";
 
 type ChapterReaderProps = {
   chapter: ChapterSummary | null;
@@ -10,6 +11,8 @@ type ChapterReaderProps = {
   fontSize?: string;
   choicesDisabled?: boolean;
   historical?: boolean;
+  /** The chapter is still being written. */
+  live?: boolean;
   headerActions?: ReactNode;
   footer?: ReactNode;
   emptyTitle?: string;
@@ -29,17 +32,6 @@ const fontSizes: Record<string, string> = {
   xl: "clamp(1.5rem, 1.75rem + 0.5vw, 2rem)",
 };
 
-function storyBody(content: string, title: string) {
-  const text = content.replace(/^<!--[\s\S]*?-->\s*/m, "");
-  const heading = text.match(/^# ([^\n]+)\n*/);
-  const headingTitle = heading?.[1]
-    .replace(/^Chapter\s+\d+\s*[:—-]\s*/i, "")
-    .trim();
-  return headingTitle?.toLowerCase() === title.trim().toLowerCase()
-    ? text.slice(heading![0].length)
-    : text;
-}
-
 export function ChapterReader({
   chapter,
   content,
@@ -48,6 +40,7 @@ export function ChapterReader({
   fontSize = "medium",
   choicesDisabled = false,
   historical = false,
+  live = false,
   headerActions,
   footer,
   emptyTitle,
@@ -63,7 +56,7 @@ export function ChapterReader({
               {`Chapter ${String(chapter.number).padStart(2, "0")}`}
             </span>
             <div className="reader__tools">
-              {chapter && content && (
+              {content && !live && (
                 <span className="reading-time">{minutes} min read</span>
               )}
               {headerActions}
@@ -87,7 +80,7 @@ export function ChapterReader({
             fontSize: fontSizes[fontSize] ?? fontSizes.medium,
           }}
         >
-          {content ? (
+          {content || live ? (
             <ReactMarkdown>{body}</ReactMarkdown>
           ) : (
             <p role="status" className="muted">

@@ -102,6 +102,11 @@ export const api = {
     request<ChapterJobStatus | null>(
       `/api/worlds/${slug}/chapters/jobs/current`,
     ),
+  stopChapterJob: (slug: string, jobId: string) =>
+    request<{ message: string }>(
+      `/api/worlds/${slug}/chapters/jobs/${jobId}/stop`,
+      { method: "POST" },
+    ),
   startChapterGeneration: (slug: string, input: GenerationRequest) =>
     request<{ job_id: string }>(`/api/worlds/${slug}/chapters`, {
       method: "POST",

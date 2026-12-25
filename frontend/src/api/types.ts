@@ -64,7 +64,12 @@ export type WorldDetail = {
     next_chapter: number;
     characters: Record<
       string,
-      { id: string; name: string; description?: string | null }
+      {
+        id: string;
+        name: string;
+        description?: string | null;
+        status?: string | null;
+      }
     >;
     locations: Record<
       string,
@@ -193,7 +198,8 @@ export type JobProgress = {
     | "error";
   percent: number;
   message: string;
-  job_id?: string;
+  /** The chapter being written. */
+  number?: number | null;
 };
 
 /** A saved chapter, with a warning when a later step such as its illustration failed. */
@@ -201,8 +207,9 @@ export type FinishedChapter = ChapterSummary & { warning?: string };
 
 export type ChapterJobStatus = {
   job_id: string;
-  status: "running" | "complete" | "error";
+  status: "running" | "complete" | "error" | "stopped";
   progress: JobProgress | null;
+  text: string;
   chapter: FinishedChapter | null;
   error: string | null;
 };

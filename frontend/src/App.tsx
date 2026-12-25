@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import type {
   ChapterSummary,
@@ -25,6 +25,7 @@ import {
 import { ToastShelf } from "./components/ToastShelf";
 import { ChapterTimeline } from "./features/chapters/ChapterTimeline";
 import { ChapterReader } from "./features/reader/ChapterReader";
+import { draftChapter } from "./features/reader/storyText";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
 import { WorldEditor } from "./features/worlds/WorldEditor";
 import { WorldList } from "./features/worlds/WorldList";
@@ -88,6 +89,9 @@ export function App() {
     defaultGenerationRequest,
   );
   const [activeJob, setActiveJob] = useState<JobState | null>(savedJob);
+  // Whether the reader shows the chapter being written or stays on a saved one.
+  const [followDraft, setFollowDraft] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -134,28 +138,38 @@ export function App() {
       : null,
     {
       onComplete: async (chapter) => {
-        pushToast(`${activeJob?.label ?? "Chapter job"} finished.`, "success");
-        if (activeJob?.slug === selectedSlugRef.current)
-          setSelectedChapterNumber(chapter.number);
-        setChapterContent((current) => {
-          const next = { ...current };
-          delete next[`${activeJob?.slug}:${chapter.number}`];
-          return next;
-        });
-        setGenerationError(chapter.warning ?? "");
-        setActiveJob(null);
+        if (!activeJob) return;
+        const { slug, label } = activeJob;
+        // Load the saved chapter before leaving the draft, so the page does not jump.
         try {
-          await refreshSelectedWorld(activeJob?.slug ?? null, chapter.number);
+          const { content } = await api.getChapterContent(slug, chapter.number);
+          setChapterContent((current) => ({
+            ...current,
+            [`${slug}:${chapter.number}`]: content,
+          }));
+          await refreshSelectedWorld(
+            slug,
+            followDraft ? chapter.number : (selectedChapterNumber ?? undefined),
+          );
         } catch (error) {
           pushToast((error as Error).message, "error");
         }
+        setGenerationError(chapter.warning ?? "");
+        setActiveJob(null);
+        pushToast(`${label} finished.`, "success");
       },
       onError: (message) => {
         setGenerationError(message);
         setActiveJob(null);
       },
+      onStopped: () => {
+        setActiveJob(null);
+        pushToast("Stopped. The chapter was not saved.");
+      },
     },
   );
+
+  useEffect(() => setStopping(false), [activeJob]);
 
   useEffect(() => {
     try {
@@ -264,15 +278,12 @@ export function App() {
       await loadWorlds();
       return;
     }
-    startTransition(() => {
-      setWorldDetail(detail);
-      setSelectedChapterNumber(
-        preferredChapter ??
-          detail.chapters[detail.chapters.length - 1]?.number ??
-          detail.chapters[0]?.number ??
-          null,
-      );
-    });
+    setWorldDetail(detail);
+    setSelectedChapterNumber(
+      preferredChapter ??
+        detail.chapters[detail.chapters.length - 1]?.number ??
+        null,
+    );
     void loadWorlds().catch((error: Error) =>
       pushToast(error.message, "error"),
     );
@@ -398,10 +409,23 @@ export function App() {
     try {
       const response = await run();
       setActiveJob({ slug: selectedSlug, jobId: response.job_id, label });
+      setFollowDraft(true);
+      window.scrollTo({ top: 0, behavior: "instant" });
     } catch (error) {
       setGenerationError((error as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleStop() {
+    if (!activeJob) return;
+    setStopping(true);
+    try {
+      await api.stopChapterJob(activeJob.slug, activeJob.jobId);
+    } catch (error) {
+      setStopping(false);
+      pushToast((error as Error).message, "error");
     }
   }
 
@@ -467,19 +491,37 @@ export function App() {
     !latestChapter.selected_choice_id &&
     !!worldDetail?.config.enable_choices;
   const writingElsewhere = !!activeJob && activeJob.slug !== selectedSlug;
+  const draft =
+    activeJob && !writingElsewhere && worldDetail
+      ? draftChapter(
+          streamState.progress?.number ?? worldDetail.state.next_chapter,
+          streamState.draft,
+        )
+      : null;
+  const showDraft = !!draft && (followDraft || !selectedChapter);
   const progressTitle = writingElsewhere
     ? `Writing in ${worlds.find((world) => world.slug === activeJob.slug)?.title ?? activeJob.slug}`
     : (activeJob?.label ?? "Writing the next chapter");
-  const chooseChapter = (number: number) => {
-    setSelectedChapterNumber(number);
+  const openPage = () => {
     setChaptersOpen(false);
     window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const chooseChapter = (number: number) => {
+    setSelectedChapterNumber(number);
+    setFollowDraft(false);
+    openPage();
+  };
+  const chooseDraft = () => {
+    setFollowDraft(true);
+    openPage();
   };
   const timeline = (
     <ChapterTimeline
       chapters={worldDetail?.chapters ?? []}
-      selectedChapterNumber={selectedChapterNumber}
+      selectedChapterNumber={showDraft ? null : selectedChapterNumber}
       onSelect={chooseChapter}
+      draft={draft && { ...draft, selected: showDraft }}
+      onSelectDraft={chooseDraft}
     />
   );
   const beginWorld = () => {
@@ -747,23 +789,26 @@ export function App() {
 
         <main id="story" tabIndex={-1}>
           <ChapterReader
-            chapter={selectedChapter}
+            chapter={showDraft ? draft : selectedChapter}
+            live={showDraft}
             emptyTitle={worldDetail?.config.title}
             fontFamily={settings?.reader_font_family}
             fontSize={settings?.reader_font_size}
             content={
-              selectedChapterNumber !== null
+              showDraft
+                ? streamState.draft
+                : selectedChapterNumber !== null
                 ? (chapterContent[`${selectedSlug}:${selectedChapterNumber}`] ??
                   "")
                 : ""
             }
             choicesDisabled={writing}
-            historical={historical}
-            headerActions={chapterActions}
+            historical={historical && !showDraft}
+            headerActions={showDraft ? undefined : chapterActions}
             onSelectChoice={(choiceId) => void handleSelectChoice(choiceId)}
             footer={
               <div className="reader__footer">
-                {historical ? (
+                {showDraft ? null : historical ? (
                   <button
                     type="button"
                     className="button"
@@ -891,9 +936,33 @@ export function App() {
                 {activeJob && (
                   <ProgressCard
                     title={progressTitle}
-                    busy
                     progress={streamState.progress}
                     error={streamState.error}
+                    actions={
+                      <div className="progress-card__actions">
+                        {draft && !showDraft && (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={chooseDraft}
+                          >
+                            Read along
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={stopping}
+                          onClick={() => void handleStop()}
+                        >
+                          {stopping
+                            ? "Stopping…"
+                            : streamState.progress?.stage === "image"
+                              ? "Skip illustration"
+                              : "Stop"}
+                        </button>
+                      </div>
+                    }
                   />
                 )}
               </div>
@@ -939,7 +1008,7 @@ export function App() {
                 [
                   ["Characters", worldDetail.state.characters],
                   ["Places", worldDetail.state.locations],
-                ] as const
+                ] as [string, WorldDetail["state"]["characters"]][]
               ).map(([title, entries]) => (
                 <section key={title}>
                   <h3 className="eyebrow">{title}</h3>
@@ -948,6 +1017,9 @@ export function App() {
                       <article key={entry.id}>
                         <h4>{entry.name}</h4>
                         {entry.description && <p>{entry.description}</p>}
+                        {entry.status && (
+                          <p className="lore-status">{entry.status}</p>
+                        )}
                       </article>
                     ))
                   ) : (

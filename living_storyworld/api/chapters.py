@@ -59,6 +59,7 @@ async def _run_job_with_cleanup(
             job_id,
             executor,
             chapter_num=chapter_num,
+            stop=queue.stop if isinstance(queue, ChapterProgress) else None,
         )
     finally:
         if isinstance(queue, ChapterProgress):
@@ -127,6 +128,13 @@ async def chapter_job_status(slug: str, job_id: str):
     return _get_job(slug, job_id).snapshot()
 
 
+@router.post("/jobs/{job_id}/stop")
+async def stop_chapter_job(slug: str, job_id: str):
+    """Discard the chapter being written, or skip the illustration once the chapter is saved."""
+    _get_job(slug, job_id).stop.set()
+    return {"message": "Stopping"}
+
+
 @router.get("/stream/{job_id}")
 async def stream_chapter_progress(slug: str, job_id: str):
     job = _get_job(slug, job_id)
@@ -139,6 +147,10 @@ async def stream_chapter_progress(slug: str, job_id: str):
                 yield f"event: complete\ndata: {json.dumps(update['chapter'])}\n\n"
             elif update["stage"] == "error":
                 yield f"event: error\ndata: {json.dumps({'error': update['error']})}\n\n"
+            elif update["stage"] == "stopped":
+                yield "event: stopped\ndata: {}\n\n"
+            elif update["stage"] == "draft":
+                yield f"event: draft\ndata: {json.dumps({'text': update['text'], 'append': update['append']})}\n\n"
             else:
                 yield f"event: progress\ndata: {json.dumps(update)}\n\n"
 

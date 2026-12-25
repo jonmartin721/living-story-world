@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from living_storyworld.api import chapters
+from living_storyworld.api.chapter_progress import ChapterProgress
 from living_storyworld.api.chapters import ChapterGenerateRequest
 from living_storyworld.chapter_jobs import run_chapter_job
 from living_storyworld.models import (
@@ -193,6 +194,53 @@ async def test_a_chapter_without_notes_is_saved_with_a_warning(stored_world):
         "The chapter is saved, but it has no summary or character updates. The reply was not usable."
     )
     assert load_world(cfg.slug)[1].chapters[0].title == "New"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["text", "post-processing", "image"])
+async def test_stop_discards_the_chapter_until_it_is_saved(stored_world, stage):
+    import threading
+    import time
+
+    from living_storyworld.exceptions import GenerationStopped
+    from living_storyworld.settings import UserSettings
+
+    cfg, _, base = stored_world
+    job = ChapterProgress(cfg.slug, "job")
+    released = threading.Event()
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+    results = {"text": draft, "post-processing": ChapterNotes(summary="Summary", image_prompt="Harbor"), "image": None}
+
+    def run(name):
+        def work(*args, on_text=None, **kwargs):
+            if name == stage:
+                job.stop.set()
+                try:
+                    if on_text:
+                        on_text("More")
+                except GenerationStopped:
+                    released.set()
+                    raise
+                time.sleep(0.2)
+            return results[name]
+
+        return work
+
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", side_effect=run("text")),
+        patch("living_storyworld.chapter_jobs.take_notes", side_effect=run("post-processing")),
+        patch("living_storyworld.chapter_jobs.generate_scene_result", side_effect=run("image")),
+        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(), job, "job", None, stop=job.stop)
+    saved = load_world(cfg.slug)[1].chapters
+    if stage == "image":
+        assert job.latest["stage"] == "complete" and "warning" not in job.latest["chapter"]
+        assert [chapter.title for chapter in saved] == ["New"]
+    else:
+        assert job.latest["stage"] == "stopped"
+        assert saved == [] and not list((base / "chapters").iterdir())
+        assert released.wait(1)
 
 
 @pytest.mark.asyncio
