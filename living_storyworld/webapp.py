@@ -5,10 +5,11 @@ import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -55,11 +56,28 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class SameSiteWritesMiddleware(BaseHTTPMiddleware):
+    """Stop other websites open in the same browser from changing worlds or settings.
+
+    CORS alone does not cover this: a cross-site POST without a JSON body is still sent.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        origin = request.headers.get("origin")
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and origin:
+            local = urlparse(origin).hostname in {"localhost", "127.0.0.1", "::1"}
+            if not local and origin not in allowed_origins:
+                return JSONResponse(
+                    {"detail": "This request came from another website."}, status_code=403
+                )
+        return await call_next(request)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown events."""
     # Startup
-    from .settings import load_user_settings
+    from .settings import get_available_text_providers, load_user_settings
     from .storage import WORLDS_DIR
 
     logging.basicConfig(
@@ -72,19 +90,8 @@ async def lifespan(app: FastAPI):
 
     settings = load_user_settings()
 
-    # Warn about missing API keys
-    warnings = []
-    if not settings.openai_api_key and not os.environ.get("OPENAI_API_KEY"):
-        warnings.append("OpenAI API key not configured")
-    if not settings.replicate_api_token and not os.environ.get("REPLICATE_API_TOKEN"):
-        warnings.append("Replicate API token not configured")
-
-    if warnings:
-        for warning in warnings:
-            logging.warning(f"CONFIG: {warning}")
-        logging.info(
-            "Some API keys are missing. Configure them via /api/settings or environment variables."
-        )
+    if not get_available_text_providers(settings):
+        logging.warning("%s needs an API key. Add one in Settings.", settings.text_provider)
 
     # Check writable directories
     try:
@@ -137,7 +144,7 @@ app.add_middleware(
     max_age=600,  # Cache preflight requests for 10 minutes
 )
 
-# Add security headers middleware
+app.add_middleware(SameSiteWritesMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Include API routers
