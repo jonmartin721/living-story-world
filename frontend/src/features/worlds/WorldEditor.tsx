@@ -75,11 +75,13 @@ export function WorldEditor(props: Props) {
     JSON.stringify(initialValue(props)),
   );
   const [error, setError] = useState("");
+  // Only another world replaces what was typed. The current one also changes when a chapter is done.
+  const editing = props.mode === "edit" ? props.world?.config.slug : null;
   useEffect(() => {
     const next = initialValue(props);
     setValue(next);
     setBaseline(JSON.stringify(next));
-  }, [props.mode, props.world, props.randomWorld]);
+  }, [props.mode, editing, props.randomWorld]);
   const dirty = JSON.stringify(value) !== baseline;
   const guard = useUnsavedChanges(dirty, () => {
     if (!props.busy) props.onCancel();

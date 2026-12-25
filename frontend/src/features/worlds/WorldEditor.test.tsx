@@ -129,3 +129,20 @@ it("says when a saved model belongs to another provider", () => {
   rerender(editor("gemini"));
   expect(screen.queryByText(/belongs to another provider/)).toBeNull();
 });
+
+it("keeps a half-filled form when the open world changes in the background", () => {
+  const props = {
+    mode: "create" as const,
+    world: { config: { slug: "harbor" } } as WorldDetail,
+    randomWorld: null,
+    busy: false,
+    onCancel: vi.fn(),
+    onSubmit: vi.fn(),
+  };
+  const { rerender } = render(<WorldEditor {...props} />);
+  fireEvent.change(screen.getByLabelText("Premise"), {
+    target: { value: "A town under glass" },
+  });
+  rerender(<WorldEditor {...props} world={{ ...props.world }} />);
+  expect(screen.getByLabelText("Premise")).toHaveValue("A town under glass");
+});
