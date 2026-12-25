@@ -329,8 +329,8 @@ def test_load_and_save_world_preserves_image_model(tmp_path):
 
 def test_world_uses_saved_defaults_and_preserves_explicit_overrides(stored_world):
     settings = UserSettings(
-        image_provider="replicate",
-        default_image_model="flux",
+        image_provider="horde",
+        default_image_model="Deliberate",
         default_style_pack="noir-sketch",
         default_preset="noir-mystery",
         default_maturity_level="teen",
@@ -343,7 +343,7 @@ def test_world_uses_saved_defaults_and_preserves_explicit_overrides(stored_world
             style_pack="storybook-ink",
             preset="cozy-adventure",
             maturity_level="general",
-            image_model="flux-dev",
+            image_model="Dreamshaper",
         )
     cfg = load_world(slug)[0]
     assert (cfg.image_model, cfg.image_provider) == ("", "")
@@ -353,7 +353,7 @@ def test_world_uses_saved_defaults_and_preserves_explicit_overrides(stored_world
         "teen",
     )
     cfg = load_world(explicit)[0]
-    assert (cfg.image_model, cfg.image_provider) == ("flux-dev", "replicate")
+    assert (cfg.image_model, cfg.image_provider) == ("Dreamshaper", "horde")
     assert (cfg.style_pack, cfg.preset, cfg.maturity_level) == (
         "storybook-ink",
         "cozy-adventure",

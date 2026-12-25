@@ -1,8 +1,6 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -334,8 +332,8 @@ def test_existing_provider_and_model_settings_survive_new_defaults(
             {
                 "text_provider": "openai",
                 "default_text_model": "custom-model",
-                "image_provider": "pollinations",
-                "default_image_model": "flux",
+                "image_provider": "horde",
+                "default_image_model": "Deliberate",
             }
         )
     )
@@ -346,31 +344,6 @@ def test_existing_provider_and_model_settings_survive_new_defaults(
         "custom-model",
     )
     assert (settings.image_provider, settings.default_image_model) == (
-        "pollinations",
-        "flux",
+        "horde",
+        "Deliberate",
     )
-
-
-def test_pollinations_auth_is_only_in_the_header(tmp_path):
-    import io
-
-    from PIL import Image
-
-    from living_storyworld.providers.image import PollinationsProvider
-
-    data = io.BytesIO()
-    Image.new("RGB", (4, 4)).save(data, format="PNG")
-    response = SimpleNamespace(
-        headers={"Content-Type": "image/png"},
-        raise_for_status=lambda: None,
-        iter_content=lambda chunk_size: [data.getvalue()],
-    )
-    with patch("requests.get", return_value=response) as get:
-        result = PollinationsProvider(api_key="private-key").generate(
-            "A sunset / sea", tmp_path / "scene.png", model="flux"
-        )
-    args = get.call_args
-    assert args.args[0].startswith("https://gen.pollinations.ai/image/")
-    assert "private-key" not in args.args[0]
-    assert args.kwargs["headers"] == {"Authorization": "Bearer private-key"}
-    assert result.model == "black-forest-labs/flux.1-schnell"

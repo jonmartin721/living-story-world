@@ -80,9 +80,9 @@ async def test_a_model_override_remembers_its_provider_until_the_model_changes(s
         return saved.text_model, saved.text_provider
 
     assert await save(text_model="story-model") == ("story-model", "ollama")
-    settings.text_provider = "groq"
+    settings.text_provider = "openrouter"
     assert await save(title="Renamed", text_model="story-model") == ("story-model", "ollama")
-    assert await save(text_model="gpt-oss") == ("gpt-oss", "groq")
+    assert await save(text_model="gpt-oss") == ("gpt-oss", "openrouter")
     assert await save(text_model="") == ("", "")
 
 

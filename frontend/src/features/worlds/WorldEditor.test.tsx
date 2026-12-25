@@ -128,6 +128,10 @@ it("says when a saved model belongs to another provider", () => {
   expect(screen.getAllByText(/belongs to another provider/)).toHaveLength(1);
   rerender(editor("gemini"));
   expect(screen.queryByText(/belongs to another provider/)).toBeNull();
+  // Nothing in the app offers this one any more.
+  world.config.text_model_providers = [];
+  rerender(editor("gemini"));
+  expect(screen.getAllByText(/belongs to another provider/)).toHaveLength(1);
 });
 
 it("keeps a half-filled form when the open world changes in the background", () => {

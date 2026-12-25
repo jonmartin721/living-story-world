@@ -219,7 +219,7 @@ class TestSettingsAPI:
         """get_settings returns masked settings."""
         mock_settings = UserSettings(
             text_provider="openai",
-            image_provider="replicate",
+            image_provider="comfyui",
             openai_api_key="sk-test123",
         )
 
@@ -229,9 +229,9 @@ class TestSettingsAPI:
             response = await get_settings()
 
             assert response.text_provider == "openai"
-            assert response.image_provider == "replicate"
+            assert response.image_provider == "comfyui"
             assert response.has_openai_key is True
-            assert response.has_together_key is False
+            assert response.has_openrouter_key is False
 
     @pytest.mark.asyncio
     async def test_update_settings_providers(self):
@@ -242,13 +242,13 @@ class TestSettingsAPI:
             "living_storyworld.api.settings.load_user_settings", return_value=mock_settings
         ), patch("living_storyworld.api.settings.save_user_settings") as mock_save:
             request = SettingsUpdateRequest(
-                text_provider="groq", image_provider="pollinations"
+                text_provider="gemini", image_provider="horde"
             )
             response = await update_settings(request)
 
             assert response["message"] == "Settings updated"
-            assert mock_settings.text_provider == "groq"
-            assert mock_settings.image_provider == "pollinations"
+            assert mock_settings.text_provider == "gemini"
+            assert mock_settings.image_provider == "horde"
             mock_save.assert_called_once()
 
     @pytest.mark.asyncio
@@ -268,21 +268,21 @@ class TestSettingsAPI:
     async def test_clear_api_keys(self):
         """clear_api_keys removes all API keys."""
         mock_settings = UserSettings(
-            openai_api_key="sk-test1", groq_api_key="gsk-test2"
+            openai_api_key="sk-test1", gemini_api_key="test2"
         )
 
         with patch(
             "living_storyworld.api.settings.load_user_settings", return_value=mock_settings
         ), patch("living_storyworld.api.settings.save_user_settings") as mock_save, patch.dict(
-            os.environ, {"OPENAI_API_KEY": "sk-test1", "GROQ_API_KEY": "gsk-test2"}
+            os.environ, {"OPENAI_API_KEY": "sk-test1", "GEMINI_API_KEY": "test2"}
         ):
             response = await clear_api_keys()
 
             assert response["message"] == "All API keys cleared"
             assert mock_settings.openai_api_key is None
-            assert mock_settings.groq_api_key is None
+            assert mock_settings.gemini_api_key is None
             assert "OPENAI_API_KEY" not in os.environ
-            assert "GROQ_API_KEY" not in os.environ
+            assert "GEMINI_API_KEY" not in os.environ
             mock_save.assert_called_once()
 
 

@@ -213,9 +213,9 @@ class TestAsk:
         assert len(model.requests) == 1
 
     def test_missing_key_is_explained(self, monkeypatch):
-        monkeypatch.delenv("GROQ_API_KEY", raising=False)
-        monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="groq"))
-        with pytest.raises(LivingStoryworldError, match="Groq API key not found. Add it in Settings"):
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+        monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="openrouter"))
+        with pytest.raises(LivingStoryworldError, match="OpenRouter API key not found. Add it in Settings"):
             write_chapter(Path("unused"), world(), WorldState())
 
 
@@ -224,15 +224,18 @@ class TestModelChoice:
         "model_id, chosen_for, provider, expected",
         [
             ("my-local-model", "ollama", "ollama", "my-local-model"),
-            ("my-local-model", "ollama", "groq", ""),
+            ("my-local-model", "ollama", "openrouter", ""),
             ("", "", "ollama", ""),
             # Saved before overrides recorded their provider.
             ("gemini-2.5-flash", "", "gemini", "gemini-2.5-flash"),
             ("gemini-2.5-flash", "", "ollama", ""),
             ("my-local-model", "", "ollama", "my-local-model"),
             ("my-local-model", "", "gemini", ""),
-            # Offered by both.
+            # Chosen for a service the app no longer has. OpenRouter offers one of the two.
             ("openai/gpt-oss-120b", "groq", "openrouter", "openai/gpt-oss-120b"),
+            ("zai-org/GLM-5.3-Flash", "together", "ollama", ""),
+            # The default Groq model of 1.0.2, saved into every world made with it.
+            ("llama-3.3-70b-versatile", "", "ollama", ""),
         ],
     )
     def test_world_model_applies_only_to_the_provider_it_was_chosen_for(self, model_id, chosen_for, provider, expected):
@@ -240,14 +243,19 @@ class TestModelChoice:
 
     def test_a_world_without_its_own_models_follows_settings(self):
         settings = UserSettings(
-            text_provider="openai", default_text_model="gpt-5-mini", image_provider="replicate", default_image_model="flux-dev"
+            text_provider="openai", default_text_model="gpt-5-mini", image_provider="horde", default_image_model="Deliberate"
         )
         assert resolve_text_model(world(), settings) == "gpt-5-mini"
-        assert resolve_image_model(world(), settings) == "flux-dev"
-        cfg = world(text_model="gpt-5.6-luna", text_provider="openai", image_model="flux-schnell", image_provider="replicate")
+        assert resolve_image_model(world(), settings) == "Deliberate"
+        cfg = world(text_model="gpt-5.6-luna", text_provider="openai", image_model="Dreamshaper", image_provider="horde")
         assert resolve_text_model(cfg, settings) == "gpt-5.6-luna"
-        assert resolve_image_model(cfg, settings) == "flux-schnell"
-        assert resolve_image_model(world(), UserSettings(image_provider="replicate")) == "flux-schnell"
+        assert resolve_image_model(cfg, settings) == "Dreamshaper"
+        assert resolve_image_model(world(), UserSettings(image_provider="openai")) == "gpt-image-1-mini"
+
+    @pytest.mark.parametrize("saved", ["flux-dev", "flux"])
+    @pytest.mark.parametrize("provider, expected", [("openai", "gpt-image-1-mini"), ("comfyui", "workflow"), ("horde", "")])
+    def test_worlds_from_older_versions_draw_with_the_service_in_settings(self, saved, provider, expected):
+        assert resolve_image_model(world(image_model=saved), UserSettings(image_provider=provider)) == expected
 
 
 class TestSaving:

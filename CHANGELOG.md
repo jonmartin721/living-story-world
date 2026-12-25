@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - The terminal UI and its `play` command. `python -m living_storyworld` now opens the web app
+- Groq, Together AI, Hugging Face, Replicate, fal.ai and Pollinations. If you used one of them, the app goes back to Ollama for writing or to no illustrations until you choose another service in Settings. OpenRouter also runs models on Groq and Together AI
 
 ### Fixed
 - A failed illustration no longer loses the finished chapter

@@ -209,7 +209,7 @@ class TestOpenAIErrorHandling:
 
         response = httpx.Response(status, request=httpx.Request("POST", "https://example.com/v1"))
         error = APIStatusError("Error", response=response, body={"message": message})
-        assert expected in handle_api_error(error, "Groq").user_message
+        assert expected in handle_api_error(error, "OpenRouter").user_message
 
     def test_messages_written_for_the_reader_are_kept(self):
         assert describe_error(handle_api_error(RuntimeError("Start ComfyUI first."), "ComfyUI"), "") == "Start ComfyUI first."
@@ -260,48 +260,6 @@ class TestProviderErrorPropagation:
 
             assert "invalid-model-9999" in str(exc_info.value.user_message).lower()
             assert exc_info.value.help_text is not None
-
-    @patch('requests.get')
-    def test_pollinations_provider_network_error(self, mock_get):
-        """Test Pollinations provider handles network errors."""
-        from pathlib import Path
-
-        import requests
-
-        from living_storyworld.exceptions import NetworkError
-        from living_storyworld.providers.image import PollinationsProvider
-
-        provider = PollinationsProvider(api_key="test-pollinations")
-
-        # Simulate connection error
-        mock_get.side_effect = requests.exceptions.ConnectionError("Network unreachable")
-
-        with pytest.raises(NetworkError) as exc_info:
-            provider.generate("test prompt", Path("/tmp/test.png"))
-
-        assert exc_info.value.provider == "Pollinations"
-        assert "connect" in exc_info.value.user_message.lower() or "network" in exc_info.value.user_message.lower()
-
-    @patch('requests.get')
-    def test_pollinations_provider_timeout(self, mock_get):
-        """Test Pollinations provider handles timeouts."""
-        from pathlib import Path
-
-        import requests
-
-        from living_storyworld.exceptions import TimeoutError as LSTimeoutError
-        from living_storyworld.providers.image import PollinationsProvider
-
-        provider = PollinationsProvider(api_key="test-pollinations")
-
-        # Simulate timeout
-        mock_get.side_effect = requests.exceptions.Timeout()
-
-        with pytest.raises(LSTimeoutError) as exc_info:
-            provider.generate("test prompt", Path("/tmp/test.png"))
-
-        msg = exc_info.value.user_message.lower()
-        assert "timed out" in msg or "timeout" in msg
 
 
 class TestErrorMessageFormatting:

@@ -23,7 +23,7 @@ Most AI story generators are goldfish—write one scene, forget everything, writ
 
 The project started as an experiment in combining modern AI models with classic text adventure mechanics. Could we have the narrative depth of a novel without requiring the creative effort that services like NovelAI demand from users?
 
-Also, I wanted to play with provider-agnostic patterns to avoid vendor lock-in. Being able to A/B test OpenAI vs Groq vs Together AI side-by-side is useful when everyone's releasing new models every week.
+Also, I wanted to play with provider-agnostic patterns to avoid vendor lock-in. Being able to A/B test a local model against OpenAI or Gemini is useful when everyone's releasing new models every week.
 
 ---
 
@@ -59,11 +59,9 @@ The web app opens at `http://localhost:8001`. New installs use **Ollama for loca
 
 Already running LM Studio, vLLM, llama.cpp, or NInfer? Choose **Local OpenAI-compatible server**, enter its address (including `/v1`), and check the connection. The server can be on this computer or another one on your network, such as `http://192.168.1.20:1234/v1`. Set **Context size** to the size your server was started with (Ollama is given the size you choose). The app uses it to decide how much of the story to send. Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Hardware, electricity, and model licenses are still your responsibility.
 
-For hosted generation, [Gemini](https://ai.google.dev/gemini-api/docs/pricing) and [Groq](https://console.groq.com/docs/rate-limits) offer quota-limited free tiers that require keys. OpenRouter also offers a free models router. Paid providers are optional and labeled in Settings. Generation stays on your selected provider, even when another key is saved. For free illustrations, choose **AI Horde** with a free account key. Community queues can be slow; requests time out after five minutes. Prompts go to volunteer workers. Anonymous keys are not supported because anonymous images are shared with a dataset.
+For hosted generation, [Gemini](https://ai.google.dev/gemini-api/docs/pricing) offers a quota-limited free tier that requires a key. [OpenRouter](https://openrouter.ai/models) has a free models router and reaches models from many other companies with one key. Paid providers are optional and labeled in Settings. Generation stays on your selected provider, even when another key is saved. For free illustrations, choose **AI Horde** with a free account key. Community queues can be slow; requests time out after five minutes. Prompts go to volunteer workers. Anonymous keys are not supported because anonymous images are shared with a dataset.
 
 For local illustrations, choose **ComfyUI**. Start ComfyUI, import an **API-format** workflow in Settings, and select its positive text prompt node. The app replaces that prompt and randomizes seeds, while preserving your model and image dimensions. Use local model nodes (for example Z-Image Turbo or FLUX Schnell); ComfyUI's cloud API nodes can incur charges. This connection needs a working workflow with a Save Image node.
-
-Pollinations now requires authentication and credits; it is no longer a keyless image fallback.
 
 ---
 
@@ -119,7 +117,7 @@ You can change the latest chapter's choice until you generate the next chapter. 
 
 ### Provider Swapping
 
-One design goal: don't get locked into a single AI provider. OpenAI might be expensive, Groq might be fast, Together AI might have a better model next month.
+One design goal: don't get locked into a single AI provider. OpenAI might be expensive, Gemini might change its free tier, and next month's local model might be good enough.
 
 Text providers share a synchronous interface: pass chat messages to `generate()` and receive a `TextGenerationResult` with content, provider, model, and an estimated cost. For example, to use the provider and model selected in Settings:
 
@@ -141,9 +139,9 @@ print(result.content)
 
 `generate()` also takes `on_text`, a function that receives the reply so far while the model writes, and `schema`, a JSON schema for the reply.
 
-Now I can A/B test providers side-by-side or switch when one goes down. Currently supports: Ollama, local OpenAI-compatible servers, OpenAI, Groq, Together AI, Hugging Face, OpenRouter, and Gemini.
+Now I can A/B test providers side-by-side or switch when one goes down. Currently supports: Ollama, local OpenAI-compatible servers, OpenAI, Gemini, and OpenRouter.
 
-Same pattern for image providers (ComfyUI, AI Horde, OpenAI, Replicate, Hugging Face, Pollinations, and fal.ai).
+Same pattern for image providers (ComfyUI, AI Horde, and OpenAI).
 
 ### State Management & Entity Graph
 
@@ -226,7 +224,7 @@ I wanted to build three interfaces (web, desktop, CLI) from one backend. FastAPI
 
 ### Why multiple providers instead of just OpenAI?
 
-Vendor lock-in sucks. Also, different providers have different strengths—Groq is blazingly fast, Together AI has open models, Gemini has a generous free tier. Being able to compare outputs side-by-side is valuable.
+Vendor lock-in sucks. Also, different providers have different strengths: a local model is private and has no API bill, Gemini has a free tier, and OpenRouter reaches many other companies' models with one key. Being able to compare outputs side-by-side is valuable.
 
 ---
 
@@ -336,7 +334,7 @@ This runs on localhost only by default (`127.0.0.1`). Don't expose it to the int
 
 Some basic protections in place:
 - Slug validation prevents path traversal attacks (`../../../etc/passwd` won't work)
-- The shared URL image downloader limits downloads to 50 MB with a 30-second request timeout; other image paths have provider-specific limits
+- Illustrations are checked to be real images before they are saved, and ones from ComfyUI and AI Horde are limited to 50 MB
 - HTML output is escaped to prevent XSS
 - CORS is locked to localhost origins, and changes requested by other websites are refused
 - Settings saves attempt owner-only file permissions (`600`); protection depends on the operating system and filesystem

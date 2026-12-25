@@ -173,29 +173,6 @@ class OpenAIProvider(OpenAICompatibleProvider):
         return {"temperature": temperature}
 
 
-class TogetherAIProvider(OpenAICompatibleProvider):
-    provider_id = "together"
-    provider_name = "Together AI"
-    env_var = "TOGETHER_API_KEY"
-    base_url = "https://api.together.xyz/v1"
-
-
-class HuggingFaceProvider(OpenAICompatibleProvider):
-    """Hugging Face Inference Providers router."""
-
-    provider_id = "huggingface"
-    provider_name = "Hugging Face"
-    env_var = "HUGGINGFACE_API_KEY"
-    base_url = "https://router.huggingface.co/v1"
-
-
-class GroqProvider(OpenAICompatibleProvider):
-    provider_id = "groq"
-    provider_name = "Groq"
-    env_var = "GROQ_API_KEY"
-    base_url = "https://api.groq.com/openai/v1"
-
-
 class OpenRouterProvider(OpenAICompatibleProvider):
     provider_id = "openrouter"
     provider_name = "OpenRouter"
@@ -252,24 +229,17 @@ class GeminiProvider(TextProvider):
         return self._result(reply, model_name, messages, tokens)
 
 
-HOSTED_PROVIDERS = {
-    provider.provider_id: provider
-    for provider in (
-        OpenAIProvider,
-        TogetherAIProvider,
-        HuggingFaceProvider,
-        GroqProvider,
-        OpenRouterProvider,
-        GeminiProvider,
-    )
-}
-
-
 def get_text_provider(provider_name: str, api_key: Optional[str] = None) -> TextProvider:
     """Create a provider by its catalog key. Without an api_key it reads the environment."""
     from .local import LocalProvider, OllamaProvider
 
-    providers = {"local": LocalProvider, "ollama": OllamaProvider, **HOSTED_PROVIDERS}
+    providers = {
+        "ollama": OllamaProvider,
+        "local": LocalProvider,
+        "openai": OpenAIProvider,
+        "gemini": GeminiProvider,
+        "openrouter": OpenRouterProvider,
+    }
     provider_class = providers.get(provider_name.lower())
     if not provider_class:
         raise ValueError(

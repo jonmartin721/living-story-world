@@ -251,14 +251,14 @@ def error_details(error: Exception) -> Optional[str]:
             reason = reason.get("message")
         if isinstance(reason, str):
             return reason
-    reason = getattr(error, "message", None) or getattr(error, "detail", None)
+    reason = getattr(error, "message", None)
     return reason if isinstance(reason, str) else None
 
 
 def _status_code(error: Exception) -> Optional[int]:
-    """The HTTP status of an error from requests, httpx, or an openai, Gemini or Replicate client."""
+    """The HTTP status of an error from requests, httpx, or an openai or Gemini client."""
     response = getattr(error, "response", None)
-    for source, name in ((response, "status_code"), (error, "status_code"), (error, "status"), (error, "code")):
+    for source, name in ((response, "status_code"), (error, "status_code"), (error, "code")):
         value = getattr(source, name, None)
         if isinstance(value, int):
             return value

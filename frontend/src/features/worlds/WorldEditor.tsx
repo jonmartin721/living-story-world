@@ -94,8 +94,8 @@ export function WorldEditor(props: Props) {
     const current = props.settings?.[`${kind}_provider`];
     return (
       !!current &&
-      !!providers?.length &&
-      !providers.includes(current) &&
+      !!saved?.[`${kind}_model`] &&
+      !providers?.includes(current) &&
       value[`${kind}_model`] === saved?.[`${kind}_model`]
     );
   };

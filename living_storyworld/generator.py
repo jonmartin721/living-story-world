@@ -20,7 +20,7 @@ from .models import (
 )
 from .prompts import chapter_messages, notes_messages, notes_schema, preset_for, readers_choice, target_words
 from .providers import get_text_provider
-from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS, default_model
+from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
 from .providers.text import Messages, TextGenerationResult
 from .settings import get_api_key_for_provider, load_user_settings
 from .storage import write_text
@@ -36,7 +36,7 @@ T = TypeVar("T")
 
 
 def model_providers(cfg: WorldConfig, kind: str) -> list[str]:
-    """Providers the world's text or image model works with. Empty when unknown."""
+    """Providers that can use the world's own text or image model. Empty when none can."""
     model = getattr(cfg, f"{kind}_model")
     if not model:
         return []
@@ -47,13 +47,14 @@ def model_providers(cfg: WorldConfig, kind: str) -> list[str]:
         return list(dict.fromkeys([chosen_for, *providers]))
     # Worlds saved before overrides recorded a provider. Most got their model from Settings, and
     # a text model no hosted service lists was running on a local server.
-    return providers or (["ollama", "local"] if kind == "text" else [])
+    if providers or kind == "image" or model in OLD_TEXT_DEFAULTS:
+        return providers
+    return ["ollama", "local"]
 
 
 def world_model(cfg: WorldConfig, kind: str, provider: str) -> str:
     """The world's own text or image model, or "" when it belongs to another provider."""
-    providers = model_providers(cfg, kind)
-    return "" if providers and provider not in providers else getattr(cfg, f"{kind}_model")
+    return getattr(cfg, f"{kind}_model") if provider in model_providers(cfg, kind) else ""
 
 
 def resolve_text_model(cfg: Optional[WorldConfig], settings) -> str:

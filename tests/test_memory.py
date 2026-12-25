@@ -133,14 +133,14 @@ class TestRemember:
         assert [person.name for person in state.characters.values()] == ["Мира", "Олег"]
 
 
-@pytest.mark.parametrize("provider, context", [("local", 4096), ("local", 8192), ("ollama", 32768), ("groq", 32768)])
+@pytest.mark.parametrize("provider, context", [("local", 4096), ("local", 8192), ("ollama", 32768), ("openrouter", 32768)])
 @pytest.mark.parametrize("length", ["short", "long"])
 def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, provider, context, length):
     state = story(*((f"{FILLER} {FILLER}", "\n\n".join([FILLER] * 80)) for _ in range(40)))
     (tmp_path / "chapters").mkdir()
     for chapter in state.chapters:
         (tmp_path / chapter.filename).rename(tmp_path / "chapters" / chapter.filename)
-    settings = UserSettings(text_provider=provider, groq_api_key="key", local_context_tokens=min(context, 32768))
+    settings = UserSettings(text_provider=provider, openrouter_api_key="key", local_context_tokens=min(context, 32768))
     prompts = []
 
     def ask(messages, *args, **kwargs):

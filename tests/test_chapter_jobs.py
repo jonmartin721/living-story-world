@@ -169,7 +169,7 @@ async def test_writing_errors_reach_the_reader(stored_world):
 
     cfg, _, _ = stored_world
     for error, expected in (
-        (AuthenticationError("Groq"), "API key invalid or missing for Groq. Check your Groq API key in Settings."),
+        (AuthenticationError("OpenAI"), "API key invalid or missing for OpenAI. Check your OpenAI API key in Settings."),
         (KeyError("secret detail"), "Something went wrong while writing. The log has the details."),
     ):
         queue = asyncio.Queue()
@@ -444,7 +444,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
         path = kwargs["output_path"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"new")
-        return ImageGenerationResult(path, "pollinations", "flux", 0.0)
+        return ImageGenerationResult(path, "horde", "community-model", 0.0)
 
     provider.generate.side_effect = image
     draft = GeneratedChapterDraft(markdown="# New\nNew story", title="New")
@@ -456,8 +456,8 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
             "living_storyworld.chapter_jobs.save_world",
             side_effect=OSError("disk error") if failing_save else save_world,
         ),
-        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="pollinations")),
-        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="pollinations")),
+        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
+        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.image.get_image_provider", return_value=provider),
         patch("living_storyworld.chapter_jobs.generate_scene_result", wraps=generate_scene_result),
     ):
@@ -472,7 +472,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
         assert scene.endswith("scene-0001-old.png")
     else:
         assert final["stage"] == "complete"
-        assert saved.image_model_used == "flux"
+        assert saved.image_model_used == "community-model"
         assert saved.scene_filename.startswith("revisions/")
         assert scene == final["chapter"]["scene"]
         assert scene.endswith(saved.scene_filename)
