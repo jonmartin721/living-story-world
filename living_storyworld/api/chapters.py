@@ -12,7 +12,6 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
-from ..settings import load_user_settings
 from ..storage import WORLDS_DIR, validate_slug
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
@@ -26,30 +25,17 @@ _JOB_TTL = 600
 _MAX_FINISHED_JOBS = 100
 active_slug_jobs = active_world_operations
 
-_settings_cache = None
-_settings_cache_time = 0
-_SETTINGS_CACHE_TTL = 60
-
-
-def get_cached_settings():
-    global _settings_cache, _settings_cache_time
-    now = time.time()
-    if _settings_cache is None or now - _settings_cache_time > _SETTINGS_CACHE_TTL:
-        _settings_cache = load_user_settings()
-        _settings_cache_time = now
-    return _settings_cache
-
 
 class ChapterGenerateRequest(BaseModel):
     no_images: bool = False
     chapter_length: str = Field(
-        "medium", description="Chapter length: short, medium, or long"
+        default="medium", description="Chapter length: short, medium, or long"
     )
 
 
 class ChoiceSelectionRequest(BaseModel):
     choice_id: str = Field(
-        ..., description="ID of the selected choice, or 'auto' for AI selection"
+        ..., description="ID of the selected choice, or 'auto' to pick one at random"
     )
 
 
@@ -73,6 +59,7 @@ async def _run_job_with_cleanup(
             job_id,
             executor,
             chapter_num=chapter_num,
+            stop=queue.stop if isinstance(queue, ChapterProgress) else None,
         )
     finally:
         if isinstance(queue, ChapterProgress):
@@ -141,6 +128,13 @@ async def chapter_job_status(slug: str, job_id: str):
     return _get_job(slug, job_id).snapshot()
 
 
+@router.post("/jobs/{job_id}/stop")
+async def stop_chapter_job(slug: str, job_id: str):
+    """Discard the chapter being written, or skip the illustration once the chapter is saved."""
+    _get_job(slug, job_id).stop.set()
+    return {"message": "Stopping"}
+
+
 @router.get("/stream/{job_id}")
 async def stream_chapter_progress(slug: str, job_id: str):
     job = _get_job(slug, job_id)
@@ -153,6 +147,10 @@ async def stream_chapter_progress(slug: str, job_id: str):
                 yield f"event: complete\ndata: {json.dumps(update['chapter'])}\n\n"
             elif update["stage"] == "error":
                 yield f"event: error\ndata: {json.dumps({'error': update['error']})}\n\n"
+            elif update["stage"] == "stopped":
+                yield "event: stopped\ndata: {}\n\n"
+            elif update["stage"] == "draft":
+                yield f"event: draft\ndata: {json.dumps({'text': update['text'], 'append': update['append']})}\n\n"
             else:
                 yield f"event: progress\ndata: {json.dumps(update)}\n\n"
 
@@ -331,7 +329,9 @@ def _delete_chapter_assets(base_dir, chapter_filename: str, chapter_num: int) ->
     if chapter_path.exists():
         chapter_path.unlink()
 
+    # Most images are in revisions/<id>/, one folder per generated image.
     scenes_dir = base_dir / "media" / "scenes"
-    if scenes_dir.exists():
-        for scene_file in scenes_dir.glob(f"scene-{chapter_num:04d}-*.png"):
-            scene_file.unlink()
+    for scene_file in list(scenes_dir.rglob(f"scene-{chapter_num:04d}-*.png")):
+        scene_file.unlink()
+        if scene_file.parent.parent.name == "revisions":
+            scene_file.parent.rmdir()

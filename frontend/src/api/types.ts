@@ -47,6 +47,8 @@ export type WorldConfig = {
   style_pack: string;
   text_model: string;
   image_model: string;
+  text_model_providers?: string[];
+  image_model_providers?: string[];
   maturity_level: string;
   preset: string;
   enable_choices: boolean;
@@ -62,7 +64,12 @@ export type WorldDetail = {
     next_chapter: number;
     characters: Record<
       string,
-      { id: string; name: string; description?: string | null }
+      {
+        id: string;
+        name: string;
+        description?: string | null;
+        status?: string | null;
+      }
     >;
     locations: Record<
       string,
@@ -91,20 +98,15 @@ export type SettingsResponse = {
   text_provider: string;
   image_provider: string;
   has_openai_key: boolean;
-  has_together_key: boolean;
-  has_huggingface_key: boolean;
-  has_groq_key: boolean;
   has_openrouter_key: boolean;
   has_gemini_key: boolean;
-  has_replicate_token: boolean;
-  has_fal_key: boolean;
-  has_pollinations_key?: boolean;
   has_local_key?: boolean;
   has_horde_key?: boolean;
   comfyui_base_url?: string;
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
   local_reasoning_effort?: string;
+  local_context_tokens?: number;
   ollama_base_url?: string;
   local_base_url?: string;
   global_instructions?: string | null;
@@ -120,20 +122,15 @@ export type SettingsUpdateRequest = {
   text_provider?: string;
   image_provider?: string;
   openai_api_key?: string;
-  together_api_key?: string;
-  huggingface_api_key?: string;
-  groq_api_key?: string;
   openrouter_api_key?: string;
   gemini_api_key?: string;
-  replicate_api_token?: string;
-  fal_api_key?: string;
-  pollinations_api_key?: string;
   local_api_key?: string;
   horde_api_key?: string;
   comfyui_base_url?: string;
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
   local_reasoning_effort?: string;
+  local_context_tokens?: number;
   ollama_base_url?: string;
   local_base_url?: string;
   global_instructions?: string;
@@ -170,6 +167,7 @@ export type RandomWorldResponse = {
   preset: string;
   maturity_level: string;
   memory: string;
+  is_sample?: boolean;
 };
 
 export type GenerationRequest = {
@@ -188,13 +186,18 @@ export type JobProgress = {
     | "error";
   percent: number;
   message: string;
-  job_id?: string;
+  /** The chapter being written. */
+  number?: number | null;
 };
+
+/** A saved chapter, with a warning when a later step such as its illustration failed. */
+export type FinishedChapter = ChapterSummary & { warning?: string };
 
 export type ChapterJobStatus = {
   job_id: string;
-  status: "running" | "complete" | "error";
+  status: "running" | "complete" | "error" | "stopped";
   progress: JobProgress | null;
-  chapter: ChapterSummary | null;
+  text: string;
+  chapter: FinishedChapter | null;
   error: string | null;
 };

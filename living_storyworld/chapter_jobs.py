@@ -1,25 +1,27 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
-import random
+import threading
 import time
-import traceback
 import uuid
 from datetime import datetime, timezone
 from functools import partial
-from typing import Optional, Protocol
+from typing import Callable, Optional, Protocol
 
+from .exceptions import GenerationStopped, describe_error
 from .generator import (
     find_chapter_scene_path,
-    generate_chapter_draft,
-    generate_chapter_summary,
     persist_generated_chapter,
     resolve_image_model,
     serialize_chapter_response,
+    take_notes,
+    write_chapter,
 )
 from .image import generate_scene_result
-from .models import WorldState
+from .models import ChapterNotes, WorldState
+from .prompts import target_words
 from .settings import load_user_settings
 from .world import load_world, save_world
 
@@ -39,32 +41,29 @@ async def run_chapter_job(
     executor,
     *,
     chapter_num: Optional[int] = None,
+    stop: Optional[threading.Event] = None,
 ) -> None:
-    summary_task = None
+    """Write a chapter, save it, then illustrate it. chapter_num rewrites that chapter instead.
+
+    Setting stop discards the chapter, or only skips its illustration once the chapter is saved.
+    """
+    loop = asyncio.get_running_loop()
+    stop = stop or threading.Event()
+
+    def in_thread(function, *args) -> asyncio.Future:
+        return loop.run_in_executor(executor, partial(function, *args))
+
     try:
-        loop = asyncio.get_event_loop()
+        cfg, state, dirs = await in_thread(load_world, slug)
+        settings = await in_thread(load_user_settings)
 
-        await queue.put({"stage": "init", "percent": 5, "message": "Loading world..."})
-        cfg, state, dirs = await loop.run_in_executor(executor, load_world, slug)
-
-        settings = await loop.run_in_executor(executor, load_user_settings)
-        include_images = not request.no_images and settings.image_provider != "none"
-
-        existing_chapter = None
-        chapter_index = None
-        reroll = chapter_num is not None
-        if reroll:
-            for index, chapter in enumerate(state.chapters):
-                if chapter.number == chapter_num:
-                    existing_chapter = chapter
-                    chapter_index = index
-                    break
-            if existing_chapter is None:
-                await queue.put(
-                    {"stage": "error", "error": f"Chapter {chapter_num} not found"}
-                )
+        replaced = None
+        if chapter_num is not None:
+            replaced = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
+            if replaced is None:
+                await queue.put({"stage": "error", "error": f"Chapter {chapter_num} not found"})
                 return
-            if chapter_index != len(state.chapters) - 1:
+            if replaced is not state.chapters[-1]:
                 await queue.put(
                     {
                         "stage": "error",
@@ -73,216 +72,166 @@ async def run_chapter_job(
                 )
                 return
             # Never prompt a reroll with the chapter being replaced or with a future number.
-            context = existing_chapter.entity_context or state.to_dict()
+            context = replaced.entity_context or state.to_dict()
             state = WorldState.from_dict(
                 {
                     **context,
                     "next_chapter": chapter_num,
-                    "chapters": [
-                        chapter.to_dict() for chapter in state.chapters[:chapter_index]
-                    ],
+                    "chapters": [chapter.to_dict() for chapter in state.chapters[:-1]],
                 }
             )
         elif cfg.enable_choices and state.chapters:
             previous = state.chapters[-1]
             if previous.choices and not previous.selected_choice_id:
-                selected_choice = random.choice(previous.choices)
-                previous.selected_choice_id = selected_choice.id
-                previous.choice_reasoning = None
                 await queue.put(
                     {
-                        "stage": "init",
-                        "percent": 9,
-                        "message": f"Auto-selecting choice: '{selected_choice.text[:50]}...'",
+                        "stage": "error",
+                        "error": "Choose what happens next before continuing the story.",
                     }
                 )
+                return
 
-        await queue.put(
-            {"stage": "text", "percent": 10, "message": "Generating chapter text..."}
+        number = chapter_num or state.next_chapter
+        await queue.put({"stage": "init", "percent": 2, "message": "Starting...", "number": number})
+        live = _LiveText(stop)
+        writing = _model_call(
+            write_chapter, dirs["base"], cfg, state, chapter_length=request.chapter_length, on_text=live.update
         )
+        progress = partial(_writing_progress, live, target_words(request.chapter_length))
+        draft = await _report(queue, writing, progress, stop)
 
-        text_start = time.time()
-        text_future = loop.run_in_executor(
-            executor,
-            partial(
-                generate_chapter_draft,
-                cfg,
-                state,
-                chapter_length=request.chapter_length,
-            ),
-        )
-        await _watch_progress(
-            queue,
-            text_future,
-            stage="text",
-            start_percent=10,
-            end_percent=85,
-            estimated_duration=40.0,
-            label="Chapter text",
-        )
-        draft = await text_future
-        text_duration = time.time() - text_start
-        logger.info("Text generation completed: %.2fs", text_duration)
+        warnings = []
+        reading = _model_call(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
+        reason = ""
+        try:
+            notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters..."), stop)
+        except GenerationStopped:
+            raise
+        except Exception as exc:
+            logger.warning("No notes for %s", job_id, exc_info=True)
+            notes, reason = ChapterNotes(), describe_error(exc, "")
+        missing = [] if notes.summary else ["summary"]
+        if cfg.enable_choices and not notes.choices:
+            missing.append("choices")
+        if missing:
+            warnings.append(f"The chapter is saved, but it has no {' or '.join(missing)}. {reason}".strip())
 
-        await queue.put(
-            {
-                "stage": "post-processing",
-                "percent": 88,
-                "message": "Generating summary...",
-            }
-        )
-        summary_task = asyncio.create_task(
-            generate_chapter_summary(draft.markdown, cfg)
-        )
-
-        target_chapter_number = chapter_num or state.next_chapter
-        image_path = None
-        image_model_used = None
-
-        if include_images and (draft.image_prompt or draft.scene_prompt):
-            settings = await loop.run_in_executor(executor, load_user_settings)
-            image_model_used = resolve_image_model(cfg, settings)
-            await queue.put(
-                {
-                    "stage": "image",
-                    "percent": 90,
-                    "message": f"Generating image ({image_model_used})...",
-                }
-            )
-            prompt_for_image = draft.image_prompt or draft.scene_prompt or ""
-            image_future = loop.run_in_executor(
-                executor,
-                partial(
-                    generate_scene_result,
-                    dirs["base"],
-                    image_model_used,
-                    cfg.style_pack,
-                    prompt_for_image,
-                    target_chapter_number,
-                    "16:9",
-                    reroll,
-                    revision=True,
-                ),
-            )
-            await _watch_progress(
-                queue,
-                image_future,
-                stage="image",
-                start_percent=90,
-                end_percent=93,
-                estimated_duration=8.0,
-                label="Scene image",
-            )
-            image_result = await image_future
-            image_path = image_result.image_path
-            image_model_used = image_result.model
-
-        await queue.put(
-            {
-                "stage": "post-processing",
-                "percent": 94,
-                "message": "Finalizing chapter...",
-            }
-        )
-        ai_summary = await summary_task
-
-        await queue.put(
-            {"stage": "saving", "percent": 95, "message": "Saving world state..."}
-        )
-        chapter = await loop.run_in_executor(
-            executor,
-            partial(
-                persist_generated_chapter,
-                dirs["base"],
-                cfg,
-                state,
-                draft,
-                target_chapter_number,
-                # Publish a new file, then atomically switch world.json to it. The previous
-                # revision remains readable if saving fails, and is retained after success.
-                filename=(
-                    f"chapter-{target_chapter_number:04d}-{uuid.uuid4().hex}.md"
-                    if reroll
-                    else None
-                ),
-                write_scene_request=include_images,
-            ),
-        )
-
-        chapter.generated_at = (
-            datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        )
-        chapter.ai_summary = ai_summary or draft.summary
-        if image_model_used:
-            chapter.image_model_used = image_model_used
-        elif existing_chapter:
-            chapter.image_model_used = existing_chapter.image_model_used
-
-        if image_path is not None:
-            chapter.scene_filename = image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
-        elif existing_chapter:
-            prior_scene = find_chapter_scene_path(dirs["base"], slug, existing_chapter)
+        # Publish a new file, then atomically switch world.json to it. The previous
+        # revision remains readable if saving fails, and is retained after success.
+        filename = f"chapter-{number:04d}-{uuid.uuid4().hex}.md" if replaced else None
+        chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number, filename)
+        chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        if replaced:
+            chapter.image_model_used = replaced.image_model_used
+            prior_scene = find_chapter_scene_path(dirs["base"], slug, replaced)
             chapter.scene_filename = prior_scene.removeprefix(f"/worlds/{slug}/media/scenes/") if prior_scene else ""
 
-        await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
+        # The story is safe from here on: a failed illustration must not cost the reader a chapter.
+        await in_thread(save_world, slug, cfg, state, dirs)
+
+        if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
+            drawing = _model_call(
+                generate_scene_result,
+                dirs["base"],
+                resolve_image_model(cfg, settings),
+                cfg.style_pack,
+                chapter.image_prompt,
+                chapter.number,
+                bypass_cache=bool(replaced),
+                revision=True,
+                stop=stop,
+            )
+            try:
+                image = await _report(queue, drawing, _timer("image", 92, "Drawing the illustration..."), stop)
+                chapter.scene_filename = image.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+                chapter.image_model_used = image.model
+                await in_thread(save_world, slug, cfg, state, dirs)
+            except GenerationStopped:
+                logger.info("Illustration skipped for %s", job_id)
+            except Exception as exc:
+                logger.exception("Illustration failed for %s", job_id)
+                reason = describe_error(exc, "Something went wrong while drawing it.")
+                warnings.append(f"The chapter is saved, but its illustration failed. {reason}")
 
         scene = find_chapter_scene_path(dirs["base"], slug, chapter)
-
         chapter_data = serialize_chapter_response(slug, chapter, scene=scene)
-        await queue.put(
-            {
-                "stage": "complete",
-                "percent": 100,
-                "message": (
-                    "Chapter complete!" if not reroll else "Chapter regenerated!"
-                ),
-                "chapter": chapter_data,
-            }
-        )
-    except Exception:
-        logging.exception("Chapter job failed for %s", job_id)
-        logger.error("Full traceback: %s", traceback.format_exc())
+        if warnings:
+            chapter_data["warning"] = "\n".join(warnings)
+        await queue.put({"stage": "complete", "percent": 100, "message": "Chapter saved", "chapter": chapter_data})
+    except GenerationStopped:
+        await queue.put({"stage": "stopped"})
+    except Exception as exc:
+        logger.exception("Chapter job failed for %s", job_id)
         await queue.put(
             {
                 "stage": "error",
-                "error": "Chapter generation failed. Please check your settings and try again.",
+                "error": describe_error(exc, "Something went wrong while writing. The log has the details."),
                 "job_id": job_id,
             }
         )
-    finally:
-        if summary_task is not None and not summary_task.done():
-            summary_task.cancel()
-            await asyncio.gather(summary_task, return_exceptions=True)
 
 
-async def _watch_progress(
-    queue: ProgressSink,
-    future,
-    *,
-    stage: str,
-    start_percent: int,
-    end_percent: int,
-    estimated_duration: float,
-    label: str,
-) -> None:
-    start_time = time.time()
-    update_interval = 0.5
-    while not future.done():
-        elapsed = time.time() - start_time
-        progress_ratio = min(elapsed / estimated_duration, 1.0)
-        eased_progress = 1 - (1 - progress_ratio) ** 2
-        current_percent = int(
-            start_percent + (end_percent - start_percent) * eased_progress
-        )
-        await queue.put(
-            {
-                "stage": stage,
-                "percent": current_percent,
-                "message": f"{label}... ({elapsed:.0f}s)",
-            }
-        )
+def _model_call(function, *args, **kwargs) -> asyncio.Future:
+    """Run a call to a model in a thread of its own.
+
+    After Stop, the call holds its thread until the model sends its next piece of text. In a
+    shared pool a few of those would block every other job.
+    """
+    future: concurrent.futures.Future = concurrent.futures.Future()
+
+    def run():
         try:
-            await asyncio.wait_for(asyncio.shield(future), timeout=update_interval)
-            break
-        except asyncio.TimeoutError:
-            continue
+            future.set_result(function(*args, **kwargs))
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    threading.Thread(target=run, daemon=True).start()
+    return asyncio.wrap_future(future)
+
+
+class _LiveText:
+    """The reply so far, written by the model's thread and read by the job."""
+
+    def __init__(self, stop: threading.Event) -> None:
+        self.text = ""
+        self._stop = stop
+
+    def update(self, text: str) -> None:
+        if self._stop.is_set():
+            raise GenerationStopped
+        self.text = text
+
+
+def _writing_progress(live: _LiveText, target: int, seconds: int) -> dict:
+    text = live.text
+    words = len(text.split())
+    return {
+        "stage": "text",
+        "percent": 5 + int(75 * min(words / target, 1)),
+        "message": f"{words:,} words" if words else f"Waiting for the model... {seconds}s",
+        "text": text,
+    }
+
+
+def _timer(stage: str, percent: int, message: str) -> Callable[[int], dict]:
+    return lambda seconds: {"stage": stage, "percent": percent, "message": f"{message} {seconds}s"}
+
+
+async def _report(
+    queue: ProgressSink, work: asyncio.Future, describe: Callable[[int], dict], stop: threading.Event
+):
+    """Pass on describe(seconds so far) whenever it changes, until the work is done or stopped."""
+    started, latest = time.monotonic(), None
+    while True:
+        if stop.is_set():
+            # A thread cannot be interrupted. It ends at its next piece of text, unwatched.
+            work.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
+            raise GenerationStopped
+        done = work.done()
+        update = describe(int(time.monotonic() - started))
+        if update != latest:
+            await queue.put(update)
+            latest = update
+        if done:
+            return await work
+        await asyncio.wait({work}, timeout=0.1)

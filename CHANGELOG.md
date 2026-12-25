@@ -8,15 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- CodeCov integration for test coverage tracking
-- Dependabot for automated dependency updates
+- Local writing with Ollama or any OpenAI-compatible server, on this computer or another one on your network
+- Local illustrations with ComfyUI
+- Read a chapter while it is written, and stop it at any point
+- Context size setting for local models
+- Lore shows where each character is now
+- "Pick for me" when you don't want to choose what happens next
 
 ### Changed
-- Improved README with technical architecture details and design decisions
-- Fixed ruff configuration (removed invalid rule selectors)
+- New reader, library and settings
+- Each new chapter is written with the latest chapters in full, plus summaries and passages from older ones
+- Chapters are written as plain prose first. The summary, choices and character updates are read from the finished chapter
+- Continuing a story waits for you to pick a choice
+- Worlds follow the model in Settings unless you give them their own, and a world's own model is only used with providers that offer it
+- The app stays on the provider you chose. It used to switch to another one with a saved key when a request failed
+
+### Removed
+- The terminal UI and its `play` command. `python -m living_storyworld` now opens the web app
+- Groq, Together AI, Hugging Face, Replicate, fal.ai and Pollinations. If you used one of them, the app goes back to Ollama for writing or to no illustrations until you choose another service in Settings. OpenRouter also runs models on Groq and Together AI
 
 ### Fixed
-- Import sorting issues in cli.py and world.py
+- A failed illustration no longer loses the finished chapter
+- Errors show the cause, such as a rejected key or a model server that isn't running
+- The `--preset` and `--focus` options of the `chapter` command work
+- Other websites can't change your settings while the app is running
 
 ## [1.0.2] - 2025-11-13
 

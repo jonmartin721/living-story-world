@@ -2,7 +2,9 @@
 
 
 import importlib
+from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -147,6 +149,23 @@ class TestErrorHandling:
         assert response.status_code == 404
 
 
+def test_other_websites_cannot_change_settings(monkeypatch):
+    from unittest.mock import Mock
+
+    from living_storyworld.webapp import app
+
+    save = Mock()
+    monkeypatch.setattr("living_storyworld.api.settings.save_user_settings", save)
+    client = TestClient(app)
+    for origin in ("https://example.com", "null", "http://localhost.example.com"):
+        response = client.post("/api/settings/clear-keys", headers={"Origin": origin})
+        assert response.status_code == 403
+    save.assert_not_called()
+    assert client.get("/api/health", headers={"Origin": "https://example.com"}).status_code == 200
+    for headers in ({}, {"Origin": "http://127.0.0.1:8017"}):
+        assert client.post("/api/settings/clear-keys", headers=headers).status_code == 200
+
+
 def test_webapp_mounts_worlds_on_clean_start(tmp_path, monkeypatch):
     worlds_dir = tmp_path / "worlds"
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", worlds_dir)
@@ -164,3 +183,18 @@ def test_webapp_mounts_worlds_on_clean_start(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert response.text == "hello"
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [("192.168.1.20:8001", 200), ("storybox.tail1234.ts.net", 200), ("rebound.example.com", 403)],
+)
+def test_pages_opened_from_the_home_network_can_make_changes(address, expected):
+    """A public name that matches is refused: its owner can point it at this computer."""
+    from living_storyworld.webapp import app
+
+    with patch("living_storyworld.api.settings.save_user_settings"):
+        response = TestClient(app).put(
+            "/api/settings", json={}, headers={"Host": address, "Origin": f"http://{address}"}
+        )
+    assert response.status_code == expected

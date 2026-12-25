@@ -1,5 +1,8 @@
 import asyncio
+import threading
 import time
+
+FINISHED_STAGES = {"complete", "error", "stopped"}
 
 
 class ChapterProgress:
@@ -9,6 +12,9 @@ class ChapterProgress:
         self.slug = slug
         self.job_id = job_id
         self.latest: dict = {"stage": "init", "percent": 0, "message": "Starting..."}
+        self.number: int | None = None
+        self.text = ""
+        self.stop = threading.Event()
         self.version = 1
         self.finished_at: float | None = None
         self.changed = asyncio.Condition()
@@ -17,9 +23,11 @@ class ChapterProgress:
         async with self.changed:
             if self.finished_at is not None:
                 return
-            self.latest = update
+            self.text = update.get("text", self.text)
+            self.number = update.get("number", self.number)
+            self.latest = {**{key: value for key, value in update.items() if key != "text"}, "number": self.number}
             self.version += 1
-            if update["stage"] in {"complete", "error"}:
+            if update["stage"] in FINISHED_STAGES:
                 self.finished_at = time.monotonic()
             self.changed.notify_all()
 
@@ -27,23 +35,28 @@ class ChapterProgress:
         stage = self.latest["stage"]
         return {
             "job_id": self.job_id,
-            "status": stage if stage in {"complete", "error"} else "running",
+            "status": stage if stage in FINISHED_STAGES else "running",
             "progress": self.latest if self.finished_at is None else None,
+            "text": self.text if self.finished_at is None else "",
             "chapter": self.latest.get("chapter"),
             "error": self.latest.get("error"),
         }
 
     async def updates(self):
-        version = 0
+        """Yield each change for one reader: progress, and the chapter's text as it grows."""
+        version, sent = 0, ""
         while True:
             async with self.changed:
                 try:
                     await asyncio.wait_for(self.changed.wait_for(lambda: version != self.version), 15)
                 except asyncio.TimeoutError:
-                    update = None
-                else:
-                    version = self.version
-                    update = self.latest
+                    yield None
+                    continue
+                version, update, text = self.version, self.latest, self.text
             yield update
-            if update is not None and update["stage"] in {"complete", "error"}:
+            if update["stage"] in FINISHED_STAGES:
                 return
+            if text != sent:
+                append = text.startswith(sent)
+                yield {"stage": "draft", "text": text[len(sent):] if append else text, "append": append}
+                sent = text

@@ -14,10 +14,12 @@ class Character:
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints
+    status: Optional[str] = None  # Where they are and what is true for them now
+    last_seen: Optional[int] = None  # Chapter number
 
     @classmethod
     def from_dict(cls, data: "Character | dict") -> "Character":
-        if isinstance(data, cls):
+        if isinstance(data, Character):
             return data
         return cls(**data)
 
@@ -34,7 +36,7 @@ class Location:
 
     @classmethod
     def from_dict(cls, data: "Location | dict") -> "Location":
-        if isinstance(data, cls):
+        if isinstance(data, Location):
             return data
         return cls(**data)
 
@@ -51,7 +53,7 @@ class Item:
 
     @classmethod
     def from_dict(cls, data: "Item | dict") -> "Item":
-        if isinstance(data, cls):
+        if isinstance(data, Item):
             return data
         return cls(**data)
 
@@ -67,7 +69,7 @@ class Choice:
 
     @classmethod
     def from_dict(cls, data: "Choice | dict") -> "Choice":
-        if isinstance(data, cls):
+        if isinstance(data, Choice):
             return data
         return cls(**data)
 
@@ -81,7 +83,7 @@ class Chapter:
     title: str
     filename: str
     summary: Optional[str] = None
-    ai_summary: Optional[str] = None  # AI-generated concise summary for continuity
+    ai_summary: Optional[str] = None  # Only in chapters from before summary held it
     scene_prompt: Optional[str] = None
     image_prompt: Optional[str] = None  # Concise prompt optimized for image generation
     characters_in_scene: List[str] = field(default_factory=list)
@@ -99,7 +101,7 @@ class Chapter:
 
     @classmethod
     def from_dict(cls, data: "Chapter | dict") -> "Chapter":
-        if isinstance(data, cls):
+        if isinstance(data, Chapter):
             return data
         payload = dict(data)
         payload["choices"] = [
@@ -117,10 +119,12 @@ class WorldConfig:
     slug: str
     theme: str
     style_pack: str = "storybook-ink"
-    text_model: str = (
-        "gemini-2.5-flash"  # Will be overridden by user's chosen provider during world creation
-    )
-    image_model: str = "flux-dev"
+    # Model overrides. Empty follows Settings. An override applies only while the provider
+    # it was chosen for is selected.
+    text_model: str = ""
+    text_provider: str = ""
+    image_model: str = ""
+    image_provider: str = ""
     maturity_level: str = "general"  # general, teen, mature, explicit
     preset: str = "cozy-adventure"  # Narrative preset defines the vibe/tone
     enable_choices: bool = False  # Interactive chapter choices
@@ -137,7 +141,7 @@ class WorldConfig:
 
     @classmethod
     def from_dict(cls, data: "WorldConfig | dict") -> "WorldConfig":
-        if isinstance(data, cls):
+        if isinstance(data, WorldConfig):
             return data
         return cls(**data)
 
@@ -166,7 +170,7 @@ class WorldState:
 
     @classmethod
     def from_dict(cls, data: "WorldState | dict") -> "WorldState":
-        if isinstance(data, cls):
+        if isinstance(data, WorldState):
             return data
         payload = dict(data)
         return cls(
@@ -204,32 +208,19 @@ class WorldState:
         }
 
 
-@dataclass(frozen=True)
-class ResolvedGenerationSettings:
-    text_provider: str
-    image_provider: str
-    text_provider_order: List[str]
-    preferred_text_model: Optional[str]
-    preferred_image_model: Optional[str]
+@dataclass
+class ChapterNotes:
+    """What the app learns from reading a finished chapter."""
+
+    summary: Optional[str] = None
+    image_prompt: Optional[str] = None
+    characters: List[Dict[str, str]] = field(default_factory=list)  # name, description, status
+    locations: List[Dict[str, str]] = field(default_factory=list)  # name, description
+    choices: List[Choice] = field(default_factory=list)
 
 
 @dataclass
 class GeneratedChapterDraft:
     markdown: str
     title: str
-    summary: Optional[str] = None
-    scene_prompt: Optional[str] = None
-    image_prompt: Optional[str] = None
-    characters_in_scene: List[str] = field(default_factory=list)
-    choices: List[Choice] = field(default_factory=list)
     text_model_used: Optional[str] = None
-    text_provider_used: Optional[str] = None
-    new_characters: List[dict] = field(default_factory=list)
-    new_locations: List[dict] = field(default_factory=list)
-    metadata: Dict[str, object] = field(default_factory=dict)
-
-
-@dataclass
-class ChapterJobResult:
-    chapter: Chapter
-    scene: Optional[str] = None

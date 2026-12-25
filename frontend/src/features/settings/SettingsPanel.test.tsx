@@ -16,13 +16,8 @@ const settings: SettingsResponse = {
   reader_font_family: "Georgia",
   reader_font_size: "medium",
   has_openai_key: false,
-  has_together_key: false,
-  has_huggingface_key: false,
-  has_groq_key: false,
   has_openrouter_key: false,
   has_gemini_key: true,
-  has_replicate_token: false,
-  has_fal_key: false,
 };
 beforeEach(() => {
   vi.mocked(api.getProviders).mockResolvedValue({

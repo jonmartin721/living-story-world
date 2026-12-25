@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from ..exceptions import LivingStoryworldError, describe_error
 from ..generator import resolve_image_model
 from ..image import generate_scene_result
 from .dependencies import get_validated_world_slug, load_world_async
@@ -74,20 +75,23 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
     image_model = resolve_image_model(cfg, settings)
 
     loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(
-        executor,
-        partial(
-            generate_scene_result,
-            dirs["base"],
-            image_model,
-            cfg.style_pack,
-            prompt,
-            chapter_num,
-            "16:9",
-            True,
-            revision=True,
-        ),
-    )
+    try:
+        result = await loop.run_in_executor(
+            executor,
+            partial(
+                generate_scene_result,
+                dirs["base"],
+                image_model,
+                cfg.style_pack,
+                prompt,
+                chapter_num,
+                "16:9",
+                True,
+                revision=True,
+            ),
+        )
+    except LivingStoryworldError as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
     image_path = result.image_path
     scene_filename = image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
 

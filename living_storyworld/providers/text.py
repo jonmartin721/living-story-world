@@ -1,16 +1,16 @@
-"""Text generation provider abstractions and implementations."""
+"""Text generation providers."""
 
 from __future__ import annotations
 
-import logging
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Callable, Optional
 
+from ..exceptions import GenerationStopped, InvalidModelError, LivingStoryworldError, handle_api_error
 from .catalog import TEXT_PROVIDERS, default_model, text_cost
 
-logger = logging.getLogger(__name__)
+Messages = list[dict[str, str]]
 
 
 def _init_api_key(
@@ -19,11 +19,19 @@ def _init_api_key(
     """Get API key from parameter or environment variable."""
     key = api_key or os.environ.get(env_var)
     if not key:
-        raise RuntimeError(
-            f"{provider_name} API key not found. "
-            f"Set {env_var} environment variable or pass api_key parameter."
-        )
+        raise RuntimeError(f"{provider_name} API key not found. Add it in Settings or set {env_var}.")
     return key
+
+
+def without_reasoning(text: str) -> str:
+    """Drop the reasoning some servers send as part of the reply.
+
+    Works on a reply that is still arriving: nothing is returned until the reasoning ends.
+    """
+    if "</think>" in text:
+        return text.split("</think>", 1)[1].lstrip()
+    start = text.lstrip()
+    return "" if start.startswith("<think>") or "<think>".startswith(start) else text
 
 
 @dataclass
@@ -37,313 +45,149 @@ class TextGenerationResult:
 
 
 class TextProvider(ABC):
-    """Abstract base class for text generation providers."""
+    """A service that writes text. provider_id is its key in the catalog."""
+
+    provider_id: str
+    provider_name: str
+    requires_api_key = True
 
     @abstractmethod
     def generate(
         self,
-        messages: list[dict[str, str]],
+        messages: Messages,
         temperature: float = 1.0,
         model: Optional[str] = None,
+        *,
+        schema: Optional[dict] = None,
+        on_text: Optional[Callable[[str], None]] = None,
     ) -> TextGenerationResult:
-        """Generate text from messages.
+        """Reply to messages.
 
-        Args:
-            messages: List of message dicts with 'role' and 'content' keys
-            temperature: Sampling temperature (0.0-2.0)
-            model: Optional model override
-
-        Returns:
-            TextGenerationResult with generated content and metadata
+        schema is a JSON schema for the reply. Providers enforce it when they can, so the
+        messages must still describe the JSON and the caller must still check it.
+        on_text receives the whole reply so far each time more of it arrives. It can raise
+        GenerationStopped to end the request.
         """
-        pass
 
-    @abstractmethod
     def get_default_model(self) -> str:
-        """Get the default model for this provider."""
-        pass
+        return default_model(self.provider_id)
 
-    @abstractmethod
-    def estimate_cost(
-        self, messages: list[dict[str, str]], model: Optional[str] = None
-    ) -> float:
-        """Estimate cost in USD for generating with these messages."""
-        pass
+    def estimate_cost(self, messages: Messages, model: Optional[str] = None) -> Optional[float]:
+        """Estimate cost in USD for a reply of about 1,000 tokens."""
+        return self._cost(messages, model or self.get_default_model(), "x" * 4000)
 
-    @property
-    @abstractmethod
-    def provider_name(self) -> str:
-        """Human-readable provider name."""
-        pass
+    def _cost(self, messages: Messages, model: str, reply: str) -> Optional[float]:
+        prompt_length = sum(len(message["content"]) for message in messages)
+        return text_cost(self.provider_id, model, max(1, prompt_length // 4), len(reply) // 4)
 
-    @property
-    @abstractmethod
-    def requires_api_key(self) -> bool:
-        """Whether this provider requires an API key."""
-        pass
+    def _result(self, reply: str, model: str, messages: Messages, usage: Optional[tuple[int, int]] = None) -> TextGenerationResult:
+        content = without_reasoning(reply)
+        if not content.strip():
+            raise LivingStoryworldError(f"{self.provider_name} returned no text. Try again or choose another model.")
+        cost = text_cost(self.provider_id, model, *usage) if usage else self._cost(messages, model, reply)
+        return TextGenerationResult(content, self.provider_id, model, cost)
 
 
 class OpenAICompatibleProvider(TextProvider):
-    """Base class for providers using the OpenAI SDK with custom base URLs."""
+    """Anything that speaks OpenAI's chat completions API."""
 
-    @abstractmethod
-    def get_base_url(self) -> Optional[str]:
-        """Get the base URL for this provider. None for native OpenAI."""
-        pass
-
-    def generate(
-        self,
-        messages: list[dict[str, str]],
-        temperature: float = 1.0,
-        model: Optional[str] = None,
-    ) -> TextGenerationResult:
-        try:
-            from openai import OpenAI
-        except ImportError as e:
-            raise RuntimeError(
-                "OpenAI SDK not installed. Run: pip install openai>=1.0"
-            ) from e
-
-        base_url = self.get_base_url()
-        if base_url:
-            client = OpenAI(
-                api_key=self.api_key, base_url=base_url, timeout=120, max_retries=1
-            )  # pylint: disable=no-member
-        else:
-            client = OpenAI(api_key=self.api_key, timeout=120, max_retries=1)  # pylint: disable=no-member
-
-        model_name = model or self.get_default_model()
-
-        resp = client.chat.completions.create(
-            model=model_name,
-            messages=messages,  # type: ignore
-            temperature=temperature,
-        )
-
-        content = resp.choices[0].message.content or ""
-        cost = self.estimate_cost(messages, model_name)
-        provider_id = {"Together AI": "together", "Hugging Face": "huggingface"}.get(self.provider_name, self.provider_name.lower())
-        usage = getattr(resp, "usage", None)
-        if usage and isinstance(usage.prompt_tokens, int) and isinstance(usage.completion_tokens, int):
-            cost = text_cost(provider_id, model_name, usage.prompt_tokens, usage.completion_tokens)
-        if not content.strip():
-            raise RuntimeError(f"{self.provider_name} returned no story. Please try again.")
-
-        return TextGenerationResult(
-            content=content,
-            provider=provider_id,
-            model=model_name,
-            estimated_cost=cost,
-        )
-
-
-class OpenAIProvider(TextProvider):
-    """OpenAI text generation provider."""
-
-    ALLOWED_MODELS = {
-        "gpt-5.6-luna",
-        "gpt-5.4-mini",
-        "gpt-5.4-nano",
-        "gpt-5",
-        "gpt-5-mini",
-        "gpt-5-nano",
-        "gpt-5-chat",
-        "gpt-4o",
-        "gpt-4o-mini",
-        "gpt-4-turbo",
-        "gpt-4",
-        "gpt-3.5-turbo",
-    }
+    env_var: str
+    base_url: Optional[str] = None
+    timeout = 120
+    max_retries = 1
 
     def __init__(self, api_key: Optional[str] = None):
-        self.api_key = _init_api_key("OPENAI_API_KEY", "OpenAI", api_key)
+        self.api_key = _init_api_key(self.env_var, self.provider_name, api_key)
 
-    def generate(
-        self,
-        messages: list[dict[str, str]],
-        temperature: float = 1.0,
-        model: Optional[str] = None,
-    ) -> TextGenerationResult:
-        from ..exceptions import InvalidModelError, handle_api_error
+    def request_options(self, model: str, temperature: float) -> dict[str, Any]:
+        return {"temperature": temperature}
 
-        # VALIDATION: Temperature bounds
-        if not 0.0 <= temperature <= 2.0:
-            raise ValueError(
-                f"Temperature must be between 0.0 and 2.0, got {temperature}"
-            )
+    def explain(self, error: Exception) -> LivingStoryworldError:
+        return handle_api_error(error, self.provider_name)
 
-        try:
-            from openai import OpenAI
-        except ImportError as e:
-            raise RuntimeError(
-                "OpenAI SDK not installed. Run: pip install openai>=1.0"
-            ) from e
+    def generate(self, messages, temperature=1.0, model=None, *, schema=None, on_text=None) -> TextGenerationResult:
+        from openai import BadRequestError, OpenAI, UnprocessableEntityError
 
-        client = OpenAI(api_key=self.api_key, timeout=120, max_retries=1)
         model_name = model or self.get_default_model()
+        request = {"model": model_name, "messages": messages, **self.request_options(model_name, temperature)}
+        client = OpenAI(
+            api_key=self.api_key, base_url=self.base_url, timeout=self.timeout, max_retries=self.max_retries
+        )
+        try:
+            if schema:
+                enforced = {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}}
+                try:
+                    reply, finish_reason, usage = self._send(client, {**request, "response_format": enforced}, on_text)
+                except (BadRequestError, UnprocessableEntityError):
+                    # Not every model behind these APIs can enforce a schema.
+                    reply, finish_reason, usage = self._send(client, request, on_text)
+            else:
+                reply, finish_reason, usage = self._send(client, request, on_text)
+        except GenerationStopped:
+            raise
+        except Exception as exc:
+            raise self.explain(exc) from exc
+        finally:
+            client.close()
+        if finish_reason == "length":
+            raise LivingStoryworldError(
+                f"{self.provider_name} reached its output limit before finishing",
+                help_text="Choose a shorter chapter, turn reasoning off in Settings or raise the model's output limit",
+            )
+        return self._result(reply, model_name, messages, usage)
 
-        # VALIDATION: Model name
-        if model_name not in self.ALLOWED_MODELS and not model_name.startswith(("gpt-", "ft:", "o3", "o4")):
-            raise InvalidModelError("OpenAI", model_name, list(self.ALLOWED_MODELS))
+    @staticmethod
+    def _send(client, request: dict, on_text) -> tuple[str, Optional[str], Optional[tuple[int, int]]]:
+        """Return the reply, why it ended and its (input, output) token counts."""
+        if on_text is None:
+            response = client.chat.completions.create(**request)
+            choice, usage = response.choices[0], response.usage
+            tokens = (usage.prompt_tokens, usage.completion_tokens) if usage else None
+            return choice.message.content or "", choice.finish_reason, tokens
+        reply, finish_reason = "", None
+        with client.chat.completions.create(**request, stream=True) as chunks:
+            for chunk in chunks:
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                finish_reason = choice.finish_reason or finish_reason
+                reply += choice.delta.content or ""
+                on_text(without_reasoning(reply))
+        return reply, finish_reason, None
 
-        # The original GPT-5 reasoning models reject sampling parameters.
+
+class OpenAIProvider(OpenAICompatibleProvider):
+    provider_id = "openai"
+    provider_name = "OpenAI"
+    env_var = "OPENAI_API_KEY"
+
+    def request_options(self, model, temperature):
+        if not model.startswith(("gpt-", "ft:", "o3", "o4")):
+            raise InvalidModelError("OpenAI", model, [item["id"] for item in TEXT_PROVIDERS["openai"]["models"]])
+        # The GPT-5 family and the o-series reject sampling parameters.
         # https://developers.openai.com/api/docs/guides/latest-model
-        generation_options = {}
-        if not model_name.startswith(("gpt-5", "gpt-6", "o3", "o4")):
-            generation_options["temperature"] = temperature
-        if model_name.startswith("gpt-5.6"):
-            generation_options["reasoning_effort"] = "none"
-
-        try:
-            resp = client.chat.completions.create(
-                model=model_name,
-                messages=messages,  # type: ignore
-                **generation_options,
-            )
-        except Exception as e:
-            # Convert to user-friendly error
-            raise handle_api_error(e, "OpenAI") from e
-
-        content = resp.choices[0].message.content or ""
-        cost = self.estimate_cost(messages, model_name)
-        usage = getattr(resp, "usage", None)
-        if usage and isinstance(usage.prompt_tokens, int) and isinstance(usage.completion_tokens, int):
-            provider_id = {"Together AI": "together", "Hugging Face": "huggingface"}.get(self.provider_name, self.provider_name.lower())
-            cost = text_cost(provider_id, model_name, usage.prompt_tokens, usage.completion_tokens)
-        if not content.strip():
-            raise RuntimeError(f"{self.provider_name} returned no story. Please try again.")
-
-        return TextGenerationResult(
-            content=content,
-            provider="openai",
-            model=model_name,
-            estimated_cost=cost,
-        )
-
-    def get_default_model(self) -> str:
-        return default_model("openai")
-
-    def estimate_cost(self, messages, model=None):
-        input_tokens = max(1, sum(len(m["content"]) for m in messages) // 4)
-        return text_cost("openai", model or self.get_default_model(), input_tokens, 1000)
-
-    @property
-    def provider_name(self) -> str:
-        return "OpenAI"
-
-    @property
-    def requires_api_key(self) -> bool:
-        return True
-
-
-class TogetherAIProvider(OpenAICompatibleProvider):
-    """Together AI text generation provider."""
-
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = _init_api_key("TOGETHER_API_KEY", "Together AI", api_key)
-
-    def get_base_url(self) -> Optional[str]:
-        return "https://api.together.xyz/v1"
-
-    def get_default_model(self) -> str:
-        return default_model("together")
-
-    def estimate_cost(self, messages, model=None):
-        input_tokens = max(1, sum(len(m["content"]) for m in messages) // 4)
-        return text_cost("together", model or self.get_default_model(), input_tokens, 1000)
-
-    @property
-    def provider_name(self) -> str:
-        return "Together AI"
-
-    @property
-    def requires_api_key(self) -> bool:
-        return True
-
-
-class HuggingFaceProvider(OpenAICompatibleProvider):
-    """Hugging Face Inference Providers router (authenticated)."""
-
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = _init_api_key("HUGGINGFACE_API_KEY", "Hugging Face", api_key)
-
-    def get_base_url(self) -> str:
-        return "https://router.huggingface.co/v1"
-
-    def get_default_model(self) -> str:
-        return default_model("huggingface")
-
-    def estimate_cost(self, messages, model=None):
-        return None
-
-    @property
-    def provider_name(self) -> str:
-        return "Hugging Face"
-
-    @property
-    def requires_api_key(self) -> bool:
-        return True
-
-
-class GroqProvider(OpenAICompatibleProvider):
-    """Groq text generation provider."""
-
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = _init_api_key("GROQ_API_KEY", "Groq", api_key)
-
-    def get_base_url(self) -> Optional[str]:
-        return "https://api.groq.com/openai/v1"
-
-    def get_default_model(self) -> str:
-        return default_model("groq")
-
-    def estimate_cost(self, messages, model=None):
-        input_tokens = max(1, sum(len(m["content"]) for m in messages) // 4)
-        return text_cost("groq", model or self.get_default_model(), input_tokens, 1000)
-
-    @property
-    def provider_name(self) -> str:
-        return "Groq"
-
-    @property
-    def requires_api_key(self) -> bool:
-        return True
+        if model.startswith("gpt-5.6"):
+            return {"reasoning_effort": "none"}
+        if model.startswith(("gpt-5", "gpt-6", "o3", "o4")):
+            return {}
+        return {"temperature": temperature}
 
 
 class OpenRouterProvider(OpenAICompatibleProvider):
-    """OpenRouter text generation provider - supports GLM-4.6 and many other models."""
-
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = _init_api_key("OPENROUTER_API_KEY", "OpenRouter", api_key)
-
-    def get_base_url(self) -> Optional[str]:
-        return "https://openrouter.ai/api/v1"
-
-    def get_default_model(self) -> str:
-        return default_model("openrouter")
-
-    def estimate_cost(self, messages, model=None):
-        input_tokens = max(1, sum(len(m["content"]) for m in messages) // 4)
-        return text_cost("openrouter", model or self.get_default_model(), input_tokens, 1000)
-
-    @property
-    def provider_name(self) -> str:
-        return "OpenRouter"
-
-    @property
-    def requires_api_key(self) -> bool:
-        return True
+    provider_id = "openrouter"
+    provider_name = "OpenRouter"
+    env_var = "OPENROUTER_API_KEY"
+    base_url = "https://openrouter.ai/api/v1"
 
 
 class GeminiProvider(TextProvider):
-    """Google Gemini text generation provider."""
-
-    ALLOWED_MODELS = {item["id"] for item in TEXT_PROVIDERS["gemini"]["models"]}
+    provider_id = "gemini"
+    provider_name = "Gemini"
 
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = _init_api_key("GEMINI_API_KEY", "Gemini", api_key)
 
-    def generate(self, messages, temperature=1.0, model=None) -> TextGenerationResult:
+    def generate(self, messages, temperature=1.0, model=None, *, schema=None, on_text=None) -> TextGenerationResult:
         from google import genai
         from google.genai import types
 
@@ -351,72 +195,54 @@ class GeminiProvider(TextProvider):
         if model_name.startswith(("gemini-1.", "gemini-2.0")):
             raise ValueError("This Gemini model has retired. Choose a current model in Settings or Edit world.")
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
-        contents = [types.Content(
-            role="model" if m["role"] == "assistant" else "user",
-            parts=[types.Part.from_text(text=m["content"])],
-        ) for m in messages if m["role"] != "system"]
-        with genai.Client(api_key=self.api_key, http_options=types.HttpOptions(timeout=120_000)) as client:
-            response = client.models.generate_content(
-                model=model_name, contents=contents,
-                config=types.GenerateContentConfig(system_instruction=system or None, temperature=temperature),
+        contents: list = [
+            types.Content(
+                role="model" if m["role"] == "assistant" else "user",
+                parts=[types.Part.from_text(text=m["content"])],
             )
-        if not response.text:
+            for m in messages
+            if m["role"] != "system"
+        ]
+        config = types.GenerateContentConfig(
+            system_instruction=system or None,
+            temperature=temperature,
+            response_mime_type="application/json" if schema else None,
+            response_json_schema=schema,
+        )
+        reply, usage = "", None
+        with genai.Client(api_key=self.api_key, http_options=types.HttpOptions(timeout=120_000)) as client:
+            if on_text is None:
+                response = client.models.generate_content(model=model_name, contents=contents, config=config)
+                reply, usage = response.text or "", response.usage_metadata
+            else:
+                for chunk in client.models.generate_content_stream(
+                    model=model_name, contents=contents, config=config
+                ):
+                    reply += chunk.text or ""
+                    usage = chunk.usage_metadata or usage
+                    on_text(reply)
+        if not reply:
             raise ValueError("Gemini returned no story. The request may have been blocked; try a different premise.")
-        usage = response.usage_metadata
-        cost = self.estimate_cost(messages, model_name)
-        if usage and isinstance(usage.prompt_token_count, int):
-            cost = text_cost("gemini", model_name, usage.prompt_token_count,
-                             (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0))
-        return TextGenerationResult(response.text, "gemini", model_name, cost)
-
-    def get_default_model(self) -> str:
-        return default_model("gemini")
-
-    def estimate_cost(self, messages, model=None):
-        input_tokens = max(1, sum(len(m["content"]) for m in messages) // 4)
-        return text_cost("gemini", model or self.get_default_model(), input_tokens, 1000)
-
-    @property
-    def provider_name(self) -> str:
-        return "Gemini"
-
-    @property
-    def requires_api_key(self) -> bool:
-        return True
+        tokens = None
+        if usage and usage.prompt_token_count is not None:
+            tokens = (usage.prompt_token_count, (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0))
+        return self._result(reply, model_name, messages, tokens)
 
 
-def get_text_provider(
-    provider_name: str, api_key: Optional[str] = None
-) -> TextProvider:
-    """Factory function to get a text provider by name.
+def get_text_provider(provider_name: str, api_key: Optional[str] = None) -> TextProvider:
+    """Create a provider by its catalog key. Without an api_key it reads the environment."""
+    from .local import LocalProvider, OllamaProvider
 
-    Args:
-        provider_name: One of "openai", "together", "huggingface", "groq", "openrouter", "gemini"
-        api_key: Optional API key (falls back to environment variables)
-
-    Returns:
-        Configured TextProvider instance
-
-    Raises:
-        ValueError: If provider_name is not recognized
-    """
-    if provider_name.lower() in {"local", "ollama"}:
-        from .local import LocalProvider
-        return LocalProvider(api_key, provider=provider_name.lower())
     providers = {
+        "ollama": OllamaProvider,
+        "local": LocalProvider,
         "openai": OpenAIProvider,
-        "together": TogetherAIProvider,
-        "huggingface": HuggingFaceProvider,
-        "groq": GroqProvider,
-        "openrouter": OpenRouterProvider,
         "gemini": GeminiProvider,
+        "openrouter": OpenRouterProvider,
     }
-
     provider_class = providers.get(provider_name.lower())
     if not provider_class:
         raise ValueError(
-            f"Unknown text provider: {provider_name}. "
-            f"Available providers: {', '.join(providers.keys())}"
+            f"Unknown text provider: {provider_name}. Available providers: {', '.join(providers)}"
         )
-
     return provider_class(api_key=api_key)

@@ -23,14 +23,14 @@ git clone https://github.com/jonmartin721/living-story-world.git
 cd living-story-world
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 npm ci --prefix frontend
 npm run build --prefix frontend
 ```
 
-On Windows PowerShell, use `python -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`. Activation is optional.
+On Windows PowerShell, use `python -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt`. Activation is optional.
 
-Run `npm run verify` before submitting changes. It runs the backend tests, frontend tests, TypeScript checking, and the production build. Also run `.venv/Scripts/ruff check living_storyworld/` on Windows, or `.venv/bin/ruff check living_storyworld/` on Unix.
+Run `npm run verify` before submitting changes. It runs the backend tests, frontend tests, TypeScript checking, and the production build. CI also runs `ruff check living_storyworld/ tests/` and `mypy living_storyworld/`, and both have to pass.
 
 Edit the frontend in `frontend/src/`, then rebuild and include the generated `living_storyworld/web/` assets. Generated stories are stored in the root `/worlds/` directory, which Git ignores.
 
@@ -40,8 +40,8 @@ Edit the frontend in `frontend/src/`, then rebuild and include the generated `li
 # Start the web interface
 python3 -m living_storyworld.cli web
 
-# Interactive terminal UI
-python3 -m living_storyworld.cli play
+# Start the desktop app
+python3 -m living_storyworld.cli desktop
 ```
 
 ## Submitting Changes

@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import html as html_lib
 import os
+import random
+import sys
 from getpass import getpass
 from typing import Optional
 
 from rich import print
 
 from .config import STYLE_PACKS
-from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model
+from .exceptions import LivingStoryworldError, describe_error
+from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model, resolve_text_model
 from .image import generate_scene_result
 from .presets import PRESETS
 from .settings import (
@@ -18,7 +22,6 @@ from .settings import (
     save_user_settings,
 )
 from .storage import WORLDS_DIR, get_current_world, set_current_world, slugify
-from .tui import run_tui
 from .world import init_world, load_world, save_world, tick_world
 
 
@@ -65,11 +68,17 @@ def cmd_chapter(args: argparse.Namespace) -> None:
         raise SystemExit(2)
     cfg, state, dirs = load_world(slug)
 
+    previous = state.chapters[-1] if state.chapters else None
+    if cfg.enable_choices and previous and previous.choices and not previous.selected_choice_id:
+        choice = random.choice(previous.choices)
+        previous.selected_choice_id = choice.id
+        print(f"[yellow]No choice was made for chapter {previous.number}.[/] Continuing with: {choice.text}")
+
     ch = generate_chapter(
         dirs["base"],
-        cfg,
+        dataclasses.replace(cfg, preset=args.preset or cfg.preset),
         state,
-        make_scene_image=not args.no_images and settings.image_provider != "none",
+        focus=args.focus,
     )
 
     save_world(slug, cfg, state, dirs)
@@ -142,11 +151,13 @@ def cmd_info(args: argparse.Namespace) -> None:
             print("[bold]Current:[/] ", current)
         return
     cfg, state, dirs = load_world(slug)
+    settings = load_user_settings()
+    text_model, image_model = resolve_text_model(cfg, settings), resolve_image_model(cfg, settings)
     print(
         f"[bold]Title[/]: {cfg.title} | [bold]Slug[/]: {cfg.slug} | [bold]Theme[/]: {cfg.theme}"
     )
     print(
-        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {cfg.text_model} | [bold]Image[/]: {cfg.image_model}"
+        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {text_model or 'automatic'} | [bold]Image[/]: {image_model or 'automatic'}"
     )
     print(f"[bold]Ticks[/]: {state.tick} | [bold]Chapters[/]: {len(state.chapters)}")
 
@@ -232,7 +243,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
 def main(argv: Optional[list[str]] = None) -> None:
     p = argparse.ArgumentParser(
         prog="story",
-        description="Living Storyworld CLI (no-args opens the interactive UI)",
+        description="Living Storyworld CLI (opens the web app when no command is given)",
     )
     sub = p.add_subparsers(dest="cmd", required=False)
 
@@ -265,12 +276,12 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp = sub.add_parser("chapter", help="Generate the next chapter")
     sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.add_argument("--focus", help="Optional focus (character/location/goal)")
+    sp.add_argument("--focus", help="What this chapter should focus on (character, place or goal)")
     sp.add_argument(
         "--preset",
         choices=list(PRESETS.keys()),
         default=None,
-        help="Narrative style preset",
+        help="Narrative preset for this chapter (defaults to the world's)",
     )
     sp.add_argument(
         "--no-images", action="store_true", help="Do not auto-generate a scene image"
@@ -342,13 +353,6 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp.set_defaults(func=_web)
 
-    sp = sub.add_parser("play", help="Launch the interactive terminal UI")
-
-    def _play(_: argparse.Namespace) -> None:
-        run_tui()
-
-    sp.set_defaults(func=_play)
-
     sp = sub.add_parser("desktop", help="Launch the desktop application")
     sp.add_argument(
         "--port",
@@ -364,12 +368,11 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp.set_defaults(func=_desktop)
 
-    args = p.parse_args(argv)
-    if not args.cmd:
-        # No subcommand provided: launch TUI by default
-        run_tui()
-        return
-    args.func(args)
+    args = p.parse_args((sys.argv[1:] if argv is None else argv) or ["web"])
+    try:
+        args.func(args)
+    except LivingStoryworldError as exc:
+        raise SystemExit(describe_error(exc, "")) from exc
 
 
 if __name__ == "__main__":

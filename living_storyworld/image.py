@@ -3,88 +3,22 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
+import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
 
 from .config import STYLE_PACKS
+from .exceptions import GenerationStopped, handle_api_error
 from .providers import get_image_provider
+from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult
 from .settings import get_api_key_for_provider, load_user_settings
 from .storage import read_json, write_json
 
 logger = logging.getLogger(__name__)
-
-
-def safe_download_image(
-    url: str, output_path: Path, max_size_mb: int = 50, timeout: int = 30
-) -> Path:
-    """Safely download an image with size and timeout limits.
-
-    Security: Validates URL scheme, content type, and enforces size limits
-    to prevent SSRF, DoS, and other attacks.
-
-    Args:
-        url: The URL to download from
-        output_path: Where to save the downloaded file
-        max_size_mb: Maximum file size in MB (default: 50)
-        timeout: Request timeout in seconds (default: 30)
-
-    Returns:
-        Path to the downloaded file
-
-    Raises:
-        ValueError: If URL scheme is invalid, content type is wrong, or file too large
-        RuntimeError: If download fails
-    """
-    try:
-        import requests
-    except ImportError:
-        raise RuntimeError("requests library required. Run: pip install requests")
-
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(
-            f"Invalid URL scheme: {parsed.scheme}. Only http/https allowed."
-        )
-
-    # Stream download with limits
-    try:
-        response = requests.get(url, stream=True, timeout=timeout)
-        response.raise_for_status()
-    except requests.exceptions.Timeout:
-        raise RuntimeError(f"Download timed out after {timeout} seconds")
-    except requests.exceptions.RequestException as e:
-        raise RuntimeError(f"Download failed: {e}")
-
-    content_type = response.headers.get("Content-Type", "")
-    if not content_type.startswith("image/"):
-        logging.warning(f"Unexpected content type: {content_type} (expected image/*)")
-
-    content_length = int(response.headers.get("Content-Length", 0))
-    max_bytes = max_size_mb * 1024 * 1024
-    if content_length > max_bytes:
-        raise ValueError(f"File too large: {content_length} bytes (max: {max_bytes})")
-
-    # Download in chunks
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    downloaded = 0
-
-    try:
-        with output_path.open("wb") as f:
-            for chunk in response.iter_content(chunk_size=8192):
-                downloaded += len(chunk)
-                if downloaded > max_bytes:
-                    raise ValueError(f"Download exceeded size limit ({max_size_mb} MB)")
-                f.write(chunk)
-    except Exception:
-        # Clean up partial file after the file handle has been closed.
-        output_path.unlink(missing_ok=True)
-        raise
-
-    logging.info(f"Downloaded {downloaded} bytes to {output_path}")
-    return output_path
 
 
 def _cache_key(
@@ -123,6 +57,7 @@ def generate_scene_result(
     bypass_cache: bool = False,
     *,
     revision: bool = False,
+    stop: Optional[threading.Event] = None,
 ) -> ImageGenerationResult:
     """Generate a scene image using the configured image provider.
 
@@ -134,6 +69,7 @@ def generate_scene_result(
         chapter_num: Optional chapter number for filename
         aspect_ratio: Image aspect ratio (default "16:9" for landscape)
         bypass_cache: If True, generate a new image even if cached version exists
+        stop: Discards the image if set before it is finished
 
     Returns:
         Generated image path and the provider/model that actually produced it.
@@ -184,23 +120,30 @@ def generate_scene_result(
     image_provider_name = settings.image_provider
     api_key = get_api_key_for_provider(image_provider_name, settings)
 
-    try:
-        provider = get_image_provider(image_provider_name, api_key=api_key)
-        image_result = provider.generate(
-            prompt=full_prompt,
-            output_path=out,
-            aspect_ratio=aspect_ratio,
-            model=image_model,
-        )
+    # Drawn outside the world's folder, which may be deleted by the time a skipped image is done.
+    with tempfile.TemporaryDirectory() as folder:
+        drawn = Path(folder) / out.name
+        try:
+            provider = get_image_provider(image_provider_name, api_key=api_key)
+            image_result = provider.generate(
+                prompt=full_prompt,
+                output_path=drawn,
+                aspect_ratio=aspect_ratio,
+                model=image_model,
+            )
+        except Exception as exc:
+            logger.warning("Image generation failed with %s: %s", image_provider_name, exc)
+            raise handle_api_error(exc, IMAGE_PROVIDERS[image_provider_name]["name"]) from exc
         logger.info(
             "Generated image using %s (%s), estimated cost in USD: %s",
             image_result.provider,
             image_result.model,
             image_result.estimated_cost,
         )
-    except Exception:
-        logger.warning("Image generation failed with %s", image_provider_name)
-        raise
+        if stop and stop.is_set():
+            raise GenerationStopped
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(drawn, out)
 
     _append_media_index(
         base_dir,

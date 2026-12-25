@@ -1,5 +1,7 @@
 """Curated starting points, with custom model IDs supported by each service."""
 
+from typing import Any
+
 REVIEWED_ON = "2026-09-21"
 
 
@@ -9,7 +11,7 @@ def model(id, name, note, input_price=None, output_price=None):
     )
 
 
-TEXT_PROVIDERS = {
+TEXT_PROVIDERS: dict[str, dict[str, Any]] = {
     "ollama": dict(
         name="Ollama · local",
         url="https://docs.ollama.com/quickstart",
@@ -81,42 +83,6 @@ TEXT_PROVIDERS = {
             ),
         ],
     ),
-    "groq": dict(
-        name="Groq",
-        url="https://console.groq.com/docs/models",
-        models=[
-            model(
-                "openai/gpt-oss-120b",
-                "GPT-OSS 120B",
-                "Free tier available with rate limits; paid rates below",
-                0.15,
-                0.60,
-            ),
-            model(
-                "openai/gpt-oss-20b", "GPT-OSS 20B", "Lowest-cost option", 0.075, 0.30
-            ),
-        ],
-    ),
-    "together": dict(
-        name="Together AI",
-        url="https://docs.together.ai/docs/serverless/models",
-        models=[
-            model(
-                "openai/gpt-oss-120b",
-                "GPT-OSS 120B",
-                "Affordable open-weight model",
-                0.15,
-                0.60,
-            ),
-            model(
-                "zai-org/GLM-5.3-Flash",
-                "GLM-5.3 Flash",
-                "Recent, low-cost alternative",
-                0.15,
-                0.50,
-            ),
-        ],
-    ),
     "openrouter": dict(
         name="OpenRouter",
         url="https://openrouter.ai/models",
@@ -133,25 +99,22 @@ TEXT_PROVIDERS = {
             ),
         ],
     ),
-    "huggingface": dict(
-        name="Hugging Face",
-        url="https://huggingface.co/docs/inference-providers/index",
-        models=[
-            model(
-                "openai/gpt-oss-120b:cheapest",
-                "GPT-OSS 120B · cheapest route",
-                "Usage billed by the selected provider",
-            ),
-            model(
-                "openai/gpt-oss-120b:fastest",
-                "GPT-OSS 120B · fastest route",
-                "Usage billed by the selected provider",
-            ),
-        ],
-    ),
 }
 
-IMAGE_PROVIDERS = {
+# Older versions saved a default like these into every world without its service. Most of the
+# services are gone, so a world that still has one follows Settings.
+OLD_TEXT_DEFAULTS = {
+    "llama-3.3-70b-versatile",
+    "meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo",
+    "mistralai/Mistral-7B-Instruct-v0.3",
+    "openai/gpt-oss-120b:cheapest",
+    "openai/gpt-oss-120b:fastest",
+    "openai/gpt-oss-20b",
+    "z-ai/glm-4.6",
+    "zai-org/GLM-5.3-Flash",
+}
+
+IMAGE_PROVIDERS: dict[str, dict[str, Any]] = {
     "none": dict(
         name="No illustrations",
         url="",
@@ -198,52 +161,6 @@ IMAGE_PROVIDERS = {
             ),
         ],
     ),
-    "replicate": dict(
-        name="Replicate",
-        url="https://replicate.com/black-forest-labs/flux-schnell",
-        models=[
-            model(
-                "flux-schnell",
-                "FLUX Schnell",
-                "Fast illustrations · check current provider pricing",
-            ),
-            model("flux-dev", "FLUX Dev", "More detail · higher cost"),
-        ],
-    ),
-    "fal": dict(
-        name="fal.ai",
-        url="https://fal.ai/models/fal-ai/flux/schnell",
-        models=[
-            model(
-                "flux/schnell",
-                "FLUX Schnell",
-                "Fast illustrations · billed by resolution",
-            ),
-            model("flux/dev", "FLUX Dev", "More detail · higher cost"),
-        ],
-    ),
-    "pollinations": dict(
-        name="Pollinations",
-        url="https://enter.pollinations.ai",
-        models=[
-            model(
-                "black-forest-labs/flux.1-schnell",
-                "FLUX Schnell",
-                "Requires a Pollinations key and credits",
-            ),
-        ],
-    ),
-    "huggingface": dict(
-        name="Hugging Face",
-        url="https://huggingface.co/docs/inference-providers/tasks/text-to-image",
-        models=[
-            model(
-                "black-forest-labs/FLUX.1-schnell",
-                "FLUX Schnell",
-                "Requires a token with Inference Providers permission",
-            ),
-        ],
-    ),
 }
 
 
@@ -251,7 +168,7 @@ for provider_id, provider in TEXT_PROVIDERS.items():
     provider["billing"] = (
         "local"
         if provider_id in {"ollama", "local"}
-        else "free_tier" if provider_id in {"gemini", "groq", "openrouter"} else "paid"
+        else "free_tier" if provider_id in {"gemini", "openrouter"} else "paid"
     )
 
 for provider_id, provider in IMAGE_PROVIDERS.items():

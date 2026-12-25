@@ -32,7 +32,8 @@ type Props = {
   settings?: Pick<
     SettingsResponse,
     "default_style_pack" | "default_preset"
-  > | null;
+  > &
+    Partial<Pick<SettingsResponse, "text_provider" | "image_provider">> | null;
 };
 
 function initialValue({
@@ -74,17 +75,30 @@ export function WorldEditor(props: Props) {
     JSON.stringify(initialValue(props)),
   );
   const [error, setError] = useState("");
+  // Only another world replaces what was typed. The current one also changes when a chapter is done.
+  const editing = props.mode === "edit" ? props.world?.config.slug : null;
   useEffect(() => {
     const next = initialValue(props);
     setValue(next);
     setBaseline(JSON.stringify(next));
-  }, [props.mode, props.world, props.randomWorld]);
+  }, [props.mode, editing, props.randomWorld]);
   const dirty = JSON.stringify(value) !== baseline;
   const guard = useUnsavedChanges(dirty, () => {
     if (!props.busy) props.onCancel();
   });
   const set = (key: keyof WorldInput, text: string | boolean) =>
     setValue((previous) => ({ ...previous, [key]: text }));
+  const unused = (kind: "text" | "image") => {
+    const saved = props.world?.config;
+    const providers = saved?.[`${kind}_model_providers`];
+    const current = props.settings?.[`${kind}_provider`];
+    return (
+      !!current &&
+      !!saved?.[`${kind}_model`] &&
+      !providers?.includes(current) &&
+      value[`${kind}_model`] === saved?.[`${kind}_model`]
+    );
+  };
   return (
     <Workspace
       title={props.mode === "edit" ? "Edit world" : "New world"}
@@ -109,6 +123,11 @@ export function WorldEditor(props: Props) {
         }}
       >
         <fieldset className="field-stack" disabled={props.busy}>
+          {props.mode === "create" && props.randomWorld?.is_sample && (
+            <p className="setup-notice" role="status">
+              Your writing model did not respond, so this is a built-in example.
+            </p>
+          )}
           <label>
             World title
             <input
@@ -229,28 +248,29 @@ export function WorldEditor(props: Props) {
               </label>
               {props.mode === "edit" && (
                 <>
-                  <p className="field-note">
-                    Saved models are preserved. Clear a model ID to follow the
-                    current default in Settings. IDs must belong to the provider
-                    selected there.
-                  </p>
                   <label>
                     Writing model override
                     <input
                       value={value.text_model ?? ""}
-                      maxLength={100}
+                      maxLength={500}
                       onChange={(e) => set("text_model", e.target.value)}
                       placeholder="Use app default"
                     />
+                    {unused("text") && (
+                      <small>Not used: this model belongs to another provider.</small>
+                    )}
                   </label>
                   <label>
                     Illustration model override
                     <input
                       value={value.image_model ?? ""}
-                      maxLength={100}
+                      maxLength={500}
                       onChange={(e) => set("image_model", e.target.value)}
                       placeholder="Use app default"
                     />
+                    {unused("image") && (
+                      <small>Not used: this model belongs to another provider.</small>
+                    )}
                   </label>
                 </>
               )}
@@ -284,7 +304,7 @@ export function WorldEditor(props: Props) {
               }
             >
               {props.busy
-                ? "Saving…"
+                ? "Saving..."
                 : props.mode === "edit"
                   ? "Save world"
                   : "Create world"}

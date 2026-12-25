@@ -5,15 +5,17 @@ import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 from .api import chapters, generate, images, settings, worlds
+from .providers.local import is_home_host
 
 
 def get_base_path() -> Path:
@@ -55,11 +57,31 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class SameSiteWritesMiddleware(BaseHTTPMiddleware):
+    """Stop other websites open in the same browser from changing worlds or settings.
+
+    CORS alone does not cover this: a cross-site POST without a JSON body is still sent.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        origin = request.headers.get("origin")
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and origin:
+            page = urlparse(origin)
+            # The same address is not enough: a website can point its own name at this computer.
+            own_page = page.netloc == request.headers.get("host") and is_home_host(page.hostname or "")
+            local = page.hostname in {"localhost", "127.0.0.1", "::1"}
+            if not (own_page or local or origin in allowed_origins):
+                return JSONResponse(
+                    {"detail": "This request came from another website."}, status_code=403
+                )
+        return await call_next(request)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown events."""
     # Startup
-    from .settings import load_user_settings
+    from .settings import get_available_text_providers, load_user_settings
     from .storage import WORLDS_DIR
 
     logging.basicConfig(
@@ -67,24 +89,14 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
 
-    # Suppress httpx INFO logs to reduce noise during API calls
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    # Both log every request they send
+    for client in ("httpx", "httpx2"):
+        logging.getLogger(client).setLevel(logging.WARNING)
 
     settings = load_user_settings()
 
-    # Warn about missing API keys
-    warnings = []
-    if not settings.openai_api_key and not os.environ.get("OPENAI_API_KEY"):
-        warnings.append("OpenAI API key not configured")
-    if not settings.replicate_api_token and not os.environ.get("REPLICATE_API_TOKEN"):
-        warnings.append("Replicate API token not configured")
-
-    if warnings:
-        for warning in warnings:
-            logging.warning(f"CONFIG: {warning}")
-        logging.info(
-            "Some API keys are missing. Configure them via /api/settings or environment variables."
-        )
+    if not get_available_text_providers(settings):
+        logging.warning("%s needs an API key. Add one in Settings.", settings.text_provider)
 
     # Check writable directories
     try:
@@ -137,7 +149,7 @@ app.add_middleware(
     max_age=600,  # Cache preflight requests for 10 minutes
 )
 
-# Add security headers middleware
+app.add_middleware(SameSiteWritesMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # Include API routers

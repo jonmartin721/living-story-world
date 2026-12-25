@@ -34,10 +34,14 @@ class LivingStoryworldError(Exception):
 
     def _log_error(self):
         """Log error to console with user-friendly formatting."""
-        logger.error(f"❌ {self.user_message}")
+        logger.error(self.user_message)
         if self.help_text:
-            logger.info(f"💡 {self.help_text}")
+            logger.info(self.help_text)
         logger.debug(f"Technical details: {self.message}")
+
+
+class GenerationStopped(Exception):
+    """The reader stopped the request."""
 
 
 class APIError(LivingStoryworldError):
@@ -160,9 +164,10 @@ class ServerError(APIError):
 class TimeoutError(APIError):
     """API request timed out."""
 
-    def __init__(self, provider: str, timeout: int):
-        message = f"{provider} request timed out after {timeout}s"
-        user_message = f"{provider} is responding slowly (timeout after {timeout}s)"
+    def __init__(self, provider: str, timeout: Optional[int] = None):
+        waited = f" after {timeout}s" if timeout else ""
+        message = f"{provider} request timed out{waited}"
+        user_message = f"{provider} is responding slowly (timeout{waited})"
         help_text = (
             f"{provider} took too long to respond. This usually means their servers are overloaded. "
             f"Please try again in a few minutes, or switch to a different provider."
@@ -224,116 +229,99 @@ class InvalidModelError(APIError):
         )
 
 
+def describe_error(error: Exception, fallback: str) -> str:
+    """What to tell the reader. Only our own errors are written for them."""
+    if not isinstance(error, LivingStoryworldError):
+        return fallback
+    parts = (error.user_message, error.help_text)
+    return " ".join(f"{part.strip().rstrip('.')}." for part in parts if part)
+
+
+def error_details(error: Exception) -> Optional[str]:
+    """The reason a service gave for refusing a request, if it gave one."""
+    data = getattr(error, "body", None)
+    if data is None:
+        try:
+            data = error.response.json()  # type: ignore[attr-defined]
+        except Exception:
+            data = None
+    if isinstance(data, str) and data:
+        return data
+    if isinstance(data, dict):
+        reason = data.get("error") or data.get("message") or data.get("detail")
+        if isinstance(reason, dict):
+            reason = reason.get("message")
+        if isinstance(reason, str):
+            return reason
+    reason = getattr(error, "message", None)
+    return reason if isinstance(reason, str) else None
+
+
+def _status_code(error: Exception) -> Optional[int]:
+    """The HTTP status of an error from requests, httpx, or an openai or Gemini client."""
+    response = getattr(error, "response", None)
+    for source, name in ((response, "status_code"), (error, "status_code"), (error, "code")):
+        value = getattr(source, name, None)
+        if isinstance(value, int):
+            return value
+    return None
+
+
 def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
-    """Convert generic exceptions to user-friendly errors.
-
-    Args:
-        error: The original exception
-        provider: Name of the provider (for error messages)
-
-    Returns:
-        LivingStoryworldError subclass with helpful messages
-    """
+    """Convert an error from a provider's client to one with a message for the reader."""
+    import httpx
+    import openai
     import requests
 
-    # Handle OpenAI SDK errors
-    try:
-        from openai import APIConnectionError
-        from openai import APIError as OpenAIAPIError
-        from openai import APITimeoutError
-        from openai import AuthenticationError as OpenAIAuthError
-        from openai import RateLimitError as OpenAIRateLimit
+    if isinstance(error, LivingStoryworldError):
+        return error
+    # Our provider code uses these two for messages already written for the reader.
+    # JSON decoding errors and the like are subclasses and stay technical.
+    if type(error) in (ValueError, RuntimeError):
+        return LivingStoryworldError(str(error))
 
-        if isinstance(error, OpenAIRateLimit):
-            return RateLimitError(provider)
-        elif isinstance(error, OpenAIAuthError):
-            return AuthenticationError(provider, str(error))
-        elif isinstance(error, APITimeoutError):
-            return TimeoutError(provider, timeout=60)
-        elif isinstance(error, APIConnectionError):
-            return NetworkError(provider, str(error))
-        elif isinstance(error, OpenAIAPIError):
-            # Generic OpenAI API error
-            status_code = getattr(error, "status_code", None)
-            if status_code:
-                if status_code >= 500:
-                    return ServerError(provider, status_code, str(error))
-                elif status_code == 400:
-                    return ContentPolicyError(provider, str(error))
-            return APIError(
-                provider,
-                str(error),
-                status_code=status_code,
-                user_message=f"API error from {provider}",
-                help_text="Check your request and try again",
-            )
-    except ImportError:
-        pass  # OpenAI SDK not installed, skip these checks
-
-    # Handle requests library errors
-    if isinstance(error, requests.exceptions.HTTPError):
-        status_code = error.response.status_code
-
-        # Try to get error details from response
-        details = None
-        try:
-            error_data = error.response.json()
-            details = error_data.get("error", {}).get("message") or error_data.get(
-                "message"
-            )
-        except Exception:
-            pass
-
-        if status_code == 429:
-            # Rate limit
-            retry_after = None
-            if "Retry-After" in error.response.headers:
-                try:
-                    retry_after = int(error.response.headers["Retry-After"])
-                except ValueError:
-                    pass
-            return RateLimitError(provider, retry_after)
-
-        elif status_code in (401, 403):
-            # Authentication error
-            return AuthenticationError(provider, details)
-
-        elif status_code == 402:
-            # Payment/quota error
-            return QuotaExceededError(provider)
-
-        elif status_code == 400:
-            # Bad request - could be content policy
-            if details and any(
-                word in details.lower()
-                for word in ["policy", "safety", "inappropriate", "content"]
-            ):
-                return ContentPolicyError(provider, details)
-            return APIError(
-                provider,
-                f"Invalid request: {details or 'Unknown error'}",
-                status_code=400,
-                user_message=f"Invalid request to {provider}",
-                help_text="Check your request parameters",
-            )
-
-        elif status_code >= 500:
-            # Server error
-            return ServerError(provider, status_code, details)
-
-    elif isinstance(error, requests.exceptions.Timeout):
-        return TimeoutError(provider, timeout=30)  # Default timeout
-
-    elif isinstance(error, requests.exceptions.ConnectionError):
+    status, details = _status_code(error), error_details(error)
+    if status is not None:
+        return _status_error(provider, status, details, _retry_after(error))
+    # Checked first: openai counts a timeout as a connection error.
+    if isinstance(error, (openai.APITimeoutError, httpx.TimeoutException, requests.Timeout)):
+        return TimeoutError(provider)
+    if isinstance(error, (openai.APIConnectionError, httpx.TransportError, requests.RequestException)):
         return NetworkError(provider, str(error))
-
-    elif isinstance(error, requests.exceptions.RequestException):
-        return NetworkError(provider, str(error))
-
-    # For unknown errors, wrap in generic APIError
     return APIError(
         provider=provider,
-        message=f"Unexpected error: {str(error)}",
-        user_message=f"Unexpected error with {provider}",
+        message=f"Unexpected error: {error}",
+        user_message=f"{provider} reported an error: {details}" if details else f"Unexpected error with {provider}",
         help_text="Try again or use a different provider",
+    )
+
+
+def _retry_after(error: Exception) -> Optional[int]:
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
+    try:
+        return int(headers["Retry-After"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _status_error(
+    provider: str, status: int, details: Optional[str], retry_after: Optional[int]
+) -> LivingStoryworldError:
+    reason = (details or "").lower()
+    if status == 429:
+        return RateLimitError(provider, retry_after)
+    if status in (401, 403) or "api key" in reason:
+        return AuthenticationError(provider, details)
+    if status == 402:
+        return QuotaExceededError(provider)
+    if status >= 500:
+        return ServerError(provider, status, details)
+    if status == 400 and any(word in reason for word in ("policy", "safety", "inappropriate")):
+        return ContentPolicyError(provider, details)
+    return APIError(
+        provider,
+        f"{provider} returned {status}: {details}",
+        status_code=status,
+        user_message=f"{provider} refused the request: {details or f'error {status}'}",
+        help_text="Check the model and connection in Settings",
     )

@@ -3,27 +3,24 @@
 These tests ensure that when users select a specific provider, that provider
 is actually used for generation (not defaulting to a different one).
 """
+import base64
+import io
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from PIL import Image
 
-from living_storyworld.providers.image import (
-    FalAIProvider,
-    HuggingFaceImageProvider,
-    PollinationsProvider,
-    ReplicateProvider,
-    get_image_provider,
-)
+from living_storyworld.providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS
+from living_storyworld.providers.horde import HordeImageProvider
+from living_storyworld.providers.image import OpenAIImageProvider, get_image_provider
 from living_storyworld.providers.text import (
     GeminiProvider,
-    GroqProvider,
-    HuggingFaceProvider,
     OpenAIProvider,
     OpenRouterProvider,
-    TogetherAIProvider,
     get_text_provider,
 )
+from living_storyworld.settings import UserSettings
 
 
 class TestTextProviderSelection:
@@ -35,27 +32,6 @@ class TestTextProviderSelection:
             provider = get_text_provider("openai")
             assert isinstance(provider, OpenAIProvider)
             assert provider.provider_name == "OpenAI"
-
-    def test_groq_provider_selection(self):
-        """Test selecting Groq provider returns GroqProvider instance."""
-        with patch.dict('os.environ', {'GROQ_API_KEY': 'test-key'}):
-            provider = get_text_provider("groq")
-            assert isinstance(provider, GroqProvider)
-            assert provider.provider_name == "Groq"
-
-    def test_together_provider_selection(self):
-        """Test selecting Together AI provider returns TogetherAIProvider instance."""
-        with patch.dict('os.environ', {'TOGETHER_API_KEY': 'test-key'}):
-            provider = get_text_provider("together")
-            assert isinstance(provider, TogetherAIProvider)
-            assert provider.provider_name == "Together AI"
-
-    def test_huggingface_provider_selection(self):
-        """Test selecting HuggingFace provider returns HuggingFaceProvider instance."""
-        with patch.dict('os.environ', {'HUGGINGFACE_API_KEY': 'test-key'}):
-            provider = get_text_provider("huggingface")
-            assert isinstance(provider, HuggingFaceProvider)
-            assert provider.provider_name == "Hugging Face"
 
     def test_openrouter_provider_selection(self):
         """Test selecting OpenRouter provider returns OpenRouterProvider instance."""
@@ -96,94 +72,16 @@ class TestTextProviderSelection:
 class TestImageProviderSelection:
     """Test that image provider factory returns correct provider types."""
 
-    def test_replicate_provider_selection(self):
-        """Test selecting Replicate provider returns ReplicateProvider instance."""
-        with patch.dict('os.environ', {'REPLICATE_API_TOKEN': 'test-key'}):
-            provider = get_image_provider("replicate")
-            assert isinstance(provider, ReplicateProvider)
-            assert provider.provider_name == "Replicate"
-
-    def test_huggingface_provider_selection(self):
-        """Test selecting HuggingFace provider returns HuggingFaceImageProvider instance."""
-        with patch.dict('os.environ', {'HUGGINGFACE_API_KEY': 'test-key'}):
-            provider = get_image_provider("huggingface")
-            assert isinstance(provider, HuggingFaceImageProvider)
-            assert provider.provider_name == "Hugging Face"
-
-    def test_pollinations_provider_selection(self):
-        """Test selecting Pollinations provider returns PollinationsProvider instance."""
-        provider = get_image_provider("pollinations", api_key="test-pollinations")
-        assert isinstance(provider, PollinationsProvider)
-        assert provider.provider_name == "Pollinations.ai"
-        assert provider.requires_api_key
-
-    def test_fal_provider_selection(self):
-        """Test selecting Fal.ai provider returns FalAIProvider instance."""
-        with patch.dict('os.environ', {'FAL_KEY': 'test-key'}):
-            provider = get_image_provider("fal")
-            assert isinstance(provider, FalAIProvider)
-            assert provider.provider_name == "Fal.ai"
-
-    def test_case_insensitive_image_provider_name(self):
-        """Test image provider selection is case-insensitive."""
-        provider1 = get_image_provider("pollinations", api_key="test-pollinations")
-        provider2 = get_image_provider("POLLINATIONS", api_key="test-pollinations")
-        provider3 = get_image_provider("Pollinations", api_key="test-pollinations")
-        assert isinstance(provider1, PollinationsProvider)
-        assert isinstance(provider2, PollinationsProvider)
-        assert isinstance(provider3, PollinationsProvider)
+    @pytest.mark.parametrize("name, provider_class", [("openai", OpenAIImageProvider), ("Horde", HordeImageProvider)])
+    def test_image_provider_selection(self, name, provider_class):
+        provider = get_image_provider(name, api_key="explicit-key")
+        assert isinstance(provider, provider_class)
+        assert provider.api_key == "explicit-key"
 
     def test_invalid_image_provider_name_raises_error(self):
         """Test that invalid image provider name raises ValueError."""
         with pytest.raises(ValueError, match="Unknown image provider"):
             get_image_provider("invalid_provider")
-
-    def test_image_provider_with_explicit_api_key(self):
-        """Test passing API key directly to image provider."""
-        provider = get_image_provider("replicate", api_key="explicit-key")
-        assert isinstance(provider, ReplicateProvider)
-        assert provider.api_token == "explicit-key"
-
-
-class TestProviderMetadata:
-    """Test that providers have correct metadata."""
-
-    def test_text_providers_have_names(self):
-        """Test all text providers have proper names."""
-        providers = [
-            ("openai", "OpenAI"),
-            ("groq", "Groq"),
-            ("together", "Together AI"),
-            ("gemini", "Gemini"),
-        ]
-        for provider_key, expected_name in providers:
-            with patch.dict('os.environ', {f'{provider_key.upper()}_API_KEY': 'test'}):
-                try:
-                    provider = get_text_provider(provider_key)
-                    assert provider.provider_name == expected_name
-                except RuntimeError:
-                    # Some providers may have different env var names
-                    pass
-
-    def test_image_providers_have_names(self):
-        """Test all image providers have proper names."""
-        providers = [
-            ("pollinations", "Pollinations.ai"),
-        ]
-        for provider_key, expected_name in providers:
-            provider = get_image_provider(provider_key, api_key="test")
-            assert provider.provider_name == expected_name
-
-    def test_providers_indicate_api_key_requirement(self):
-        """Test providers correctly indicate if they need API keys."""
-        # Pollinations now requires an API key
-        pollinations = get_image_provider("pollinations", api_key="test-pollinations")
-        assert pollinations.requires_api_key
-
-        # Other providers do
-        with patch.dict('os.environ', {'REPLICATE_API_TOKEN': 'test'}):
-            replicate = get_image_provider("replicate")
-            assert replicate.requires_api_key
 
 
 class TestProviderGeneration:
@@ -219,12 +117,6 @@ class TestProviderGeneration:
             assert isinstance(openai.get_default_model(), str)
             assert len(openai.get_default_model()) > 0
 
-    def test_pollinations_provider_requires_api_key(self):
-        with patch.dict("os.environ", {}, clear=True):
-            with pytest.raises(RuntimeError, match="Pollinations API key not found"):
-                get_image_provider("pollinations")
-
-
 
 class TestProviderAPIKeyHandling:
     """Test API key handling across providers."""
@@ -254,7 +146,8 @@ def test_openai_uses_supported_sampling_parameters(model):
 
     from living_storyworld.providers.text import OpenAIProvider
 
-    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Story"))])
+    choice = SimpleNamespace(message=SimpleNamespace(content="Story"), finish_reason="stop")
+    response = SimpleNamespace(choices=[choice], usage=None)
     with patch("openai.OpenAI") as client:
         client.return_value = MagicMock()
         client.return_value.chat.completions.create.return_value = response
@@ -264,3 +157,37 @@ def test_openai_uses_supported_sampling_parameters(model):
         assert "temperature" not in options
     else:
         assert options["temperature"] == 0.7
+
+
+def test_every_service_in_settings_can_be_created(monkeypatch):
+    workflow = '{"1": {"class_type": "CLIPTextEncode", "inputs": {"text": "A scene"}}}'
+    settings = UserSettings(comfyui_workflow=workflow, comfyui_prompt_node="1")
+    monkeypatch.setattr("living_storyworld.settings.load_user_settings", lambda: settings)
+    for name in TEXT_PROVIDERS:
+        assert get_text_provider(name, api_key="test-key").provider_id == name
+    for name in set(IMAGE_PROVIDERS) - {"none"}:
+        assert get_image_provider(name, api_key="test-key")
+
+
+@pytest.mark.parametrize("aspect_ratio, size", [("16:9", "1536x1024"), ("1:1", "1024x1024"), ("9:16", "1024x1536")])
+def test_openai_illustration_is_saved(tmp_path, aspect_ratio, size):
+    data = io.BytesIO()
+    Image.new("RGB", (4, 4), "green").save(data, format="PNG")
+    reply = SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(data.getvalue()).decode())])
+    path = tmp_path / "scenes" / "scene.png"
+    with patch("openai.OpenAI") as client:
+        images = client.return_value.__enter__.return_value.images
+        images.generate.return_value = reply
+        result = OpenAIImageProvider(api_key="test-key").generate("A lantern", path, aspect_ratio)
+    assert images.generate.call_args.kwargs["size"] == size
+    assert path.read_bytes() == data.getvalue()
+    assert (result.provider, result.model) == ("openai", "gpt-image-1-mini")
+
+
+def test_openai_illustration_that_is_not_an_image_is_not_saved(tmp_path):
+    reply = SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(b"not an image").decode())])
+    with patch("openai.OpenAI") as client:
+        client.return_value.__enter__.return_value.images.generate.return_value = reply
+        with pytest.raises(RuntimeError, match="invalid image"):
+            OpenAIImageProvider(api_key="test-key").generate("A lantern", tmp_path / "scene.png")
+    assert not (tmp_path / "scene.png").exists()

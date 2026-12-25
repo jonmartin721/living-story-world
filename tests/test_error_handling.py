@@ -1,18 +1,22 @@
 """Tests for API error handling and user-friendly error messages."""
 
+import json
+from unittest.mock import Mock, patch
+
 import httpx
 import pytest
-from unittest.mock import Mock, patch
+
 from living_storyworld.exceptions import (
-    RateLimitError,
     AuthenticationError,
-    QuotaExceededError,
     ContentPolicyError,
+    InvalidModelError,
+    NetworkError,
+    QuotaExceededError,
+    RateLimitError,
     ServerError,
     TimeoutError,
-    NetworkError,
-    InvalidModelError,
-    handle_api_error
+    describe_error,
+    handle_api_error,
 )
 
 
@@ -191,6 +195,29 @@ class TestOpenAIErrorHandling:
         assert converted.provider == "OpenAI"
 
 
+    @pytest.mark.parametrize(
+        "status, message, expected",
+        [
+            (400, "This model's maximum context length is 4096 tokens", "maximum context length is 4096"),
+            (400, "Rejected by our safety system", "content policy blocked"),
+            (404, "model 'story' not found", "model 'story' not found"),
+            (402, "Insufficient credits", "run out of credits"),
+        ],
+    )
+    def test_openai_compatible_errors_keep_the_reason(self, status, message, expected):
+        from openai import APIStatusError
+
+        response = httpx.Response(status, request=httpx.Request("POST", "https://example.com/v1"))
+        error = APIStatusError("Error", response=response, body={"message": message})
+        assert expected in handle_api_error(error, "OpenRouter").user_message
+
+    def test_messages_written_for_the_reader_are_kept(self):
+        assert describe_error(handle_api_error(RuntimeError("Start ComfyUI first."), "ComfyUI"), "") == "Start ComfyUI first."
+        technical = json.JSONDecodeError("Expecting value", "", 0)
+        assert "Expecting value" not in describe_error(handle_api_error(technical, "ComfyUI"), "")
+        assert describe_error(KeyError("detail"), "It failed.") == "It failed."
+
+
 class TestErrorMessageConsoleOutput:
     """Test that errors are logged to console."""
 
@@ -222,8 +249,8 @@ class TestProviderErrorPropagation:
 
     def test_openai_provider_invalid_model(self):
         """Test OpenAI provider handles invalid model."""
-        from living_storyworld.providers.text import OpenAIProvider
         from living_storyworld.exceptions import InvalidModelError
+        from living_storyworld.providers.text import OpenAIProvider
 
         with patch.dict('os.environ', {'OPENAI_API_KEY': 'test-key'}):
             provider = OpenAIProvider()
@@ -233,44 +260,6 @@ class TestProviderErrorPropagation:
 
             assert "invalid-model-9999" in str(exc_info.value.user_message).lower()
             assert exc_info.value.help_text is not None
-
-    @patch('requests.get')
-    def test_pollinations_provider_network_error(self, mock_get):
-        """Test Pollinations provider handles network errors."""
-        from living_storyworld.providers.image import PollinationsProvider
-        from living_storyworld.exceptions import NetworkError
-        from pathlib import Path
-        import requests
-
-        provider = PollinationsProvider(api_key="test-pollinations")
-
-        # Simulate connection error
-        mock_get.side_effect = requests.exceptions.ConnectionError("Network unreachable")
-
-        with pytest.raises(NetworkError) as exc_info:
-            provider.generate("test prompt", Path("/tmp/test.png"))
-
-        assert exc_info.value.provider == "Pollinations"
-        assert "connect" in exc_info.value.user_message.lower() or "network" in exc_info.value.user_message.lower()
-
-    @patch('requests.get')
-    def test_pollinations_provider_timeout(self, mock_get):
-        """Test Pollinations provider handles timeouts."""
-        from living_storyworld.providers.image import PollinationsProvider
-        from living_storyworld.exceptions import TimeoutError as LSTimeoutError
-        from pathlib import Path
-        import requests
-
-        provider = PollinationsProvider(api_key="test-pollinations")
-
-        # Simulate timeout
-        mock_get.side_effect = requests.exceptions.Timeout()
-
-        with pytest.raises(LSTimeoutError) as exc_info:
-            provider.generate("test prompt", Path("/tmp/test.png"))
-
-        msg = exc_info.value.user_message.lower()
-        assert "timed out" in msg or "timeout" in msg
 
 
 class TestErrorMessageFormatting:
@@ -307,3 +296,17 @@ class TestErrorMessageFormatting:
             # Should suggest an action
             assert any(word in error.help_text.lower() for word in
                       ['try', 'check', 'wait', 'switch', 'add', 'adjust', 'use'])
+
+
+def test_errors_sent_during_a_streamed_reply_keep_their_reason():
+    import httpx
+    import openai
+
+    error = openai.APIError(
+        "The upstream model ran out of memory",
+        httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        body={"message": "The upstream model ran out of memory"},
+    )
+    assert describe_error(handle_api_error(error, "OpenRouter"), "").startswith(
+        "OpenRouter reported an error: The upstream model ran out of memory."
+    )

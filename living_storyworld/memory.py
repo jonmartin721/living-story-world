@@ -1,0 +1,202 @@
+"""What the story remembers between chapters, and how much of it the next one is told."""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+from .models import Chapter, ChapterNotes, Character, Location, WorldState
+from .prompts import section
+from .storage import slugify
+
+FULL_CHAPTERS = 3
+RECENT_SUMMARIES = 3
+MAX_PASSAGES = 5
+
+
+def _words(text: str) -> list[str]:
+    return [word for word in re.findall(r"\w+", text.casefold()) if word not in {"a", "an", "the"}]
+
+
+def _known(entries: dict, name: str, *, partial: bool):
+    """The entry already kept under a name. partial also accepts a missing surname or title."""
+    words = set(_words(name))
+    exact = [entry for entry in entries.values() if set(_words(entry.name)) == words]
+    if exact or not partial:
+        return exact[0] if exact else None
+    similar = [entry for entry in entries.values() if words < set(_words(entry.name)) or set(_words(entry.name)) < words]
+    return similar[0] if len(similar) == 1 else None
+
+
+def _new_id(entries: dict, name: str) -> str:
+    base = slugify(name[:80])
+    number, entry_id = 2, base
+    while entry_id in entries:
+        entry_id, number = f"{base}-{number}", number + 1
+    return entry_id
+
+
+def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> None:
+    """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on."""
+    for entry in notes.characters:
+        person = _known(state.characters, entry["name"], partial=True)
+        if person is None:
+            person = Character(id=_new_id(state.characters, entry["name"]), name=entry["name"])
+            state.characters[person.id] = person
+        person.description = person.description or entry.get("description") or None
+        person.status = entry.get("status") or person.status
+        person.last_seen = chapter_number
+    for entry in notes.locations:
+        place = _known(state.locations, entry["name"], partial=False)
+        if place is None:
+            place = Location(id=_new_id(state.locations, entry["name"]), name=entry["name"])
+            state.locations[place.id] = place
+        place.description = place.description or entry.get("description") or None
+
+
+def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int) -> str:
+    """The part of the story the next chapter needs most, in at most budget characters.
+
+    That is the latest chapters word for word, the summaries of the chapters before them and,
+    with room to spare, passages from those. wanted is text about what comes next: when not
+    everything fits, the chapters that share its rarer words come first.
+    """
+    if not state.chapters:
+        return ""
+    wanted = f"{wanted}\n{_recap(state.chapters[-1])}"
+
+    people = _within(_people(state), budget // 5)
+    places = _within(_places(state), budget // 10)
+    latest = _latest_in_full(state.chapters, chapters_dir, budget // 2)
+    earlier = state.chapters[: -len(latest)]
+    budget -= sum(len(part) for part in (*people, *places, *latest))
+
+    recaps = _choose_recaps(earlier, wanted, budget)
+    budget -= sum(len(recap) for recap in recaps)
+    passages = _choose_passages(earlier, chapters_dir, wanted, budget)
+    return "".join(
+        [
+            section("People", "\n".join(people)),
+            section("Places", "\n".join(places)),
+            section("Earlier chapters", "\n\n".join(recaps)),
+            section("Passages from earlier chapters", "\n\n".join(passages)),
+            section("Latest chapters in full" if len(latest) > 1 else "Previous chapter in full", "\n\n".join(latest)),
+        ]
+    )
+
+
+def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) -> list[str]:
+    """The previous chapter, cut to its ending if it is long, and those before it that fit whole."""
+    *before, previous = chapters[-FULL_CHAPTERS:]
+    text = _ending(_prose(chapters_dir, previous), budget)
+    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else _recap(previous)]
+    for chapter in reversed(before):
+        budget -= len(latest[0])
+        text = _prose(chapters_dir, chapter)
+        if not text or len(text) > budget:
+            break
+        latest.insert(0, f"Chapter {chapter.number}: {chapter.title}\n\n{text}")
+    return latest
+
+
+def _people(state: WorldState) -> list[str]:
+    """One line per person, the most recently seen first."""
+    lines = []
+    for person in sorted(state.characters.values(), key=lambda person: person.last_seen or 0, reverse=True):
+        line = f"- {person.name}: {person.description or 'no description'}"
+        if person.status:
+            line += f" After chapter {person.last_seen}: {person.status}"
+        lines.append(line)
+    return lines
+
+
+def _places(state: WorldState) -> list[str]:
+    return [f"- {place.name}: {place.description or 'no description'}" for place in reversed(state.locations.values())]
+
+
+def _recap(chapter: Chapter) -> str:
+    lines = [f"Chapter {chapter.number}: {chapter.title}", chapter.ai_summary or chapter.summary or ""]
+    choice = next((choice for choice in chapter.choices if choice.id == chapter.selected_choice_id), None)
+    if choice:
+        lines.append(f"The reader then chose: {choice.text}")
+    return "\n".join(line for line in lines if line)
+
+
+def _choose_recaps(chapters: list[Chapter], wanted: str, budget: int) -> list[str]:
+    """Every chapter in order: summaries for the recent and relevant ones, titles where those do not fit."""
+    recaps = [_recap(chapter) for chapter in chapters]
+    chosen = [f"Chapter {chapter.number}: {chapter.title}" for chapter in chapters]
+    budget -= sum(len(title) for title in chosen)
+    recent = list(range(len(chapters)))[: -RECENT_SUMMARIES - 1 : -1]
+    ranked = _rank(recaps, wanted)
+    rest = [index for index in reversed(range(len(chapters))) if index not in ranked]
+    for index in dict.fromkeys(recent + ranked + rest):
+        extra = len(recaps[index]) - len(chosen[index])
+        if extra <= budget:
+            chosen[index] = recaps[index]
+            budget -= extra
+    # A very long story runs out of room even for titles. The oldest go first.
+    while budget < 0 and chosen:
+        budget += len(chosen.pop(0))
+    return chosen
+
+
+def _choose_passages(chapters: list[Chapter], chapters_dir: Path, wanted: str, budget: int) -> list[str]:
+    """Paragraphs of earlier chapters that share the rarest words with what comes next, in story order."""
+    paragraphs = [
+        f"Chapter {chapter.number}: {paragraph}"
+        for chapter in chapters
+        for paragraph in _prose(chapters_dir, chapter).split("\n\n")
+        if len(paragraph) > 80
+    ]
+    chosen = []
+    for index in _rank(paragraphs, wanted)[:MAX_PASSAGES]:
+        if len(paragraphs[index]) <= budget:
+            chosen.append(index)
+            budget -= len(paragraphs[index])
+    return [paragraphs[index] for index in sorted(chosen)]
+
+
+def _rank(texts: list[str], wanted: str) -> list[int]:
+    """Indexes of the texts that share words with wanted, best first. Words found in few texts count more."""
+    documents = [set(_words(text)) for text in texts]
+    scores = [0.0] * len(texts)
+    for word in set(_words(wanted)):
+        holders = [index for index, document in enumerate(documents) if word in document]
+        for index in holders:
+            scores[index] += math.log(len(texts) / len(holders)) / math.sqrt(len(documents[index]))
+    return sorted((index for index, score in enumerate(scores) if score), key=lambda index: -scores[index])
+
+
+def _prose(chapters_dir: Path, chapter: Chapter) -> str:
+    """A saved chapter without its heading."""
+    try:
+        text = (chapters_dir / chapter.filename).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return re.sub(r"\A# .*\n?", "", without_comments(text).strip()).strip()
+
+
+def without_comments(markdown: str) -> str:
+    """Older chapters start with their notes in an HTML comment."""
+    return re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL)
+
+
+def _ending(text: str, limit: int) -> str:
+    """The text, or as many of its last paragraphs as fit."""
+    if len(text) <= limit:
+        return text
+    kept = _within(reversed(re.split(r"\n+", text)), limit)
+    return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
+
+
+def _within(texts, limit: int) -> list[str]:
+    """The first texts that fit in limit characters together."""
+    kept = []
+    for text in texts:
+        limit -= len(text)
+        if limit < 0:
+            break
+        kept.append(text)
+    return kept

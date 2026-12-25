@@ -1,15 +1,12 @@
 """Tests for settings management."""
 import json
-import os
 
 from living_storyworld.settings import (
     UserSettings,
-    load_user_settings,
-    save_user_settings,
-    ensure_api_key_from_settings,
-    ensure_provider_api_keys,
     get_api_key_for_provider,
     get_available_text_providers,
+    load_user_settings,
+    save_user_settings,
 )
 
 
@@ -85,7 +82,7 @@ class TestLoadUserSettings:
         """Test loading config with unknown fields (should ignore them)."""
         config_path = tmp_path / "config.json"
         config_data = {
-            "text_provider": "groq",
+            "text_provider": "gemini",
             "unknown_field": "should be ignored",
             "another_unknown": 123,
         }
@@ -95,8 +92,31 @@ class TestLoadUserSettings:
 
         settings = load_user_settings()
 
-        assert settings.text_provider == "groq"
+        assert settings.text_provider == "gemini"
         assert not hasattr(settings, "unknown_field")
+
+    def test_removed_services_go_back_to_the_defaults(self, tmp_path, monkeypatch):
+        """Settings saved by 1.0.2 with services the app no longer has."""
+        config_path = tmp_path / "config.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "text_provider": "groq",
+                    "groq_api_key": "old-key",
+                    "default_text_model": "llama-3.3-70b-versatile",
+                    "image_provider": "pollinations",
+                    "default_image_model": "flux",
+                    "default_preset": "noir-mystery",
+                }
+            )
+        )
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+
+        settings = load_user_settings()
+
+        assert (settings.text_provider, settings.default_text_model) == ("ollama", "")
+        assert (settings.image_provider, settings.default_image_model) == ("none", "")
+        assert settings.default_preset == "noir-mystery"
 
 
 class TestSaveUserSettings:
@@ -151,8 +171,8 @@ class TestSaveUserSettings:
         monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
 
         original = UserSettings(
-            text_provider="together",
-            together_api_key="key-123",
+            text_provider="openrouter",
+            openrouter_api_key="key-123",
             default_preset="noir-mystery",
             reader_font_size="large",
         )
@@ -161,73 +181,9 @@ class TestSaveUserSettings:
         loaded = load_user_settings()
 
         assert loaded.text_provider == original.text_provider
-        assert loaded.together_api_key == original.together_api_key
+        assert loaded.openrouter_api_key == original.openrouter_api_key
         assert loaded.default_preset == original.default_preset
         assert loaded.reader_font_size == original.reader_font_size
-
-
-class TestEnsureAPIKey:
-    """Test API key environment management."""
-
-    def test_ensure_api_key_from_env(self, monkeypatch):
-        """Test when key is already in environment."""
-        monkeypatch.setenv("OPENAI_API_KEY", "env-key")
-
-        result = ensure_api_key_from_settings()
-
-        assert result is True
-        assert os.environ["OPENAI_API_KEY"] == "env-key"
-
-    def test_ensure_api_key_from_settings(self, tmp_path, monkeypatch):
-        """Test loading key from settings into environment."""
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-        settings = UserSettings(openai_api_key="settings-key")
-
-        result = ensure_api_key_from_settings(settings)
-
-        assert result is True
-        assert os.environ["OPENAI_API_KEY"] == "settings-key"
-
-    def test_ensure_api_key_missing(self, tmp_path, monkeypatch):
-        """Test when no key is available."""
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        config_path = tmp_path / "config.json"
-        config_path.write_text(json.dumps({}))
-        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
-
-        result = ensure_api_key_from_settings()
-
-        assert result is False
-
-    def test_ensure_provider_api_keys(self, monkeypatch):
-        """Test loading all provider keys into environment."""
-        # Clear environment
-        for env_var in ["OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"]:
-            monkeypatch.delenv(env_var, raising=False)
-
-        settings = UserSettings(
-            openai_api_key="openai-key",
-            groq_api_key="groq-key",
-            gemini_api_key="gemini-key",
-        )
-
-        ensure_provider_api_keys(settings)
-
-        assert os.environ["OPENAI_API_KEY"] == "openai-key"
-        assert os.environ["GROQ_API_KEY"] == "groq-key"
-        assert os.environ["GEMINI_API_KEY"] == "gemini-key"
-
-    def test_ensure_provider_keys_respects_env(self, monkeypatch):
-        """Test that environment keys take precedence."""
-        monkeypatch.setenv("OPENAI_API_KEY", "env-key")
-
-        settings = UserSettings(openai_api_key="settings-key")
-
-        ensure_provider_api_keys(settings)
-
-        # Should not overwrite existing env var
-        assert os.environ["OPENAI_API_KEY"] == "env-key"
 
 
 class TestGetAPIKeyForProvider:
@@ -245,47 +201,32 @@ class TestGetAPIKeyForProvider:
 
     def test_get_key_from_settings(self, monkeypatch):
         """Test getting key from settings when not in env."""
-        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
-        settings = UserSettings(groq_api_key="settings-key")
-        key = get_api_key_for_provider("groq", settings)
+        settings = UserSettings(gemini_api_key="settings-key")
+        key = get_api_key_for_provider("gemini", settings)
 
         assert key == "settings-key"
-
-    def test_get_key_not_found(self, monkeypatch):
-        """Test when key is not available."""
-        monkeypatch.delenv("TOGETHER_API_KEY", raising=False)
-
-        settings = UserSettings()
-        key = get_api_key_for_provider("together", settings)
-
-        assert key is None
 
     def test_get_key_for_all_providers(self, monkeypatch):
         """Test getting keys for all supported providers."""
         # Clear environment
-        for var in ["OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "REPLICATE_API_TOKEN", "FAL_KEY"]:
+        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "HORDE_API_KEY", "LOCAL_API_KEY"]:
             monkeypatch.delenv(var, raising=False)
 
         settings = UserSettings(
             openai_api_key="openai-key",
-            groq_api_key="groq-key",
             gemini_api_key="gemini-key",
-            together_api_key="together-key",
-            huggingface_api_key="hf-key",
             openrouter_api_key="or-key",
-            replicate_api_token="replicate-token",
-            fal_api_key="fal-key",
+            horde_api_key="horde-key",
+            local_api_key="local-key",
         )
 
         assert get_api_key_for_provider("openai", settings) == "openai-key"
-        assert get_api_key_for_provider("groq", settings) == "groq-key"
         assert get_api_key_for_provider("gemini", settings) == "gemini-key"
-        assert get_api_key_for_provider("together", settings) == "together-key"
-        assert get_api_key_for_provider("huggingface", settings) == "hf-key"
         assert get_api_key_for_provider("openrouter", settings) == "or-key"
-        assert get_api_key_for_provider("replicate", settings) == "replicate-token"
-        assert get_api_key_for_provider("fal", settings) == "fal-key"
+        assert get_api_key_for_provider("horde", settings) == "horde-key"
+        assert get_api_key_for_provider("local", settings) == "local-key"
 
     def test_get_key_unknown_provider(self):
         """Test getting key for unknown provider returns None."""
@@ -300,7 +241,7 @@ class TestGetAvailableTextProviders:
 
     def test_no_providers_configured(self, monkeypatch):
         """Test when no API keys are configured."""
-        for var in ["OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"]:
+        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY"]:
             monkeypatch.delenv(var, raising=False)
 
         settings = UserSettings(text_provider="gemini")
@@ -310,59 +251,28 @@ class TestGetAvailableTextProviders:
 
     def test_single_provider(self, monkeypatch):
         """Test with single provider configured."""
-        for var in ["OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "TOGETHER_API_KEY", "HUGGINGFACE_API_KEY", "OPENROUTER_API_KEY"]:
+        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"]:
             monkeypatch.delenv(var, raising=False)
 
         settings = UserSettings(
-            text_provider="groq",
-            groq_api_key="test-key",
+            text_provider="gemini",
+            gemini_api_key="test-key",
         )
         providers = get_available_text_providers(settings)
 
-        assert providers == ["groq"]
+        assert providers == ["gemini"]
 
     def test_saved_keys_do_not_enable_other_providers(self, monkeypatch):
         """Only the chosen service may receive a generation request."""
-        for var in ["OPENAI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"]:
+        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY"]:
             monkeypatch.delenv(var, raising=False)
 
         settings = UserSettings(
             text_provider="openai",
             openai_api_key="openai-key",
-            groq_api_key="groq-key",
             gemini_api_key="gemini-key",
         )
         providers = get_available_text_providers(settings)
 
         # Saving several keys must not implicitly permit fallback to another service.
         assert providers == ["openai"]
-
-    def test_paid_selection_also_stays_on_the_selected_provider(self, monkeypatch):
-        """The app does not infer fallback consent from stored keys."""
-        for var in ["OPENAI_API_KEY", "GROQ_API_KEY", "TOGETHER_API_KEY"]:
-            monkeypatch.delenv(var, raising=False)
-
-        settings = UserSettings(
-            text_provider="together",  # Paid provider as primary
-            together_api_key="together-key",
-            groq_api_key="groq-key",
-            openai_api_key="openai-key",
-        )
-        providers = get_available_text_providers(settings)
-
-        assert providers == ["together"]
-
-
-    def test_no_duplicates(self, monkeypatch):
-        """Test provider list has no duplicates."""
-        monkeypatch.delenv("GROQ_API_KEY", raising=False)
-
-        settings = UserSettings(
-            text_provider="groq",
-            groq_api_key="key",
-            gemini_api_key="key2",
-        )
-        providers = get_available_text_providers(settings)
-
-        assert len(providers) == len(set(providers))  # No duplicates
-        assert providers.count("groq") == 1

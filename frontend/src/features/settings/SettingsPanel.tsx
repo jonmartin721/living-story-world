@@ -22,6 +22,13 @@ type Props = {
   onAppearance?: () => void;
 };
 
+function contextSizes(current: number) {
+  const sizes = [4096, 8192, 16384, 32768, 65536, 131072];
+  return sizes.includes(current)
+    ? sizes
+    : [...sizes, current].sort((a, b) => a - b);
+}
+
 export function SettingsPanel({
   settings,
   busy,
@@ -82,7 +89,10 @@ export function SettingsPanel({
       .catch((e: Error) => setCatalogError(e.message));
   };
   useEffect(loadCatalog, []);
-  const change = (key: keyof SettingsUpdateRequest, value: string) => {
+  const change = (
+    key: keyof SettingsUpdateRequest,
+    value: string | number,
+  ) => {
     setSaved(false);
     setChanges((current) => {
       const next = { ...current, [key]: value };
@@ -146,7 +156,7 @@ export function SettingsPanel({
           </nav>
           <fieldset disabled={busy} className="settings-content">
             {!settings ? (
-              <p role="status">Loading your settings…</p>
+              <p role="status">Loading your settings...</p>
             ) : (
               <>
                 {section === "generation" && (
@@ -168,7 +178,7 @@ export function SettingsPanel({
                       </div>
                     )}
                     {!catalog && !catalogError && (
-                      <p role="status">Loading available services…</p>
+                      <p role="status">Loading available services...</p>
                     )}
                     {catalog &&
                       (
@@ -233,8 +243,8 @@ export function SettingsPanel({
                                       }}
                                     />
                                     <small>
-                                      The server runs on this computer. No cloud
-                                      fallback is used.
+                                      This computer or another one on your
+                                      network.
                                     </small>
                                   </label>
                                   <button
@@ -283,7 +293,7 @@ export function SettingsPanel({
                                     }}
                                   >
                                     {checking
-                                      ? "Checking…"
+                                      ? "Checking..."
                                       : "Check connection"}
                                   </button>
                                   {connectionResult && (
@@ -319,6 +329,31 @@ export function SettingsPanel({
                                     <small>
                                       If your server does not support reasoning
                                       controls, choose its default.
+                                    </small>
+                                  </label>
+                                  <label>
+                                    Context size
+                                    <select
+                                      value={form.local_context_tokens ?? 8192}
+                                      onChange={(e) =>
+                                        change(
+                                          "local_context_tokens",
+                                          Number(e.target.value),
+                                        )
+                                      }
+                                    >
+                                      {contextSizes(
+                                        form.local_context_tokens ?? 8192,
+                                      ).map((size) => (
+                                        <option key={size} value={size}>
+                                          {size.toLocaleString()} tokens
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <small>
+                                      {form.text_provider === "ollama"
+                                        ? "Larger sizes remember more of the story and use more video memory."
+                                        : "Match the size your server was started with."}
                                     </small>
                                   </label>
                                 </div>
@@ -464,7 +499,7 @@ export function SettingsPanel({
                         disabled={busy}
                         onClick={() => setClearConfirm(true)}
                       >
-                        Clear all API keys…
+                        Clear all API keys...
                       </button>
                     </div>
                   </>
@@ -501,7 +536,7 @@ export function SettingsPanel({
               type="submit"
               disabled={busy || !dirtyCount}
             >
-              {busy ? "Saving…" : "Save changes"}
+              {busy ? "Saving..." : "Save changes"}
             </button>
           </div>
         </footer>

@@ -1,13 +1,23 @@
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 
 from living_storyworld.api import chapters
+from living_storyworld.api.chapter_progress import ChapterProgress
 from living_storyworld.api.chapters import ChapterGenerateRequest
 from living_storyworld.chapter_jobs import run_chapter_job
-from living_storyworld.models import Chapter, Character, Choice, GeneratedChapterDraft, WorldConfig, WorldState
+from living_storyworld.exceptions import LivingStoryworldError
+from living_storyworld.models import (
+    Chapter,
+    ChapterNotes,
+    Character,
+    Choice,
+    GeneratedChapterDraft,
+    WorldConfig,
+    WorldState,
+)
 from living_storyworld.world import load_world, save_world
 
 
@@ -15,23 +25,20 @@ async def _run_reroll(cfg, state, base, *, target=None, failing_save=False):
     save_world(cfg.slug, cfg, state)
     observed = []
 
-    def draft(config, context, **kwargs):
+    def draft(base_dir, config, context, **kwargs):
         observed.append(context.to_dict())
-        return GeneratedChapterDraft(
-            markdown="# New\nNew story",
-            title="New",
-            summary="New summary",
-            new_characters=[{"id": "newcomer", "name": "Newcomer"}],
-            choices=[Choice(id="new", text="New option")],
-        )
+        return GeneratedChapterDraft(markdown="# New\nNew story", title="New")
+
+    notes = ChapterNotes(
+        summary="New summary",
+        characters=[{"name": "Newcomer"}],
+        choices=[Choice(id="new", text="New option")],
+    )
 
     queue = asyncio.Queue()
     with (
-        patch("living_storyworld.chapter_jobs.generate_chapter_draft", side_effect=draft),
-        patch(
-            "living_storyworld.chapter_jobs.generate_chapter_summary",
-            new=AsyncMock(return_value=""),
-        ),
+        patch("living_storyworld.chapter_jobs.write_chapter", side_effect=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=notes),
         patch(
             "living_storyworld.chapter_jobs.save_world",
             side_effect=OSError("disk error") if failing_save else save_world,
@@ -83,7 +90,7 @@ async def test_reroll_restores_context_and_persists_matching_content(stored_worl
     assert (base / "chapters" / chapter.filename).read_text(encoding="utf-8") == "# New\nNew story"
     assert original.read_text(encoding="utf-8") == "# Old\nOld story"
     assert chapter.selected_choice_id is None
-    assert chapter.ai_summary == "New summary"
+    assert (chapter.summary, chapter.ai_summary) == ("New summary", None)
     assert set(saved.characters) == {"newcomer"}
 
 
@@ -113,6 +120,200 @@ async def test_historical_reroll_does_not_generate_or_change_state(stored_world)
     assert len(load_world(cfg.slug)[1].chapters) == 2
 
 
+@pytest.mark.asyncio
+async def test_story_waits_for_a_choice_instead_of_picking_one(stored_world):
+    cfg, state, base = stored_world
+    cfg.enable_choices = True
+    state.chapters = [Chapter(number=1, title="One", filename="1.md", choices=[Choice(id="a", text="Go")])]
+    state.next_chapter = 2
+    observed, final = await _run_reroll(cfg, state, base)
+    assert not observed
+    assert final["stage"] == "error" and "Choose what happens next" in final["error"]
+    assert load_world(cfg.slug)[1].chapters[0].selected_choice_id is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure, reason",
+    [
+        (RuntimeError("ComfyUI is not running."), "ComfyUI is not running."),
+        (KeyError("images"), "Something went wrong while drawing it."),
+    ],
+)
+async def test_failed_illustration_keeps_the_chapter_and_says_why(stored_world, failure, reason):
+    from living_storyworld.exceptions import handle_api_error
+    from living_storyworld.settings import UserSettings
+
+    cfg, _, base = stored_world
+    error = handle_api_error(failure, "ComfyUI") if isinstance(failure, RuntimeError) else failure
+    draft = GeneratedChapterDraft(markdown="# New\nNew story", title="New")
+    queue = asyncio.Queue()
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary", image_prompt="Harbor")),
+        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
+        patch("living_storyworld.chapter_jobs.generate_scene_result", side_effect=error),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
+    final = _drain_queue(queue)[-1]
+    assert final["stage"] == "complete"
+    assert final["chapter"]["warning"] == f"The chapter is saved, but its illustration failed. {reason}"
+    saved = load_world(cfg.slug)[1].chapters
+    assert [chapter.title for chapter in saved] == ["New"]
+    assert (base / "chapters" / saved[0].filename).read_text(encoding="utf-8") == "# New\nNew story"
+
+
+@pytest.mark.asyncio
+async def test_writing_errors_reach_the_reader(stored_world):
+    from living_storyworld.exceptions import AuthenticationError
+
+    cfg, _, _ = stored_world
+    for error, expected in (
+        (AuthenticationError("OpenAI"), "API key invalid or missing for OpenAI. Check your OpenAI API key in Settings."),
+        (KeyError("secret detail"), "Something went wrong while writing. The log has the details."),
+    ):
+        queue = asyncio.Queue()
+        with patch("living_storyworld.chapter_jobs.write_chapter", side_effect=error):
+            await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), queue, "job", None)
+        assert _drain_queue(queue)[-1]["error"].startswith(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "result, warning",
+    [
+        (LivingStoryworldError("The reply was not usable"), "it has no summary or choices. The reply was not usable."),
+        (KeyError("unexpected"), "it has no summary or choices."),
+        (ChapterNotes(summary="Bryn arrives."), "it has no choices."),
+    ],
+)
+async def test_a_chapter_is_saved_when_its_notes_are_not_complete(stored_world, result, warning):
+    cfg, state, dirs = load_world(stored_world[0].slug)
+    cfg.enable_choices = True
+    save_world(cfg.slug, cfg, state, dirs)
+    queue = asyncio.Queue()
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", side_effect=[result]),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
+    final = _drain_queue(queue)[-1]
+    assert final["chapter"]["warning"] == f"The chapter is saved, but {warning}"
+    assert load_world(cfg.slug)[1].chapters[-1].title == "New"
+
+
+@pytest.mark.asyncio
+async def test_stopped_calls_do_not_hold_up_other_jobs(stored_world):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    cfg, _, _ = stored_world
+    answered = threading.Event()
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+
+    def slow_model(*args, **kwargs):
+        answered.wait(20)
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        with patch("living_storyworld.chapter_jobs.write_chapter", side_effect=slow_model):
+            for _ in range(3):
+                job = ChapterProgress(cfg.slug, "job")
+                running = asyncio.create_task(
+                    run_chapter_job(cfg.slug, ChapterGenerateRequest(), job, "job", pool, stop=job.stop)
+                )
+                while job.latest["stage"] != "text":
+                    await asyncio.sleep(0.01)
+                job.stop.set()
+                await asyncio.wait_for(running, 5)
+        job = ChapterProgress(cfg.slug, "job")
+        with (
+            patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+            patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary")),
+        ):
+            await asyncio.wait_for(
+                run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), job, "job", pool, stop=job.stop), 5
+            )
+        assert job.latest["stage"] == "complete"
+    finally:
+        answered.set()
+        pool.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["text", "post-processing", "image"])
+async def test_stop_discards_the_chapter_until_it_is_saved(stored_world, stage):
+    import threading
+    import time
+
+    from living_storyworld.exceptions import GenerationStopped
+    from living_storyworld.settings import UserSettings
+
+    cfg, _, base = stored_world
+    job = ChapterProgress(cfg.slug, "job")
+    released = threading.Event()
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+    results = {"text": draft, "post-processing": ChapterNotes(summary="Summary", image_prompt="Harbor"), "image": None}
+
+    def run(name):
+        def work(*args, on_text=None, **kwargs):
+            if name == stage:
+                job.stop.set()
+                try:
+                    if on_text:
+                        on_text("More")
+                except GenerationStopped:
+                    released.set()
+                    raise
+                time.sleep(0.2)
+            return results[name]
+
+        return work
+
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", side_effect=run("text")),
+        patch("living_storyworld.chapter_jobs.take_notes", side_effect=run("post-processing")),
+        patch("living_storyworld.chapter_jobs.generate_scene_result", side_effect=run("image")),
+        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(), job, "job", None, stop=job.stop)
+    saved = load_world(cfg.slug)[1].chapters
+    if stage == "image":
+        assert job.latest["stage"] == "complete" and "warning" not in job.latest["chapter"]
+        assert [chapter.title for chapter in saved] == ["New"]
+    else:
+        assert job.latest["stage"] == "stopped"
+        assert saved == [] and not list((base / "chapters").iterdir())
+        assert released.wait(1)
+
+
+@pytest.mark.asyncio
+async def test_progress_follows_the_words_written(stored_world):
+    import time
+
+    cfg, _, _ = stored_world
+    queue = asyncio.Queue()
+
+    def write(base_dir, cfg, state, *, chapter_length, on_text):
+        for text in ("", "word " * 250, "word " * 600):
+            on_text(text)
+            time.sleep(0.25)
+        return GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", side_effect=write),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary")),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(chapter_length="short"), queue, "job", None)
+    writing = [update for update in _drain_queue(queue) if update["stage"] == "text"]
+    assert [(update["percent"], update["message"]) for update in writing] == [
+        (5, "Waiting for the model... 0s"),
+        (42, "250 words"),
+        (80, "600 words"),
+    ]
+
+
 def _drain_queue(queue: asyncio.Queue) -> list[dict]:
     updates = []
     while not queue.empty():
@@ -130,24 +331,18 @@ async def _run_job(queue: asyncio.Queue, base_dir: Path, state: WorldState, chap
     )
     dirs = {"base": base_dir}
 
-    draft = GeneratedChapterDraft(
-        markdown='<!-- {"scene_prompt": "A harbor", "image_prompt": "A harbor at dusk", "summary": "A summary", "new_characters": [], "new_locations": []} -->\n# Harbor\n\nStory content',
-        title="Harbor",
+    draft = GeneratedChapterDraft(markdown="# Harbor\n\nStory content", title="Harbor", text_model_used="gpt-4o-mini")
+    notes = ChapterNotes(
         summary="A summary",
-        scene_prompt="A harbor",
         image_prompt="A harbor at dusk",
-        text_model_used="gpt-4o-mini",
         choices=[Choice(id="c1", text="Stay", description="Stay put")],
     )
 
     with (
         patch("living_storyworld.chapter_jobs.load_world", return_value=(cfg, state, dirs)),
         patch("living_storyworld.chapter_jobs.save_world") as mock_save,
-        patch("living_storyworld.chapter_jobs.generate_chapter_draft", return_value=draft),
-        patch(
-            "living_storyworld.chapter_jobs.generate_chapter_summary",
-            new=AsyncMock(return_value="Short continuity summary"),
-        ),
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=notes),
     ):
         await run_chapter_job(
             "harbor",
@@ -195,7 +390,7 @@ def test_reroll_publishes_new_revision_and_preserves_previous_text(tmp_path):
 
     assert complete["stage"] == "complete"
     assert original.read_text(encoding="utf-8") == "# Old\n\nOld content"
-    assert (chapters_dir / complete["chapter"]["filename"]).read_text(encoding="utf-8").startswith("<!--")
+    assert (chapters_dir / complete["chapter"]["filename"]).read_text(encoding="utf-8") == "# Harbor\n\nStory content"
     assert not (chapters_dir / "chapter-0002.md").exists()
     assert complete["chapter"]["scene"] == "/worlds/harbor/media/scenes/scene-0001-old.png"
     assert complete["chapter"]["selected_choice_id"] is None
@@ -249,20 +444,20 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
         path = kwargs["output_path"]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"new")
-        return ImageGenerationResult(path, "pollinations", "flux", 0.0)
+        return ImageGenerationResult(path, "horde", "community-model", 0.0)
 
     provider.generate.side_effect = image
-    draft = GeneratedChapterDraft(markdown="# New\nNew story", title="New", image_prompt="Harbor")
+    draft = GeneratedChapterDraft(markdown="# New\nNew story", title="New")
     queue = asyncio.Queue()
     with (
-        patch("living_storyworld.chapter_jobs.generate_chapter_draft", return_value=draft),
-        patch("living_storyworld.chapter_jobs.generate_chapter_summary", new=AsyncMock(return_value="Summary")),
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary", image_prompt="Harbor")),
         patch(
             "living_storyworld.chapter_jobs.save_world",
             side_effect=OSError("disk error") if failing_save else save_world,
         ),
-        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="pollinations")),
-        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="pollinations")),
+        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
+        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.image.get_image_provider", return_value=provider),
         patch("living_storyworld.chapter_jobs.generate_scene_result", wraps=generate_scene_result),
     ):
@@ -270,14 +465,14 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
     final = _drain_queue(queue)[-1]
     saved = load_world(cfg.slug)[1].chapters[0]
     scene = find_chapter_scene_path(base, cfg.slug, saved)
-    assert list((base / "media/scenes/revisions").glob("*/*.png"))
+    assert bool(list((base / "media/scenes").glob("revisions/*/*.png"))) is not failing_save
     if failing_save:
         assert final["stage"] == "error"
         assert saved.filename == old.filename
         assert scene.endswith("scene-0001-old.png")
     else:
         assert final["stage"] == "complete"
-        assert saved.image_model_used == "flux"
+        assert saved.image_model_used == "community-model"
         assert saved.scene_filename.startswith("revisions/")
         assert scene == final["chapter"]["scene"]
         assert scene.endswith(saved.scene_filename)

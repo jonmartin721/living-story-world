@@ -19,19 +19,8 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 # Configuration for API keys: (settings_attr, env_var, display_name, prefix)
 API_KEY_CONFIG = {
     "openai": ("openai_api_key", "OPENAI_API_KEY", "OpenAI", "sk-"),
-    "together": ("together_api_key", "TOGETHER_API_KEY", "Together AI", None),
-    "huggingface": ("huggingface_api_key", "HUGGINGFACE_API_KEY", "HuggingFace", "hf_"),
-    "groq": ("groq_api_key", "GROQ_API_KEY", "Groq", "gsk_"),
     "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY", "OpenRouter", "sk-or-"),
     "gemini": ("gemini_api_key", "GEMINI_API_KEY", "Gemini", None),
-    "replicate": ("replicate_api_token", "REPLICATE_API_TOKEN", "Replicate", "r8_"),
-    "fal": ("fal_api_key", "FAL_KEY", "FAL", None),
-    "pollinations": (
-        "pollinations_api_key",
-        "POLLINATIONS_API_KEY",
-        "Pollinations",
-        None,
-    ),
     "local": ("local_api_key", "LOCAL_API_KEY", "Local server", None),
     "horde": ("horde_api_key", "HORDE_API_KEY", "AI Horde", None),
 }
@@ -120,14 +109,8 @@ class SettingsResponse(BaseModel):
 
     # API key status (masked)
     has_openai_key: bool
-    has_together_key: bool
-    has_huggingface_key: bool
-    has_groq_key: bool
     has_openrouter_key: bool
     has_gemini_key: bool
-    has_replicate_token: bool
-    has_fal_key: bool
-    has_pollinations_key: bool
     has_local_key: bool
     has_horde_key: bool
     comfyui_base_url: str
@@ -136,6 +119,7 @@ class SettingsResponse(BaseModel):
     ollama_base_url: str
     local_base_url: str
     local_reasoning_effort: str
+    local_context_tokens: int
 
     # Global instructions and defaults
     global_instructions: Optional[str]
@@ -156,14 +140,8 @@ class SettingsUpdateRequest(BaseModel):
 
     # API keys
     openai_api_key: Optional[str] = Field(None, max_length=200)
-    together_api_key: Optional[str] = Field(None, max_length=200)
-    huggingface_api_key: Optional[str] = Field(None, max_length=200)
-    groq_api_key: Optional[str] = Field(None, max_length=200)
     openrouter_api_key: Optional[str] = Field(None, max_length=200)
     gemini_api_key: Optional[str] = Field(None, max_length=200)
-    replicate_api_token: Optional[str] = Field(None, max_length=200)
-    fal_api_key: Optional[str] = Field(None, max_length=200)
-    pollinations_api_key: Optional[str] = Field(None, max_length=200)
     local_api_key: Optional[str] = Field(None, max_length=200)
     horde_api_key: Optional[str] = Field(None, max_length=200)
     comfyui_base_url: Optional[str] = Field(None, max_length=500)
@@ -172,13 +150,14 @@ class SettingsUpdateRequest(BaseModel):
     ollama_base_url: Optional[str] = Field(None, max_length=500)
     local_base_url: Optional[str] = Field(None, max_length=500)
     local_reasoning_effort: Optional[str] = Field(None, max_length=20)
+    local_context_tokens: Optional[int] = Field(None, ge=2048, le=1_048_576)
 
     # Global instructions and defaults
     global_instructions: Optional[str] = Field(None, max_length=10000)
     default_style_pack: Optional[str] = Field(None, max_length=100)
     default_preset: Optional[str] = Field(None, max_length=100)
-    default_text_model: Optional[str] = Field(None, max_length=100)
-    default_image_model: Optional[str] = Field(None, max_length=100)
+    default_text_model: Optional[str] = Field(None, max_length=500)
+    default_image_model: Optional[str] = Field(None, max_length=500)
 
     # Reader preferences
     reader_font_family: Optional[str] = Field(None, max_length=50)
@@ -193,12 +172,7 @@ async def get_settings():
     # Check API key availability using configuration
     key_status = {}
     for key_id, (settings_attr, env_var, _, _) in API_KEY_CONFIG.items():
-        has_key = check_api_key_exists(settings, settings_attr, env_var)
-        # Map key_id to response field name
-        field_name = (
-            f"has_{key_id}_key" if key_id != "replicate" else "has_replicate_token"
-        )
-        key_status[field_name] = has_key
+        key_status[f"has_{key_id}_key"] = check_api_key_exists(settings, settings_attr, env_var)
 
     return SettingsResponse(
         text_provider=settings.text_provider,
@@ -206,6 +180,7 @@ async def get_settings():
         ollama_base_url=settings.ollama_base_url,
         local_base_url=settings.local_base_url,
         local_reasoning_effort=settings.local_reasoning_effort,
+        local_context_tokens=settings.local_context_tokens,
         comfyui_base_url=settings.comfyui_base_url,
         comfyui_workflow=settings.comfyui_workflow,
         comfyui_prompt_node=settings.comfyui_prompt_node,
@@ -316,6 +291,9 @@ async def update_settings(request: SettingsUpdateRequest):
             settings, request_value, settings_attr, env_var, display_name, prefix
         )
 
+    if request.local_context_tokens is not None:
+        settings.local_context_tokens = request.local_context_tokens
+
     if request.global_instructions is not None:
         settings.global_instructions = request.global_instructions
 
@@ -369,7 +347,7 @@ def check_comfyui(request: LocalConnectionRequest):
 
 @router.post("/local-models")
 def check_local_models(request: LocalConnectionRequest):
-    from ..providers.local import LocalProvider, validate_local_url
+    from ..providers.local import LocalProvider, OllamaProvider, validate_local_url
 
     if request.provider not in {"ollama", "local"}:
         raise HTTPException(status_code=400, detail="Choose Ollama or a local server.")
@@ -378,7 +356,8 @@ def check_local_models(request: LocalConnectionRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        models = LocalProvider(provider=request.provider, base_url=url).list_models()
+        server = OllamaProvider if request.provider == "ollama" else LocalProvider
+        models = server(base_url=url).list_models()
     except Exception as exc:
         raise HTTPException(
             status_code=400,

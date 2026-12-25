@@ -68,16 +68,6 @@ class TestCoreModules:
         import living_storyworld.image
         assert living_storyworld.image is not None
 
-    def test_wizard_module(self):
-        """Test wizard module can be imported."""
-        import living_storyworld.wizard
-        assert living_storyworld.wizard is not None
-
-    def test_tui_module(self):
-        """Test TUI module can be imported."""
-        import living_storyworld.tui
-        assert living_storyworld.tui is not None
-
 
 class TestAPIModules:
     """Test that all API modules can be imported."""
@@ -177,20 +167,10 @@ class TestRequiredPackages:
         import openai
         assert openai is not None
 
-    def test_replicate_available(self):
-        """Test Replicate SDK is available."""
-        import replicate
-        assert replicate is not None
-
     def test_rich_available(self):
         """Test Rich is available."""
         import rich
         assert rich is not None
-
-    def test_textual_available(self):
-        """Test Textual is available."""
-        import textual
-        assert textual is not None
 
     def test_webview_available(self):
         """Test PyWebView is available."""
@@ -223,33 +203,22 @@ class TestProviderClasses:
     def test_text_provider_classes_available(self):
         """Test all text provider classes exist."""
         from living_storyworld.providers.text import (
-            TextProvider,
+            GeminiProvider,
             OpenAIProvider,
-            GroqProvider,
-            TogetherAIProvider,
-            HuggingFaceProvider,
             OpenRouterProvider,
-            GeminiProvider
+            TextProvider,
         )
         assert TextProvider is not None
         assert OpenAIProvider is not None
-        assert GroqProvider is not None
-        assert TogetherAIProvider is not None
-        assert HuggingFaceProvider is not None
         assert OpenRouterProvider is not None
         assert GeminiProvider is not None
 
     def test_image_provider_classes_available(self):
         """Test all image provider classes exist."""
-        from living_storyworld.providers.image import (
-            ImageProvider,
-            ReplicateProvider,
-            HuggingFaceImageProvider,
-            PollinationsProvider,
-            FalAIProvider
-        )
+        from living_storyworld.providers.horde import HordeImageProvider
+        from living_storyworld.providers.image import ImageProvider, OpenAIImageProvider
+        from living_storyworld.providers.local_image import ComfyUIProvider
         assert ImageProvider is not None
-        assert ReplicateProvider is not None
-        assert HuggingFaceImageProvider is not None
-        assert PollinationsProvider is not None
-        assert FalAIProvider is not None
+        assert OpenAIImageProvider is not None
+        assert HordeImageProvider is not None
+        assert ComfyUIProvider is not None

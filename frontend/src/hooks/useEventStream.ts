@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChapterJobStatus, ChapterSummary, JobProgress } from "../api/types";
+import type { ChapterJobStatus, FinishedChapter, JobProgress } from "../api/types";
 
 type StreamState = {
   status: "idle" | "streaming" | "reconnecting" | "complete" | "error";
   progress: JobProgress | null;
+  /** The chapter's text as far as it has been written. */
+  draft: string;
   error: string | null;
 };
 
+const idle: StreamState = {
+  status: "idle",
+  progress: null,
+  draft: "",
+  error: null,
+};
+
 type StreamOptions = {
-  onComplete?: (chapter: ChapterSummary) => void | Promise<void>;
+  onComplete?: (chapter: FinishedChapter) => void | Promise<void>;
   onError?: (message: string) => void;
+  onStopped?: () => void;
 };
 
 function readEventData(event: Event): string | null {
@@ -20,20 +30,18 @@ function readEventData(event: Event): string | null {
 export function useEventStream(path: string | null, options: StreamOptions = {}) {
   const onCompleteRef = useRef(options.onComplete);
   const onErrorRef = useRef(options.onError);
-  const [state, setState] = useState<StreamState>({
-    status: "idle",
-    progress: null,
-    error: null,
-  });
+  const onStoppedRef = useRef(options.onStopped);
+  const [state, setState] = useState<StreamState>(idle);
 
   useEffect(() => {
     onCompleteRef.current = options.onComplete;
     onErrorRef.current = options.onError;
-  }, [options.onComplete, options.onError]);
+    onStoppedRef.current = options.onStopped;
+  }, [options.onComplete, options.onError, options.onStopped]);
 
   useEffect(() => {
     if (!path) {
-      setState({ status: "idle", progress: null, error: null });
+      setState(idle);
       return;
     }
 
@@ -42,7 +50,7 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
     let polling = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
-    setState({ status: "streaming", progress: null, error: null });
+    setState({ ...idle, status: "streaming" });
 
     const closeWithError = (message: string) => {
       if (settled) {
@@ -50,28 +58,43 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
       }
       settled = true;
       onErrorRef.current?.(message);
-      setState((previous) => ({
-        status: "error",
-        progress: previous.progress,
-        error: message,
-      }));
+      setState((previous) => ({ ...previous, status: "error", error: message }));
       source.close();
     };
 
     source.addEventListener("progress", (event) => {
       const progress = JSON.parse((event as MessageEvent<string>).data) as JobProgress;
-      setState({ status: "streaming", progress, error: null });
+      setState((previous) => ({
+        ...previous,
+        status: "streaming",
+        progress,
+        error: null,
+      }));
     });
 
-    const complete = (chapter: ChapterSummary) => {
+    source.addEventListener("draft", (event) => {
+      const { text, append } = JSON.parse(
+        (event as MessageEvent<string>).data,
+      ) as { text: string; append: boolean };
+      setState((previous) => ({
+        ...previous,
+        draft: append ? previous.draft + text : text,
+      }));
+    });
+
+    const stopped = () => {
+      if (settled) return;
+      settled = true;
+      source.close();
+      onStoppedRef.current?.();
+    };
+    source.addEventListener("stopped", stopped);
+
+    const complete = (chapter: FinishedChapter) => {
       if (settled) return;
       settled = true;
       void onCompleteRef.current?.(chapter);
-      setState((previous) => ({
-        status: "complete",
-        progress: previous.progress,
-        error: null,
-      }));
+      setState((previous) => ({ ...previous, status: "complete", error: null }));
       source.close();
     };
 
@@ -88,7 +111,8 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
         if (settled) return;
         if (job.status === "complete" && job.chapter) { complete(job.chapter); return; }
         if (job.status === "error") { closeWithError(job.error ?? "Chapter generation failed."); return; }
-        setState({ status: "reconnecting", progress: job.progress, error: null });
+        if (job.status === "stopped") { stopped(); return; }
+        setState({ status: "reconnecting", progress: job.progress, draft: job.text, error: null });
       } catch {
         if (settled || controller.signal.aborted) return;
         setState((previous) => ({ ...previous, status: "reconnecting", error: "Connection lost. Retrying job status..." }));
@@ -105,7 +129,7 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
     };
 
     source.addEventListener("complete", (event) => {
-      const chapter = JSON.parse((event as MessageEvent<string>).data) as ChapterSummary;
+      const chapter = JSON.parse((event as MessageEvent<string>).data) as FinishedChapter;
       complete(chapter);
     });
 
