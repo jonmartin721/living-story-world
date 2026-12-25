@@ -6,7 +6,8 @@ from fastapi import HTTPException
 
 from living_storyworld.api import chapters, images, worlds
 from living_storyworld.api.world_operations import active_world_operations, world_operation
-from living_storyworld.world import load_world
+from living_storyworld.models import Chapter
+from living_storyworld.world import load_world, save_world
 
 
 @pytest.mark.asyncio
@@ -62,6 +63,26 @@ async def test_generation_reservation_survives_disconnect_and_releases_after_fai
                 "failed-job",
             )
     assert cfg.slug not in active_world_operations
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_chapter_removes_every_image_made_for_it(stored_world):
+    cfg, state, base = stored_world
+    state.chapters = [Chapter(number=n, title=f"Chapter {n}", filename=f"chapter-000{n}.md") for n in (1, 2)]
+    save_world(cfg.slug, cfg, state)
+    scenes = base / "media" / "scenes"
+    kept = scenes / "revisions" / "a" / "scene-0001-x.png"
+    removed = [
+        scenes / "scene-0002-old.png",
+        scenes / "revisions" / "b" / "scene-0002-x.png",
+        scenes / "revisions" / "c" / "scene-0002-y.png",
+    ]
+    for path in (kept, *removed):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"png")
+    await chapters.delete_chapter(cfg.slug, 2)
+    assert [path for path in scenes.rglob("*.png")] == [kept]
+    assert [path.name for path in (scenes / "revisions").iterdir()] == ["a"]
 
 
 @pytest.mark.asyncio

@@ -331,7 +331,9 @@ def _delete_chapter_assets(base_dir, chapter_filename: str, chapter_num: int) ->
     if chapter_path.exists():
         chapter_path.unlink()
 
+    # Most images live in revisions/<id>/, one folder per generated image.
     scenes_dir = base_dir / "media" / "scenes"
-    if scenes_dir.exists():
-        for scene_file in scenes_dir.glob(f"scene-{chapter_num:04d}-*.png"):
-            scene_file.unlink()
+    for scene_file in list(scenes_dir.rglob(f"scene-{chapter_num:04d}-*.png")):
+        scene_file.unlink()
+        if scene_file.parent.parent.name == "revisions":
+            scene_file.parent.rmdir()
