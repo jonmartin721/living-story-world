@@ -245,6 +245,8 @@ def error_details(error: Exception) -> Optional[str]:
             data = error.response.json()  # type: ignore[attr-defined]
         except Exception:
             data = None
+    if isinstance(data, str) and data:
+        return data
     if isinstance(data, dict):
         reason = data.get("error") or data.get("message") or data.get("detail")
         if isinstance(reason, dict):

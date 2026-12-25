@@ -189,7 +189,7 @@ def test_local_errors_name_the_server_and_the_reason(model_server, server):
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
 def test_a_missing_model_is_reported_in_the_servers_words(model_server, server):
     url, _ = model_server
-    with pytest.raises(LivingStoryworldError, match="reported an error: .*'not-installed' not found"):
+    with pytest.raises(LivingStoryworldError, match="reported an error: model 'not-installed' not found"):
         server(base_url=url).generate(STORY, model="not-installed", on_text=lambda text: None)
 
 
