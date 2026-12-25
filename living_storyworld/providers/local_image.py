@@ -11,6 +11,7 @@ from urllib.parse import quote
 import requests
 from PIL import Image
 
+from ..exceptions import LivingStoryworldError, error_details
 from .image import ImageGenerationResult, ImageProvider
 from .local import validate_local_url
 
@@ -69,6 +70,25 @@ class ComfyUIProvider(ImageProvider):
             for name in ("seed", "noise_seed"):
                 if isinstance(node["inputs"].get(name), int):
                     node["inputs"][name] = secrets.randbelow(2**32)
+        try:
+            return self._run(workflow, output_path)
+        except requests.RequestException as exc:
+            raise self.explain(exc) from exc
+
+    def explain(self, error):
+        if isinstance(error, requests.ConnectionError):
+            return LivingStoryworldError(
+                f"ComfyUI is not answering at {self.base_url}",
+                help_text="Start it, then try the illustration again",
+            )
+        if isinstance(error, requests.Timeout):
+            return LivingStoryworldError("ComfyUI took too long to answer")
+        return LivingStoryworldError(
+            f"ComfyUI reported an error: {error_details(error) or type(error).__name__}",
+            help_text="Check its log for a missing model or node",
+        )
+
+    def _run(self, workflow, output_path):
         with requests.Session() as session:
             response = session.post(
                 f"{self.base_url}/prompt",

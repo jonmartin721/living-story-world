@@ -6,9 +6,11 @@ from threading import Thread
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from living_storyworld.exceptions import LivingStoryworldError, describe_error
 from living_storyworld.providers.horde import HordeImageProvider
 from living_storyworld.providers.local_image import ComfyUIProvider, validate_workflow
 from living_storyworld.settings import UserSettings
@@ -108,6 +110,31 @@ def test_comfyui_submission_history_and_image_download(
     assert WORKFLOW["1"]["inputs"]["text"] == "positive"
     assert calls[1][0] == "/history/our-job"
     assert calls[2][0].startswith("/view?")
+
+
+@pytest.mark.parametrize(
+    "answer,expected",
+    [
+        (requests.ConnectionError(), "ComfyUI is not answering at http://127.0.0.1:8188."),
+        (requests.ReadTimeout(), "ComfyUI took too long to answer."),
+        (
+            MagicMock(status_code=400, json=lambda: {"error": {"message": "Prompt has no outputs"}}),
+            "ComfyUI reported an error: Prompt has no outputs.",
+        ),
+    ],
+)
+def test_comfyui_failures_are_explained(monkeypatch, tmp_path, answer, expected):
+    settings = UserSettings(comfyui_workflow=json.dumps(WORKFLOW), comfyui_prompt_node="1")
+    monkeypatch.setattr("living_storyworld.settings.load_user_settings", lambda: settings)
+    if isinstance(answer, MagicMock):
+        answer.raise_for_status.side_effect = requests.HTTPError(response=answer)
+        answer = [answer]
+    with (
+        patch("requests.Session.post", side_effect=answer),
+        pytest.raises(LivingStoryworldError) as caught,
+    ):
+        ComfyUIProvider().generate("A lantern garden", tmp_path / "scene.png")
+    assert describe_error(caught.value, "").startswith(expected)
 
 
 @pytest.mark.parametrize(
