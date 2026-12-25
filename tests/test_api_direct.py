@@ -32,9 +32,7 @@ from living_storyworld.api.dependencies import (
     load_world_async,
 )
 from living_storyworld.api.generate import (
-    _generate_random_theme,
     _generate_random_world,
-    generate_theme,
     generate_world,
 )
 from living_storyworld.api.images import ImageGenerateRequest, generate_image
@@ -712,29 +710,6 @@ class TestChaptersAPI:
 class TestGenerateAPI:
     """Test api/generate.py functions."""
 
-    def test_generate_random_theme_success(self):
-        """_generate_random_theme uses OpenAI to generate theme."""
-        mock_response = Mock()
-        mock_response.choices = [Mock(message=Mock(content='"A city in the clouds"'))]
-
-        with patch("openai.OpenAI") as mock_openai, patch.dict(
-            os.environ, {"OPENAI_API_KEY": "sk-test"}
-        ):
-            mock_client = Mock()
-            mock_client.chat.completions.create.return_value = mock_response
-            mock_openai.return_value = mock_client
-
-            theme = _generate_random_theme()
-            assert theme == "A city in the clouds"
-
-    def test_generate_random_theme_fallback(self):
-        """_generate_random_theme uses fallback on error."""
-        with patch("openai.OpenAI", side_effect=Exception("API error")):
-            theme = _generate_random_theme()
-            # Should be one of the fallback themes (non-empty string)
-            assert len(theme) > 20  # Fallback themes are descriptive
-            assert isinstance(theme, str)
-
     def test_generate_random_world_success(self):
         """_generate_random_world generates complete world config."""
         mock_settings = UserSettings(
@@ -768,6 +743,7 @@ class TestGenerateAPI:
             assert world["theme"] == "A test theme"
             assert "style_pack" in world
             assert "preset" in world
+            assert "is_sample" not in world
 
     def test_generate_random_world_fallback(self):
         """_generate_random_world uses fallback on error."""
@@ -780,16 +756,7 @@ class TestGenerateAPI:
             assert "title" in world
             assert "theme" in world
             assert "style_pack" in world
-
-    @pytest.mark.asyncio
-    async def test_generate_theme_endpoint(self):
-        """generate_theme endpoint returns theme."""
-        with patch(
-            "living_storyworld.api.generate._generate_random_theme",
-            return_value="Test theme",
-        ):
-            response = await generate_theme()
-            assert response.theme == "Test theme"
+            assert world["is_sample"] is True
 
     @pytest.mark.asyncio
     async def test_generate_world_endpoint(self):

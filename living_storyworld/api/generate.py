@@ -15,10 +15,6 @@ router = APIRouter(prefix="/api/generate", tags=["generate"])
 executor = ThreadPoolExecutor(max_workers=2)
 
 
-class ThemeResponse(BaseModel):
-    theme: str
-
-
 class WorldResponse(BaseModel):
     title: str
     theme: str
@@ -26,50 +22,7 @@ class WorldResponse(BaseModel):
     preset: str
     maturity_level: str
     memory: str
-
-
-def _generate_random_theme() -> str:
-    """Generate a random theme using OpenAI"""
-    try:
-        import os
-
-        from openai import OpenAI
-
-        client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
-
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a creative writing assistant. Generate unique, evocative themes for narrative storyworlds. Be creative, poetic, and specific. Each theme should be one concise sentence describing an interesting setting or concept.",
-                },
-                {
-                    "role": "user",
-                    "content": "Generate one unique and creative theme for a storyworld. Make it vivid and specific. Just the theme, no explanation.",
-                },
-            ],
-            temperature=1.2,
-            max_tokens=50,
-        )
-
-        theme = response.choices[0].message.content.strip()
-        # Remove quotes if present
-        theme = theme.strip('"').strip("'")
-        return theme
-
-    except Exception:
-        # Fallback themes if API fails
-        import random
-
-        fallbacks = [
-            "A city of floating gardens suspended in eternal twilight",
-            "Underground libraries carved from crystalline caverns",
-            "A marketplace where memories are traded as currency",
-            "Steam-powered archipelago of migrating islands",
-            "Bioluminescent forests where trees sing at dawn",
-        ]
-        return random.choice(fallbacks)
+    is_sample: bool = False
 
 
 def _generate_random_world() -> dict:
@@ -267,15 +220,7 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
                 "memory": "Every night, millions of dreamers contribute to the City's existence—a skyscraper from Tokyo, a cafe from Paris, a park from memories of childhood. The permanent residents are those who've learned to never fully wake, navigating the shifting architecture and investigating crimes that blur the line between dream and reality. But recently, nightmares have been taking physical form, and some dreamers aren't waking up at all.",
             },
         ]
-        return random.choice(fallbacks)
-
-
-@router.get("/theme", response_model=ThemeResponse)
-async def generate_theme():
-    """Generate a random theme using AI (legacy endpoint)"""
-    loop = asyncio.get_event_loop()
-    theme = await loop.run_in_executor(executor, _generate_random_theme)
-    return ThemeResponse(theme=theme)
+        return {**random.choice(fallbacks), "is_sample": True}
 
 
 @router.get("/world", response_model=WorldResponse)

@@ -170,6 +170,7 @@ export type RandomWorldResponse = {
   preset: string;
   maturity_level: string;
   memory: string;
+  is_sample?: boolean;
 };
 
 export type GenerationRequest = {

@@ -109,6 +109,11 @@ export function WorldEditor(props: Props) {
         }}
       >
         <fieldset className="field-stack" disabled={props.busy}>
+          {props.mode === "create" && props.randomWorld?.is_sample && (
+            <p className="setup-notice" role="status">
+              Your writing model did not respond, so this is a built-in example.
+            </p>
+          )}
           <label>
             World title
             <input
