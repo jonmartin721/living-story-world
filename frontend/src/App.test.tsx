@@ -258,6 +258,10 @@ describe("a chapter being written", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Bryn climbed the pier.")).toBeInTheDocument();
     expect(screen.getByText("312 words")).toBeInTheDocument();
+    // Sticks to the window only as a direct child of the chapter.
+    expect(
+      screen.getByRole("region", { name: "Writing the next chapter" }).parentElement,
+    ).toHaveClass("reader");
     expect(screen.queryByText(/Continue story|min read/)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Opening/ }));

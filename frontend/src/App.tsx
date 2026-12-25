@@ -58,7 +58,7 @@ function savedJob(): JobState | null {
       return {
         slug: value.slug,
         jobId: value.jobId,
-        label: "Chapter generation",
+        label: "Writing the next chapter",
       };
     }
   } catch {
@@ -139,7 +139,7 @@ export function App() {
     {
       onComplete: async (chapter) => {
         if (!activeJob) return;
-        const { slug, label } = activeJob;
+        const { slug } = activeJob;
         // Load the saved chapter before leaving the draft, so the page does not jump.
         try {
           const { content } = await api.getChapterContent(slug, chapter.number);
@@ -156,7 +156,7 @@ export function App() {
         }
         setGenerationError(chapter.warning ?? "");
         setActiveJob(null);
-        pushToast(`${label} finished.`, "success");
+        pushToast(`Chapter ${chapter.number} is ready.`, "success");
       },
       onError: (message) => {
         setGenerationError(message);
@@ -217,7 +217,7 @@ export function App() {
               current ?? {
                 slug: selectedSlug,
                 jobId: job.job_id,
-                label: "Chapter generation",
+                label: "Writing the next chapter",
               },
           );
         }
@@ -807,135 +807,138 @@ export function App() {
             headerActions={showDraft ? undefined : chapterActions}
             onSelectChoice={(choiceId) => void handleSelectChoice(choiceId)}
             footer={
-              <div className="reader__footer">
-                {showDraft ? null : historical ? (
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => chooseChapter(latestChapter!.number)}
-                  >
-                    Return to latest chapter →
-                  </button>
-                ) : selectedSlug ? (
-                  <>
-                    <div className="continue-row">
-                      <button
-                        type="button"
-                        className="button button--continue"
-                        disabled={!worldDetail || writing || needsChoice}
-                        onClick={() =>
-                          void launchJob("Writing the next chapter", () =>
-                            api.startChapterGeneration(
-                              selectedSlug,
-                              generationRequest,
-                            ),
-                          )
-                        }
-                      >
-                        {writingElsewhere
-                          ? "Writing elsewhere..."
-                          : activeJob
-                            ? "Writing..."
-                            : busy
-                              ? "Working..."
-                              : selectedChapter
-                                ? "Continue story"
-                                : "Begin story"}
-                        <span aria-hidden="true">→</span>
-                      </button>
-                      <details className="generation-options">
-                        <summary>Story options</summary>
-                        <div className="generation-options__fields">
-                          <label>
-                            Chapter length
-                            <select
-                              value={generationRequest.chapter_length}
-                              disabled={writing}
-                              onChange={(event) =>
-                                setGenerationRequest((current) => ({
-                                  ...current,
-                                  chapter_length: event.target
-                                    .value as GenerationRequest["chapter_length"],
-                                }))
-                              }
-                            >
-                              <option value="short">Short</option>
-                              <option value="medium">Medium</option>
-                              <option value="long">Long</option>
-                            </select>
-                          </label>
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={
-                                settings?.image_provider !== "none" &&
-                                !generationRequest.no_images
-                              }
-                              disabled={
-                                writing || settings?.image_provider === "none"
-                              }
-                              onChange={(event) =>
-                                setGenerationRequest((current) => ({
-                                  ...current,
-                                  no_images: !event.target.checked,
-                                }))
-                              }
-                            />
-                            Include an illustration
-                          </label>
-                        </div>
-                      </details>
-                    </div>
-                    {needsChoice && !writing && (
-                      <p className="setup-notice">
-                        Choose what happens next to continue.{" "}
+              <>
+                <div className="reader__footer">
+                  {showDraft ? null : historical ? (
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => chooseChapter(latestChapter!.number)}
+                    >
+                      Return to latest chapter →
+                    </button>
+                  ) : selectedSlug ? (
+                    <>
+                      <div className="continue-row">
                         <button
                           type="button"
-                          className="text-button"
-                          onClick={() => void handleSelectChoice("auto")}
+                          className="button button--continue"
+                          disabled={!worldDetail || writing || needsChoice}
+                          onClick={() =>
+                            void launchJob("Writing the next chapter", () =>
+                              api.startChapterGeneration(
+                                selectedSlug,
+                                generationRequest,
+                              ),
+                            )
+                          }
                         >
-                          Pick for me
+                          {writingElsewhere
+                            ? "Writing elsewhere..."
+                            : activeJob
+                              ? "Writing..."
+                              : busy
+                                ? "Working..."
+                                : selectedChapter
+                                  ? "Continue story"
+                                  : "Begin story"}
+                          <span aria-hidden="true">→</span>
                         </button>
-                      </p>
-                    )}
-                    {!generationRequest.no_images &&
-                      settings &&
-                      !["none", "comfyui"].includes(settings.image_provider) &&
-                      !hasProviderKey(settings, settings.image_provider) && (
+                        <details className="generation-options">
+                          <summary>Story options</summary>
+                          <div className="generation-options__fields">
+                            <label>
+                              Chapter length
+                              <select
+                                value={generationRequest.chapter_length}
+                                disabled={writing}
+                                onChange={(event) =>
+                                  setGenerationRequest((current) => ({
+                                    ...current,
+                                    chapter_length: event.target
+                                      .value as GenerationRequest["chapter_length"],
+                                  }))
+                                }
+                              >
+                                <option value="short">Short</option>
+                                <option value="medium">Medium</option>
+                                <option value="long">Long</option>
+                              </select>
+                            </label>
+                            <label className="checkbox-row">
+                              <input
+                                type="checkbox"
+                                checked={
+                                  settings?.image_provider !== "none" &&
+                                  !generationRequest.no_images
+                                }
+                                disabled={
+                                  writing || settings?.image_provider === "none"
+                                }
+                                onChange={(event) =>
+                                  setGenerationRequest((current) => ({
+                                    ...current,
+                                    no_images: !event.target.checked,
+                                  }))
+                                }
+                              />
+                              Include an illustration
+                            </label>
+                          </div>
+                        </details>
+                      </div>
+                      {needsChoice && !writing && (
                         <p className="setup-notice">
-                          Illustrations need an API key.{" "}
+                          Choose what happens next to continue.{" "}
                           <button
                             type="button"
                             className="text-button"
-                            onClick={() => setSettingsOpen(true)}
+                            onClick={() => void handleSelectChoice("auto")}
                           >
-                            Set up your provider
-                          </button>{" "}
-                          or turn illustrations off in Story options.
+                            Pick for me
+                          </button>
                         </p>
                       )}
-                  </>
-                ) : (
-                  <button type="button" className="button" onClick={beginWorld}>
-                    Create world
-                  </button>
-                )}
-                {generationError && (
-                  <div className="inline-error" role="alert">
-                    {generationError}
-                    <br />
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => setSettingsOpen(true)}
-                    >
-                      Review generation settings
+                      {!generationRequest.no_images &&
+                        settings &&
+                        !["none", "comfyui"].includes(settings.image_provider) &&
+                        !hasProviderKey(settings, settings.image_provider) && (
+                          <p className="setup-notice">
+                            Illustrations need an API key.{" "}
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => setSettingsOpen(true)}
+                            >
+                              Set up your provider
+                            </button>{" "}
+                            or turn illustrations off in Story options.
+                          </p>
+                        )}
+                    </>
+                  ) : (
+                    <button type="button" className="button" onClick={beginWorld}>
+                      Create world
                     </button>
-                  </div>
-                )}
+                  )}
+                  {generationError && (
+                    <div className="inline-error" role="alert">
+                      {generationError}
+                      <br />
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => setSettingsOpen(true)}
+                      >
+                        Review generation settings
+                      </button>
+                    </div>
+                  )}
+                </div>
                 {activeJob && (
                   <ProgressCard
                     title={progressTitle}
+                    showTitle={!showDraft}
                     progress={streamState.progress}
                     error={streamState.error}
                     actions={
@@ -965,7 +968,7 @@ export function App() {
                     }
                   />
                 )}
-              </div>
+              </>
             }
           />
         </main>

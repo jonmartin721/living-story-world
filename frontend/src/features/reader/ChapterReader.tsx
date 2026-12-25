@@ -50,20 +50,15 @@ export function ChapterReader({
   return (
     <article className="reader">
       <header className="reader__header">
-        {chapter && (
-          <div className="reader__topline">
-            <span className="eyebrow">
-              {`Chapter ${String(chapter.number).padStart(2, "0")}`}
-            </span>
-            <div className="reader__tools">
-              {content && !live && (
-                <span className="reading-time">{minutes} min read</span>
-              )}
-              {headerActions}
-            </div>
+        <h1>{chapter?.title ?? emptyTitle ?? "Create a world"}</h1>
+        {chapter && !live && (
+          <div className="reader__tools">
+            {content && (
+              <span className="reading-time">{minutes} min read</span>
+            )}
+            {headerActions}
           </div>
         )}
-        <h1>{chapter?.title ?? emptyTitle ?? "Create a world"}</h1>
       </header>
       {chapter?.scene && (
         <img
