@@ -11,6 +11,7 @@ from typing import Optional
 from rich import print
 
 from .config import STYLE_PACKS
+from .exceptions import LivingStoryworldError, describe_error
 from .generator import find_chapter_scene_path, generate_chapter, resolve_generation_settings, resolve_image_model
 from .image import generate_scene_result
 from .presets import PRESETS
@@ -379,7 +380,10 @@ def main(argv: Optional[list[str]] = None) -> None:
         # No subcommand provided: launch TUI by default
         run_tui()
         return
-    args.func(args)
+    try:
+        args.func(args)
+    except LivingStoryworldError as exc:
+        raise SystemExit(describe_error(exc, "")) from exc
 
 
 if __name__ == "__main__":

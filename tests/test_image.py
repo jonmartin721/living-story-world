@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
+from living_storyworld.exceptions import LivingStoryworldError
 from living_storyworld.image import (
     _append_media_index,
     _cache_key,
@@ -283,7 +284,7 @@ class TestGenerateSceneImage:
         provider = MagicMock()
         provider.generate.side_effect = RuntimeError("Provider failed")
         with patch("living_storyworld.image.load_user_settings", return_value=MagicMock(image_provider="replicate")), patch("living_storyworld.image.get_image_provider", return_value=provider) as factory:
-            with pytest.raises(RuntimeError, match="Provider failed"):
+            with pytest.raises(LivingStoryworldError, match="Provider failed"):
                 generate_scene_image(tmp_path, "flux-dev", "storybook-ink", "A scene", chapter_num=1)
         factory.assert_called_once()
         assert not (tmp_path / "media/index.json").exists()

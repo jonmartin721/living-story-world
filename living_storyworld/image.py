@@ -9,7 +9,9 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from .config import STYLE_PACKS
+from .exceptions import handle_api_error
 from .providers import get_image_provider
+from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult
 from .settings import get_api_key_for_provider, load_user_settings
 from .storage import read_json, write_json
@@ -198,9 +200,9 @@ def generate_scene_result(
             image_result.model,
             image_result.estimated_cost,
         )
-    except Exception:
-        logger.warning("Image generation failed with %s", image_provider_name)
-        raise
+    except Exception as exc:
+        logger.warning("Image generation failed with %s: %s", image_provider_name, exc)
+        raise handle_api_error(exc, IMAGE_PROVIDERS[image_provider_name]["name"]) from exc
 
     _append_media_index(
         base_dir,

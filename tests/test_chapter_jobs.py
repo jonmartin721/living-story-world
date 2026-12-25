@@ -125,6 +125,52 @@ async def test_story_waits_for_a_choice_instead_of_picking_one(stored_world):
     assert load_world(cfg.slug)[1].chapters[0].selected_choice_id is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure, reason",
+    [
+        (RuntimeError("ComfyUI is not running."), "ComfyUI is not running."),
+        (KeyError("images"), "Something went wrong while drawing it."),
+    ],
+)
+async def test_failed_illustration_keeps_the_chapter_and_says_why(stored_world, failure, reason):
+    from living_storyworld.exceptions import handle_api_error
+    from living_storyworld.settings import UserSettings
+
+    cfg, _, base = stored_world
+    error = handle_api_error(failure, "ComfyUI") if isinstance(failure, RuntimeError) else failure
+    draft = GeneratedChapterDraft(markdown="# New\nNew story", title="New", image_prompt="Harbor")
+    queue = asyncio.Queue()
+    with (
+        patch("living_storyworld.chapter_jobs.generate_chapter_draft", return_value=draft),
+        patch("living_storyworld.chapter_jobs.generate_chapter_summary", new=AsyncMock(return_value="Summary")),
+        patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
+        patch("living_storyworld.chapter_jobs.generate_scene_result", side_effect=error),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
+    final = _drain_queue(queue)[-1]
+    assert final["stage"] == "complete"
+    assert final["chapter"]["warning"] == f"The chapter is saved, but its illustration failed. {reason}"
+    saved = load_world(cfg.slug)[1].chapters
+    assert [chapter.title for chapter in saved] == ["New"]
+    assert (base / "chapters" / saved[0].filename).read_text(encoding="utf-8") == "# New\nNew story"
+
+
+@pytest.mark.asyncio
+async def test_writing_errors_reach_the_reader(stored_world):
+    from living_storyworld.exceptions import AuthenticationError
+
+    cfg, _, _ = stored_world
+    for error, expected in (
+        (AuthenticationError("Groq"), "API key invalid or missing for Groq. Check your Groq API key in Settings."),
+        (KeyError("secret detail"), "Something went wrong while writing. The log has the details."),
+    ):
+        queue = asyncio.Queue()
+        with patch("living_storyworld.chapter_jobs.generate_chapter_draft", side_effect=error):
+            await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), queue, "job", None)
+        assert _drain_queue(queue)[-1]["error"].startswith(expected)
+
+
 def _drain_queue(queue: asyncio.Queue) -> list[dict]:
     updates = []
     while not queue.empty():
@@ -282,7 +328,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
     final = _drain_queue(queue)[-1]
     saved = load_world(cfg.slug)[1].chapters[0]
     scene = find_chapter_scene_path(base, cfg.slug, saved)
-    assert list((base / "media/scenes/revisions").glob("*/*.png"))
+    assert bool(list((base / "media/scenes").glob("revisions/*/*.png"))) is not failing_save
     if failing_save:
         assert final["stage"] == "error"
         assert saved.filename == old.filename

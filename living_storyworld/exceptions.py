@@ -34,9 +34,9 @@ class LivingStoryworldError(Exception):
 
     def _log_error(self):
         """Log error to console with user-friendly formatting."""
-        logger.error(f"❌ {self.user_message}")
+        logger.error(self.user_message)
         if self.help_text:
-            logger.info(f"💡 {self.help_text}")
+            logger.info(self.help_text)
         logger.debug(f"Technical details: {self.message}")
 
 
@@ -160,9 +160,10 @@ class ServerError(APIError):
 class TimeoutError(APIError):
     """API request timed out."""
 
-    def __init__(self, provider: str, timeout: int):
-        message = f"{provider} request timed out after {timeout}s"
-        user_message = f"{provider} is responding slowly (timeout after {timeout}s)"
+    def __init__(self, provider: str, timeout: Optional[int] = None):
+        waited = f" after {timeout}s" if timeout else ""
+        message = f"{provider} request timed out{waited}"
+        user_message = f"{provider} is responding slowly (timeout{waited})"
         help_text = (
             f"{provider} took too long to respond. This usually means their servers are overloaded. "
             f"Please try again in a few minutes, or switch to a different provider."
@@ -224,6 +225,18 @@ class InvalidModelError(APIError):
         )
 
 
+def describe_error(error: Exception, fallback: str) -> str:
+    """What to tell the reader. Only our own errors are written for them."""
+    if not isinstance(error, LivingStoryworldError):
+        return fallback
+    parts = (error.user_message, error.help_text)
+    return " ".join(f"{part.strip().rstrip('.')}." for part in parts if part)
+
+
+def _mentions_policy(details: Optional[str]) -> bool:
+    return any(word in (details or "").lower() for word in ("policy", "safety", "inappropriate"))
+
+
 def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
     """Convert generic exceptions to user-friendly errors.
 
@@ -235,6 +248,13 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
         LivingStoryworldError subclass with helpful messages
     """
     import requests
+
+    if isinstance(error, LivingStoryworldError):
+        return error
+    # Provider code raises these two with a message already written for the reader.
+    # JSON decoding errors and the like are subclasses and stay technical.
+    if type(error) in (ValueError, RuntimeError):
+        return LivingStoryworldError(str(error))
 
     # Handle OpenAI SDK errors
     try:
@@ -248,23 +268,26 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
         elif isinstance(error, OpenAIAuthError):
             return AuthenticationError(provider, str(error))
         elif isinstance(error, APITimeoutError):
-            return TimeoutError(provider, timeout=60)
+            return TimeoutError(provider)
         elif isinstance(error, APIConnectionError):
             return NetworkError(provider, str(error))
         elif isinstance(error, OpenAIAPIError):
             # Generic OpenAI API error
             status_code = getattr(error, "status_code", None)
-            if status_code:
-                if status_code >= 500:
-                    return ServerError(provider, status_code, str(error))
-                elif status_code == 400:
-                    return ContentPolicyError(provider, str(error))
+            body = error.body if isinstance(error.body, dict) else {}
+            details = body.get("message") or error.message
+            if status_code == 402:
+                return QuotaExceededError(provider)
+            if status_code and status_code >= 500:
+                return ServerError(provider, status_code, details)
+            if status_code == 400 and _mentions_policy(details):
+                return ContentPolicyError(provider, details)
             return APIError(
                 provider,
                 str(error),
                 status_code=status_code,
-                user_message=f"API error from {provider}",
-                help_text="Check your request and try again",
+                user_message=f"{provider} refused the request: {details}",
+                help_text="Check the model and connection in Settings",
             )
     except ImportError:
         pass  # OpenAI SDK not installed, skip these checks
@@ -303,17 +326,14 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
 
         elif status_code == 400:
             # Bad request - could be content policy
-            if details and any(
-                word in details.lower()
-                for word in ["policy", "safety", "inappropriate", "content"]
-            ):
+            if _mentions_policy(details):
                 return ContentPolicyError(provider, details)
             return APIError(
                 provider,
                 f"Invalid request: {details or 'Unknown error'}",
                 status_code=400,
-                user_message=f"Invalid request to {provider}",
-                help_text="Check your request parameters",
+                user_message=f"{provider} refused the request: {details or 'no reason given'}",
+                help_text="Check the model in Settings",
             )
 
         elif status_code >= 500:
@@ -321,7 +341,7 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
             return ServerError(provider, status_code, details)
 
     elif isinstance(error, requests.exceptions.Timeout):
-        return TimeoutError(provider, timeout=30)  # Default timeout
+        return TimeoutError(provider)
 
     elif isinstance(error, requests.exceptions.ConnectionError):
         return NetworkError(provider, str(error))

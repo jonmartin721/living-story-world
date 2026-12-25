@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from living_storyworld.exceptions import LivingStoryworldError
 from living_storyworld.generator import (
     _build_chapter_prompt,
     _extract_title,
@@ -543,7 +544,7 @@ Once upon a time..."""
             mock_settings.return_value = MagicMock()
             mock_avail.return_value = []
 
-            with pytest.raises(ValueError, match="No text providers configured"):
+            with pytest.raises(LivingStoryworldError, match="No writing provider is set up"):
                 generate_chapter(tmp_path, sample_world_config, sample_world_state)
 
     def test_generate_chapter_provider_fallback(

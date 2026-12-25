@@ -142,6 +142,7 @@ export function App() {
           delete next[`${activeJob?.slug}:${chapter.number}`];
           return next;
         });
+        setGenerationError(chapter.warning ?? "");
         setActiveJob(null);
         try {
           await refreshSelectedWorld(activeJob?.slug ?? null, chapter.number);

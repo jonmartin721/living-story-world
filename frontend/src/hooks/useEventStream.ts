@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ChapterJobStatus, ChapterSummary, JobProgress } from "../api/types";
+import type { ChapterJobStatus, FinishedChapter, JobProgress } from "../api/types";
 
 type StreamState = {
   status: "idle" | "streaming" | "reconnecting" | "complete" | "error";
@@ -8,7 +8,7 @@ type StreamState = {
 };
 
 type StreamOptions = {
-  onComplete?: (chapter: ChapterSummary) => void | Promise<void>;
+  onComplete?: (chapter: FinishedChapter) => void | Promise<void>;
   onError?: (message: string) => void;
 };
 
@@ -63,7 +63,7 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
       setState({ status: "streaming", progress, error: null });
     });
 
-    const complete = (chapter: ChapterSummary) => {
+    const complete = (chapter: FinishedChapter) => {
       if (settled) return;
       settled = true;
       void onCompleteRef.current?.(chapter);
@@ -105,7 +105,7 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
     };
 
     source.addEventListener("complete", (event) => {
-      const chapter = JSON.parse((event as MessageEvent<string>).data) as ChapterSummary;
+      const chapter = JSON.parse((event as MessageEvent<string>).data) as FinishedChapter;
       complete(chapter);
     });
 

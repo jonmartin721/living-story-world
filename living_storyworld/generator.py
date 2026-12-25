@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 from .config import STYLE_PACKS
+from .exceptions import LivingStoryworldError, handle_api_error
 from .models import (
     Chapter,
     Choice,
@@ -332,11 +333,9 @@ def _generate_text_with_fallback(
     resolved = resolved_settings or resolve_generation_settings(cfg, user_settings)
 
     if not resolved.text_provider_order:
-        raise ValueError(
-            "No text providers configured. Please add API keys in Settings."
-        )
+        raise LivingStoryworldError("No writing provider is set up. Choose one in Settings.")
 
-    last_error: Optional[Exception] = None
+    failures = []
     for provider_name in resolved.text_provider_order:
         try:
             api_key = get_api_key_for_provider(provider_name, user_settings)
@@ -351,23 +350,14 @@ def _generate_text_with_fallback(
             )
             return result.content, result.provider, result.model
         except Exception as exc:
-            last_error = exc
-            error_msg = str(exc)
-            is_safety_block = (
-                "safety filter" in error_msg.lower() or "blocked" in error_msg.lower()
-            )
+            name = TEXT_PROVIDERS[provider_name]["name"]
+            error = handle_api_error(exc, name)
             if len(resolved.text_provider_order) == 1:
-                if is_safety_block:
-                    raise ValueError(
-                        f"Content blocked by {provider_name}'s safety filters. Try a different scene or review your selected provider in Settings."
-                    ) from exc
-                raise
-            logger.warning("%s failed: %s", provider_name, error_msg)
+                raise error from exc
+            logger.warning("%s failed: %s", name, exc)
+            failures.append(f"{name}: {error.user_message.rstrip('.')}.")
 
-    providers_tried = ", ".join(resolved.text_provider_order)
-    raise ValueError(
-        f"All text providers failed ({providers_tried}). Last error: {last_error}. Configure additional providers in Settings for better reliability."
-    )
+    raise LivingStoryworldError(f"None of your writing providers finished. {' '.join(failures)}")
 
 
 def generate_chapter_draft(

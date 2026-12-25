@@ -1,5 +1,6 @@
 """Tests for API error handling and user-friendly error messages."""
 
+import json
 from unittest.mock import Mock, patch
 
 import httpx
@@ -14,6 +15,7 @@ from living_storyworld.exceptions import (
     RateLimitError,
     ServerError,
     TimeoutError,
+    describe_error,
     handle_api_error,
 )
 
@@ -191,6 +193,29 @@ class TestOpenAIErrorHandling:
 
         assert isinstance(converted, AuthenticationError)
         assert converted.provider == "OpenAI"
+
+
+    @pytest.mark.parametrize(
+        "status, message, expected",
+        [
+            (400, "This model's maximum context length is 4096 tokens", "maximum context length is 4096"),
+            (400, "Rejected by our safety system", "content policy blocked"),
+            (404, "model 'story' not found", "model 'story' not found"),
+            (402, "Insufficient credits", "run out of credits"),
+        ],
+    )
+    def test_openai_compatible_errors_keep_the_reason(self, status, message, expected):
+        from openai import APIStatusError
+
+        response = httpx.Response(status, request=httpx.Request("POST", "https://example.com/v1"))
+        error = APIStatusError("Error", response=response, body={"message": message})
+        assert expected in handle_api_error(error, "Groq").user_message
+
+    def test_messages_written_for_the_reader_are_kept(self):
+        assert describe_error(handle_api_error(RuntimeError("Start ComfyUI first."), "ComfyUI"), "") == "Start ComfyUI first."
+        technical = json.JSONDecodeError("Expecting value", "", 0)
+        assert "Expecting value" not in describe_error(handle_api_error(technical, "ComfyUI"), "")
+        assert describe_error(KeyError("detail"), "It failed.") == "It failed."
 
 
 class TestErrorMessageConsoleOutput:

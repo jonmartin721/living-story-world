@@ -194,10 +194,13 @@ export type JobProgress = {
   job_id?: string;
 };
 
+/** A saved chapter, with a warning when a later step such as its illustration failed. */
+export type FinishedChapter = ChapterSummary & { warning?: string };
+
 export type ChapterJobStatus = {
   job_id: string;
   status: "running" | "complete" | "error";
   progress: JobProgress | null;
-  chapter: ChapterSummary | null;
+  chapter: FinishedChapter | null;
   error: string | null;
 };

@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-import traceback
 import uuid
 from datetime import datetime, timezone
 from functools import partial
 from typing import Optional, Protocol
 
+from .exceptions import describe_error
 from .generator import (
     find_chapter_scene_path,
     generate_chapter_draft,
@@ -18,7 +18,7 @@ from .generator import (
     serialize_chapter_response,
 )
 from .image import generate_scene_result
-from .models import WorldState
+from .models import Chapter, WorldState
 from .settings import load_user_settings
 from .world import load_world, save_world
 
@@ -39,7 +39,6 @@ async def run_chapter_job(
     *,
     chapter_num: Optional[int] = None,
 ) -> None:
-    summary_task = None
     try:
         loop = asyncio.get_event_loop()
 
@@ -127,63 +126,11 @@ async def run_chapter_job(
                 "message": "Generating summary...",
             }
         )
-        summary_task = asyncio.create_task(
-            generate_chapter_summary(draft.markdown, cfg)
-        )
+        ai_summary = await generate_chapter_summary(draft.markdown, cfg)
 
         target_chapter_number = chapter_num or state.next_chapter
-        image_path = None
-        image_model_used = None
-
-        if include_images and (draft.image_prompt or draft.scene_prompt):
-            settings = await loop.run_in_executor(executor, load_user_settings)
-            image_model_used = resolve_image_model(cfg, settings)
-            await queue.put(
-                {
-                    "stage": "image",
-                    "percent": 90,
-                    "message": f"Generating image ({image_model_used})...",
-                }
-            )
-            prompt_for_image = draft.image_prompt or draft.scene_prompt or ""
-            image_future = loop.run_in_executor(
-                executor,
-                partial(
-                    generate_scene_result,
-                    dirs["base"],
-                    image_model_used,
-                    cfg.style_pack,
-                    prompt_for_image,
-                    target_chapter_number,
-                    "16:9",
-                    reroll,
-                    revision=True,
-                ),
-            )
-            await _watch_progress(
-                queue,
-                image_future,
-                stage="image",
-                start_percent=90,
-                end_percent=93,
-                estimated_duration=8.0,
-                label="Scene image",
-            )
-            image_result = await image_future
-            image_path = image_result.image_path
-            image_model_used = image_result.model
-
         await queue.put(
-            {
-                "stage": "post-processing",
-                "percent": 94,
-                "message": "Finalizing chapter...",
-            }
-        )
-        ai_summary = await summary_task
-
-        await queue.put(
-            {"stage": "saving", "percent": 95, "message": "Saving world state..."}
+            {"stage": "saving", "percent": 90, "message": "Saving chapter..."}
         )
         chapter = await loop.run_in_executor(
             executor,
@@ -209,22 +156,29 @@ async def run_chapter_job(
             datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         )
         chapter.ai_summary = ai_summary or draft.summary
-        if image_model_used:
-            chapter.image_model_used = image_model_used
-        elif existing_chapter:
+        if existing_chapter:
             chapter.image_model_used = existing_chapter.image_model_used
-
-        if image_path is not None:
-            chapter.scene_filename = image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
-        elif existing_chapter:
             prior_scene = find_chapter_scene_path(dirs["base"], slug, existing_chapter)
             chapter.scene_filename = prior_scene.removeprefix(f"/worlds/{slug}/media/scenes/") if prior_scene else ""
 
+        # The story is safe from here on: a failed illustration must not cost the reader a chapter.
         await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
+
+        warning = None
+        if include_images and (draft.image_prompt or draft.scene_prompt):
+            try:
+                await _illustrate(queue, executor, cfg, dirs, chapter, new_version=reroll)
+                await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
+            except Exception as exc:
+                logger.exception("Illustration failed for %s", job_id)
+                reason = describe_error(exc, "Something went wrong while drawing it.")
+                warning = f"The chapter is saved, but its illustration failed. {reason}"
 
         scene = find_chapter_scene_path(dirs["base"], slug, chapter)
 
         chapter_data = serialize_chapter_response(slug, chapter, scene=scene)
+        if warning:
+            chapter_data["warning"] = warning
         await queue.put(
             {
                 "stage": "complete",
@@ -235,20 +189,47 @@ async def run_chapter_job(
                 "chapter": chapter_data,
             }
         )
-    except Exception:
-        logging.exception("Chapter job failed for %s", job_id)
-        logger.error("Full traceback: %s", traceback.format_exc())
+    except Exception as exc:
+        logger.exception("Chapter job failed for %s", job_id)
         await queue.put(
             {
                 "stage": "error",
-                "error": "Chapter generation failed. Please check your settings and try again.",
+                "error": describe_error(exc, "Something went wrong while writing. The log has the details."),
                 "job_id": job_id,
             }
         )
-    finally:
-        if summary_task is not None and not summary_task.done():
-            summary_task.cancel()
-            await asyncio.gather(summary_task, return_exceptions=True)
+
+
+async def _illustrate(queue: ProgressSink, executor, cfg, dirs, chapter: Chapter, *, new_version: bool) -> None:
+    loop = asyncio.get_running_loop()
+    settings = await loop.run_in_executor(executor, load_user_settings)
+    model = await loop.run_in_executor(executor, resolve_image_model, cfg, settings)
+    future = loop.run_in_executor(
+        executor,
+        partial(
+            generate_scene_result,
+            dirs["base"],
+            model,
+            cfg.style_pack,
+            chapter.image_prompt or chapter.scene_prompt or "",
+            chapter.number,
+            "16:9",
+            new_version,
+            revision=True,
+        ),
+    )
+    await _watch_progress(
+        queue,
+        future,
+        stage="image",
+        start_percent=92,
+        end_percent=99,
+        estimated_duration=30.0,
+        label="Illustration",
+    )
+    result = await future
+    chapter.scene_filename = result.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+    chapter.image_model_used = result.model
 
 
 async def _watch_progress(
