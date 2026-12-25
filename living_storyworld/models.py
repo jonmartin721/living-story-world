@@ -19,7 +19,7 @@ class Character:
 
     @classmethod
     def from_dict(cls, data: "Character | dict") -> "Character":
-        if isinstance(data, cls):
+        if isinstance(data, Character):
             return data
         return cls(**data)
 
@@ -36,7 +36,7 @@ class Location:
 
     @classmethod
     def from_dict(cls, data: "Location | dict") -> "Location":
-        if isinstance(data, cls):
+        if isinstance(data, Location):
             return data
         return cls(**data)
 
@@ -53,7 +53,7 @@ class Item:
 
     @classmethod
     def from_dict(cls, data: "Item | dict") -> "Item":
-        if isinstance(data, cls):
+        if isinstance(data, Item):
             return data
         return cls(**data)
 
@@ -69,7 +69,7 @@ class Choice:
 
     @classmethod
     def from_dict(cls, data: "Choice | dict") -> "Choice":
-        if isinstance(data, cls):
+        if isinstance(data, Choice):
             return data
         return cls(**data)
 
@@ -101,7 +101,7 @@ class Chapter:
 
     @classmethod
     def from_dict(cls, data: "Chapter | dict") -> "Chapter":
-        if isinstance(data, cls):
+        if isinstance(data, Chapter):
             return data
         payload = dict(data)
         payload["choices"] = [
@@ -141,7 +141,7 @@ class WorldConfig:
 
     @classmethod
     def from_dict(cls, data: "WorldConfig | dict") -> "WorldConfig":
-        if isinstance(data, cls):
+        if isinstance(data, WorldConfig):
             return data
         return cls(**data)
 
@@ -170,7 +170,7 @@ class WorldState:
 
     @classmethod
     def from_dict(cls, data: "WorldState | dict") -> "WorldState":
-        if isinstance(data, cls):
+        if isinstance(data, WorldState):
             return data
         payload = dict(data)
         return cls(

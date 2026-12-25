@@ -7,7 +7,7 @@ import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 from urllib.parse import urlparse
 
 from .catalog import default_model
@@ -318,7 +318,7 @@ class HuggingFaceImageProvider(ImageProvider):
         from huggingface_hub import InferenceClient
 
         model_name = model or self.get_default_model()
-        width, height = PollinationsProvider._aspect_ratio_to_dimensions(self, aspect_ratio)
+        width, height = _dimensions(aspect_ratio)
         client = InferenceClient(provider="auto", api_key=self.api_key, timeout=120)
         image = client.text_to_image(prompt, model=model_name, width=width, height=height)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -357,7 +357,7 @@ class PollinationsProvider(ImageProvider):
 
         model_name = self.get_default_model() if model in (None, "flux") else model
 
-        width, height = self._aspect_ratio_to_dimensions(aspect_ratio)
+        width, height = _dimensions(aspect_ratio)
 
         import urllib.parse
 
@@ -438,17 +438,6 @@ class PollinationsProvider(ImageProvider):
             model=model_name,
             estimated_cost=None,
         )
-
-    def _aspect_ratio_to_dimensions(self, aspect_ratio: str) -> tuple[int, int]:
-        """Convert aspect ratio string to pixel dimensions."""
-        ratios = {
-            "16:9": (1344, 768),
-            "1:1": (1024, 1024),
-            "4:3": (1152, 896),
-            "3:4": (896, 1152),
-            "9:16": (768, 1344),
-        }
-        return ratios.get(aspect_ratio, (1344, 768))
 
     def get_default_model(self) -> str:
         return default_model("pollinations", "image")
@@ -555,6 +544,18 @@ class FalAIProvider(ImageProvider):
         return True
 
 
+def _dimensions(aspect_ratio: str) -> tuple[int, int]:
+    """Convert aspect ratio string to pixel dimensions."""
+    ratios = {
+        "16:9": (1344, 768),
+        "1:1": (1024, 1024),
+        "4:3": (1152, 896),
+        "3:4": (896, 1152),
+        "9:16": (768, 1344),
+    }
+    return ratios.get(aspect_ratio, (1344, 768))
+
+
 def get_image_provider(
     provider_name: str, api_key: Optional[str] = None
 ) -> ImageProvider:
@@ -576,7 +577,7 @@ def get_image_provider(
     if provider_name == "horde":
         from .horde import HordeImageProvider
         return HordeImageProvider(api_key=api_key)
-    providers = {
+    providers: dict[str, Callable[..., ImageProvider]] = {
         "openai": OpenAIImageProvider,
         "replicate": ReplicateProvider,
         "huggingface": HuggingFaceImageProvider,

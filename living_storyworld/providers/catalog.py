@@ -1,5 +1,7 @@
 """Curated starting points, with custom model IDs supported by each service."""
 
+from typing import Any
+
 REVIEWED_ON = "2026-09-21"
 
 
@@ -9,7 +11,7 @@ def model(id, name, note, input_price=None, output_price=None):
     )
 
 
-TEXT_PROVIDERS = {
+TEXT_PROVIDERS: dict[str, dict[str, Any]] = {
     "ollama": dict(
         name="Ollama · local",
         url="https://docs.ollama.com/quickstart",
@@ -151,7 +153,7 @@ TEXT_PROVIDERS = {
     ),
 }
 
-IMAGE_PROVIDERS = {
+IMAGE_PROVIDERS: dict[str, dict[str, Any]] = {
     "none": dict(
         name="No illustrations",
         url="",

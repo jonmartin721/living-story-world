@@ -77,8 +77,10 @@ def launch_desktop(port: int = 8001):
         print("Starting webview...")
 
         # Use edge on Windows, auto-detect on other platforms
-        gui = "edgechromium" if sys.platform == "win32" else None
-        webview.start(gui=gui)
+        if sys.platform == "win32":
+            webview.start(gui="edgechromium")
+        else:
+            webview.start()
 
     except Exception as e:
         print(f"ERROR: Failed to start webview: {e}")

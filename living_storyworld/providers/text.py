@@ -218,30 +218,29 @@ class GeminiProvider(TextProvider):
         if model_name.startswith(("gemini-1.", "gemini-2.0")):
             raise ValueError("This Gemini model has retired. Choose a current model in Settings or Edit world.")
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
-        request = {
-            "model": model_name,
-            "contents": [
-                types.Content(
-                    role="model" if m["role"] == "assistant" else "user",
-                    parts=[types.Part.from_text(text=m["content"])],
-                )
-                for m in messages
-                if m["role"] != "system"
-            ],
-            "config": types.GenerateContentConfig(
-                system_instruction=system or None,
-                temperature=temperature,
-                response_mime_type="application/json" if schema else None,
-                response_json_schema=schema,
-            ),
-        }
+        contents: list = [
+            types.Content(
+                role="model" if m["role"] == "assistant" else "user",
+                parts=[types.Part.from_text(text=m["content"])],
+            )
+            for m in messages
+            if m["role"] != "system"
+        ]
+        config = types.GenerateContentConfig(
+            system_instruction=system or None,
+            temperature=temperature,
+            response_mime_type="application/json" if schema else None,
+            response_json_schema=schema,
+        )
         reply, usage = "", None
         with genai.Client(api_key=self.api_key, http_options=types.HttpOptions(timeout=120_000)) as client:
             if on_text is None:
-                response = client.models.generate_content(**request)
+                response = client.models.generate_content(model=model_name, contents=contents, config=config)
                 reply, usage = response.text or "", response.usage_metadata
             else:
-                for chunk in client.models.generate_content_stream(**request):
+                for chunk in client.models.generate_content_stream(
+                    model=model_name, contents=contents, config=config
+                ):
                     reply += chunk.text or ""
                     usage = chunk.usage_metadata or usage
                     on_text(reply)

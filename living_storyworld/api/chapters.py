@@ -29,7 +29,7 @@ active_slug_jobs = active_world_operations
 class ChapterGenerateRequest(BaseModel):
     no_images: bool = False
     chapter_length: str = Field(
-        "medium", description="Chapter length: short, medium, or long"
+        default="medium", description="Chapter length: short, medium, or long"
     )
 
 

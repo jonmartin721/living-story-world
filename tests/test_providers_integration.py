@@ -12,6 +12,7 @@ from living_storyworld.providers.image import (
     ImageGenerationResult,
     PollinationsProvider,
     ReplicateProvider,
+    _dimensions,
     get_image_provider,
 )
 from living_storyworld.providers.text import (
@@ -282,21 +283,11 @@ class TestImageProviderMethods:
         model = provider.get_default_model()
         assert "flux" in model.lower()
 
-    def test_pollinations_aspect_ratio_conversion(self):
-        """Pollinations converts aspect ratios correctly."""
-        provider = PollinationsProvider(api_key="test-pollinations")
-
-        # Test various aspect ratios
-        width, height = provider._aspect_ratio_to_dimensions("1:1")
-        assert width == 1024
-        assert height == 1024
-
-        width, height = provider._aspect_ratio_to_dimensions("16:9")
+    def test_aspect_ratio_conversion(self):
+        assert _dimensions("1:1") == (1024, 1024)
+        width, height = _dimensions("16:9")
         assert width > height
-        assert isinstance(width, int)
-        assert isinstance(height, int)
-
-        width, height = provider._aspect_ratio_to_dimensions("9:16")
+        width, height = _dimensions("9:16")
         assert height > width
 
 

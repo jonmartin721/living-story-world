@@ -35,7 +35,7 @@ jobs:
 
     - name: Type check with mypy
       run: |
-        mypy living_storyworld/ --ignore-missing-imports --no-strict-optional || true
+        mypy living_storyworld/
 
     - name: Run tests
       run: |
