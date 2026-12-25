@@ -26,7 +26,10 @@ logger = logging.getLogger(__name__)
 
 
 def _build_chapter_prompt(
-    cfg: WorldConfig, state: WorldState, chapter_length: str = "medium"
+    cfg: WorldConfig,
+    state: WorldState,
+    chapter_length: str = "medium",
+    focus: Optional[str] = None,
 ) -> Tuple[str, list[dict], float]:
     style = STYLE_PACKS.get(cfg.style_pack, STYLE_PACKS["storybook-ink"])
     preset = PRESETS.get(cfg.preset, DEFAULT_PRESET)
@@ -157,6 +160,9 @@ def _build_chapter_prompt(
                 )
                 choice_context += "This choice MUST be the central driver of this chapter. Build the narrative directly from the consequences and implications of this decision. Any optional focus/nudges above are secondary to honoring this choice.\n\n"
                 user_parts.append(choice_context)
+
+    if focus:
+        user_parts.append(f"Focus for this chapter: {focus}\n\n")
 
     import random
 
@@ -351,12 +357,13 @@ def generate_chapter_draft(
     state: WorldState,
     chapter_length: str = "medium",
     *,
+    focus: Optional[str] = None,
     settings=None,
     resolved_settings: Optional[ResolvedGenerationSettings] = None,
 ) -> GeneratedChapterDraft:
     user_settings = settings or load_user_settings()
     resolved = resolved_settings or resolve_generation_settings(cfg, user_settings)
-    _, messages, temperature = _build_chapter_prompt(cfg, state, chapter_length)
+    _, messages, temperature = _build_chapter_prompt(cfg, state, chapter_length, focus)
     markdown, provider_name, model_name = _generate_text_with_fallback(
         messages,
         cfg,
@@ -536,8 +543,9 @@ def generate_chapter(
     state: WorldState,
     make_scene_image: bool = True,
     chapter_length: str = "medium",
+    focus: Optional[str] = None,
 ) -> Chapter:
-    draft = generate_chapter_draft(cfg, state, chapter_length=chapter_length)
+    draft = generate_chapter_draft(cfg, state, chapter_length=chapter_length, focus=focus)
     return persist_generated_chapter(
         base_dir,
         cfg,

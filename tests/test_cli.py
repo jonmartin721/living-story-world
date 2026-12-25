@@ -38,6 +38,30 @@ def test_cli_init_inherits_image_settings_unless_explicitly_overridden(
     assert config.image_model == expected
 
 
+def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
+    stored_world, monkeypatch
+):
+    from living_storyworld.cli import main
+    from living_storyworld.presets import PRESETS
+    from living_storyworld.settings import UserSettings
+    from living_storyworld.world import load_world
+
+    prompts = []
+
+    def write(messages, *args, **kwargs):
+        prompts.append("\n".join(message["content"] for message in messages))
+        return "# The Gate\nA story.", "ollama", "test-model"
+
+    monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: UserSettings())
+    monkeypatch.setattr("living_storyworld.generator._generate_text_with_fallback", write)
+    main(["chapter", "--world", "harbor", "--preset", "gothic-horror", "--focus", "the lighthouse"])
+    assert PRESETS["gothic-horror"].text_instructions in prompts[0]
+    assert "the lighthouse" in prompts[0]
+    config, state, _ = load_world("harbor")
+    assert config.preset == "cozy-adventure"
+    assert len(state.chapters) == 1
+
+
 @pytest.mark.parametrize("image_provider", ["none", "comfyui"])
 def test_world_wizard_respects_illustration_settings(
     stored_world, monkeypatch, image_provider

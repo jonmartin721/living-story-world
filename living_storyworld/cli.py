@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import html as html_lib
 import os
 from getpass import getpass
@@ -67,9 +68,10 @@ def cmd_chapter(args: argparse.Namespace) -> None:
 
     ch = generate_chapter(
         dirs["base"],
-        cfg,
+        dataclasses.replace(cfg, preset=args.preset or cfg.preset),
         state,
         make_scene_image=not args.no_images and settings.image_provider != "none",
+        focus=args.focus,
     )
 
     save_world(slug, cfg, state, dirs)
@@ -265,12 +267,12 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp = sub.add_parser("chapter", help="Generate the next chapter")
     sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.add_argument("--focus", help="Optional focus (character/location/goal)")
+    sp.add_argument("--focus", help="What this chapter should focus on (character, place or goal)")
     sp.add_argument(
         "--preset",
         choices=list(PRESETS.keys()),
         default=None,
-        help="Narrative style preset",
+        help="Narrative preset for this chapter (defaults to the world's)",
     )
     sp.add_argument(
         "--no-images", action="store_true", help="Do not auto-generate a scene image"
