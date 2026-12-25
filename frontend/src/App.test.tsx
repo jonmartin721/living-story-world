@@ -218,6 +218,37 @@ it("starts the next chapter with the reader's generation options", async () => {
   expect(sessionStorage.getItem("activeChapterJob")).toContain("next-job");
 });
 
+it("waits for a choice before continuing the story", async () => {
+  const choice = (id: string, text: string) => ({ id, text, description: null });
+  let selected: string | null = null;
+  const getWorld = vi.mocked(api.getWorld).getMockImplementation()!;
+  vi.mocked(api.getWorld).mockImplementation(async (slug) => {
+    const detail = await getWorld(slug);
+    return {
+      ...detail,
+      config: { ...detail.config, enable_choices: true },
+      chapters: detail.chapters.map((chapter) => ({
+        ...chapter,
+        choices: [choice("stay", "Stay"), choice("run", "Run")],
+        selected_choice_id: selected,
+      })),
+    };
+  });
+  vi.mocked(api.selectChoice).mockImplementation(async () => {
+    selected = "run";
+    return { success: true };
+  });
+  render(<App />);
+  await screen.findByText("Only the Harbor story.");
+  expect(screen.getByRole("button", { name: /Continue story/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Pick for me" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled(),
+  );
+  expect(api.selectChoice).toHaveBeenCalledWith("Harbor", 1, "auto");
+  expect(screen.getByRole("radio", { name: "Run" })).toBeChecked();
+});
+
 it("keeps the theme picker usable when browser storage is unavailable", async () => {
   const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new Error("Unavailable");

@@ -461,6 +461,10 @@ export function App() {
   const historical =
     !!selectedChapter && selectedChapter.number !== latestChapter?.number;
   const writing = busy || !!activeJob;
+  const needsChoice =
+    !!latestChapter?.choices.length &&
+    !latestChapter.selected_choice_id &&
+    !!worldDetail?.config.enable_choices;
   const writingElsewhere = !!activeJob && activeJob.slug !== selectedSlug;
   const progressTitle = writingElsewhere
     ? `Writing in ${worlds.find((world) => world.slug === activeJob.slug)?.title ?? activeJob.slug}`
@@ -772,7 +776,7 @@ export function App() {
                       <button
                         type="button"
                         className="button button--continue"
-                        disabled={!worldDetail || writing}
+                        disabled={!worldDetail || writing || needsChoice}
                         onClick={() =>
                           void launchJob("Writing the next chapter", () =>
                             api.startChapterGeneration(
@@ -836,6 +840,18 @@ export function App() {
                         </div>
                       </details>
                     </div>
+                    {needsChoice && !writing && (
+                      <p className="setup-notice">
+                        Choose what happens next to continue.{" "}
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() => void handleSelectChoice("auto")}
+                        >
+                          Pick for me
+                        </button>
+                      </p>
+                    )}
                     {!generationRequest.no_images &&
                       settings &&
                       !["none", "comfyui"].includes(settings.image_provider) &&

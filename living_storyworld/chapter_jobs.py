@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import random
 import time
 import traceback
 import uuid
@@ -86,16 +85,13 @@ async def run_chapter_job(
         elif cfg.enable_choices and state.chapters:
             previous = state.chapters[-1]
             if previous.choices and not previous.selected_choice_id:
-                selected_choice = random.choice(previous.choices)
-                previous.selected_choice_id = selected_choice.id
-                previous.choice_reasoning = None
                 await queue.put(
                     {
-                        "stage": "init",
-                        "percent": 9,
-                        "message": f"Auto-selecting choice: '{selected_choice.text[:50]}...'",
+                        "stage": "error",
+                        "error": "Choose what happens next before continuing the story.",
                     }
                 )
+                return
 
         await queue.put(
             {"stage": "text", "percent": 10, "message": "Generating chapter text..."}

@@ -113,6 +113,18 @@ async def test_historical_reroll_does_not_generate_or_change_state(stored_world)
     assert len(load_world(cfg.slug)[1].chapters) == 2
 
 
+@pytest.mark.asyncio
+async def test_story_waits_for_a_choice_instead_of_picking_one(stored_world):
+    cfg, state, base = stored_world
+    cfg.enable_choices = True
+    state.chapters = [Chapter(number=1, title="One", filename="1.md", choices=[Choice(id="a", text="Go")])]
+    state.next_chapter = 2
+    observed, final = await _run_reroll(cfg, state, base)
+    assert not observed
+    assert final["stage"] == "error" and "Choose what happens next" in final["error"]
+    assert load_world(cfg.slug)[1].chapters[0].selected_choice_id is None
+
+
 def _drain_queue(queue: asyncio.Queue) -> list[dict]:
     updates = []
     while not queue.empty():

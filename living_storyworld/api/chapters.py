@@ -49,7 +49,7 @@ class ChapterGenerateRequest(BaseModel):
 
 class ChoiceSelectionRequest(BaseModel):
     choice_id: str = Field(
-        ..., description="ID of the selected choice, or 'auto' for AI selection"
+        ..., description="ID of the selected choice, or 'auto' to pick one at random"
     )
 
 
