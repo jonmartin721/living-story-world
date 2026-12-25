@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 from .api import chapters, generate, images, settings, worlds
+from .providers.local import is_home_host
 
 
 def get_base_path() -> Path:
@@ -65,8 +66,11 @@ class SameSiteWritesMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         origin = request.headers.get("origin")
         if request.method not in {"GET", "HEAD", "OPTIONS"} and origin:
-            local = urlparse(origin).hostname in {"localhost", "127.0.0.1", "::1"}
-            if not local and origin not in allowed_origins:
+            page = urlparse(origin)
+            # The same address is not enough: a website can point its own name at this computer.
+            own_page = page.netloc == request.headers.get("host") and is_home_host(page.hostname or "")
+            local = page.hostname in {"localhost", "127.0.0.1", "::1"}
+            if not (own_page or local or origin in allowed_origins):
                 return JSONResponse(
                     {"detail": "This request came from another website."}, status_code=403
                 )

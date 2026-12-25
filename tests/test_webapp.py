@@ -2,7 +2,9 @@
 
 
 import importlib
+from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -181,3 +183,18 @@ def test_webapp_mounts_worlds_on_clean_start(tmp_path, monkeypatch):
 
     assert response.status_code == 200
     assert response.text == "hello"
+
+
+@pytest.mark.parametrize(
+    "address, expected",
+    [("192.168.1.20:8001", 200), ("storybox.tail1234.ts.net", 200), ("rebound.example.com", 403)],
+)
+def test_pages_opened_from_the_home_network_can_make_changes(address, expected):
+    """A public name that matches is refused: its owner can point it at this computer."""
+    from living_storyworld.webapp import app
+
+    with patch("living_storyworld.api.settings.save_user_settings"):
+        response = TestClient(app).put(
+            "/api/settings", json={}, headers={"Host": address, "Origin": f"http://{address}"}
+        )
+    assert response.status_code == expected
