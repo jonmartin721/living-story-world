@@ -107,7 +107,9 @@ export function App() {
     null,
   );
   const [busy, setBusy] = useState(false);
-  const [generationError, setGenerationError] = useState("");
+  const [generationErrors, setGenerationErrors] = useState<
+    Record<string, string>
+  >({});
   const [initializing, setInitializing] = useState(true);
   const [loadError, setLoadError] = useState("");
   const { toasts, pushToast, dismissToast } = useToastQueue();
@@ -132,6 +134,12 @@ export function App() {
     );
   }, [selectedChapterNumber, worldDetail]);
 
+  const setGenerationError = (slug: string, message: string) =>
+    setGenerationErrors((current) => ({ ...current, [slug]: message }));
+  const generationError = selectedSlug ? generationErrors[selectedSlug] : "";
+  const worldTitle = (slug: string) =>
+    worlds.find((world) => world.slug === slug)?.title ?? slug;
+
   const streamState = useEventStream(
     activeJob
       ? `/api/worlds/${activeJob.slug}/chapters/stream/${activeJob.jobId}`
@@ -141,12 +149,15 @@ export function App() {
         if (!activeJob) return;
         const { slug } = activeJob;
         // Load the saved chapter before leaving the draft, so the page does not jump.
+        // If that fails, drop the old text too, so the reader asks for it again.
+        const saved = await api
+          .getChapterContent(slug, chapter.number)
+          .catch(() => null);
+        setChapterContent((current) => ({
+          ...current,
+          [`${slug}:${chapter.number}`]: saved?.content ?? "",
+        }));
         try {
-          const { content } = await api.getChapterContent(slug, chapter.number);
-          setChapterContent((current) => ({
-            ...current,
-            [`${slug}:${chapter.number}`]: content,
-          }));
           await refreshSelectedWorld(
             slug,
             followDraft ? chapter.number : (selectedChapterNumber ?? undefined),
@@ -154,13 +165,22 @@ export function App() {
         } catch (error) {
           pushToast((error as Error).message, "error");
         }
-        setGenerationError(chapter.warning ?? "");
+        setGenerationError(slug, chapter.warning ?? "");
         setActiveJob(null);
-        pushToast(`Chapter ${chapter.number} is ready.`, "success");
+        pushToast(
+          slug === selectedSlug
+            ? `Chapter ${chapter.number} is ready.`
+            : `Chapter ${chapter.number} of ${worldTitle(slug)} is ready.`,
+          "success",
+        );
       },
       onError: (message) => {
-        setGenerationError(message);
+        if (!activeJob) return;
+        const { slug } = activeJob;
+        setGenerationError(slug, message);
         setActiveJob(null);
+        if (slug !== selectedSlug)
+          pushToast(`${worldTitle(slug)}: ${message}`, "error");
       },
       onStopped: () => {
         setActiveJob(null);
@@ -202,7 +222,6 @@ export function App() {
       return;
     }
     setWorldDetail(null);
-    setGenerationError("");
     setLoadError("");
     setSelectedChapterNumber(null);
     void refreshSelectedWorld(selectedSlug).catch((error: Error) =>
@@ -405,14 +424,14 @@ export function App() {
       return;
     }
     setBusy(true);
-    setGenerationError("");
+    setGenerationError(selectedSlug, "");
     try {
       const response = await run();
       setActiveJob({ slug: selectedSlug, jobId: response.job_id, label });
       setFollowDraft(true);
       window.scrollTo({ top: 0, behavior: "instant" });
     } catch (error) {
-      setGenerationError((error as Error).message);
+      setGenerationError(selectedSlug, (error as Error).message);
     } finally {
       setBusy(false);
     }
@@ -500,7 +519,7 @@ export function App() {
       : null;
   const showDraft = !!draft && (followDraft || !selectedChapter);
   const progressTitle = writingElsewhere
-    ? `Writing in ${worlds.find((world) => world.slug === activeJob.slug)?.title ?? activeJob.slug}`
+    ? `Writing in ${worldTitle(activeJob.slug)}`
     : (activeJob?.label ?? "Writing the next chapter");
   const openPage = () => {
     setChaptersOpen(false);

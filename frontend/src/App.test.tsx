@@ -314,6 +314,45 @@ describe("a chapter being written", () => {
     );
     expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled();
   });
+
+  it("shows a failure in the world it belongs to", async () => {
+    stream("text", "");
+    await start();
+    await screen.findByText("312 words");
+    fireEvent.click(screen.getByRole("button", { name: "Living Storyworld library" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Forest.*1 chapter/ }));
+    await screen.findByText("Only the Forest story.");
+    act(() => finish().onError!("The model server stopped."));
+    expect(screen.getByText("Harbor: The model server stopped.")).toBeVisible();
+    expect(document.querySelector(".inline-error")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Living Storyworld library" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Harbor.*1 chapter/ }));
+    await screen.findByText("Only the Harbor story.");
+    expect(document.querySelector(".inline-error")).toHaveTextContent(
+      "The model server stopped.",
+    );
+  });
+
+  it("does not keep the old text of a rewritten chapter it could not load", async () => {
+    stream("text", "# Opening\n\nNew words.");
+    await start();
+    await screen.findByText("New words.");
+    vi.mocked(api.getChapterContent)
+      .mockRejectedValueOnce(new Error("Connection lost"))
+      .mockResolvedValue({ content: "# Opening\n\nNew words, saved." });
+    await act(async () =>
+      finish().onComplete!({
+        number: 1,
+        title: "Opening",
+        filename: "chapter-0001-new.md",
+        characters_in_scene: [],
+        choices: [],
+      }),
+    );
+    expect(await screen.findByText("New words, saved.")).toBeInTheDocument();
+    expect(screen.queryByText("Only the Harbor story.")).toBeNull();
+  });
 });
 
 it("waits for a choice before continuing the story", async () => {
