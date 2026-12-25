@@ -262,7 +262,7 @@ async def update_world(
         if model is not None and model.strip() != getattr(cfg, f"{kind}_model"):
             setattr(cfg, f"{kind}_model", model.strip())
             provider = getattr(settings, f"{kind}_provider") if model.strip() else ""
-            setattr(cfg, f"{kind}_provider", provider)
+            setattr(cfg, f"{kind}_provider", "" if provider == "none" else provider)
     if request.title is not None:
         cfg.title = request.title
     if request.theme is not None:

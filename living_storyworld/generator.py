@@ -38,12 +38,16 @@ T = TypeVar("T")
 def model_providers(cfg: WorldConfig, kind: str) -> list[str]:
     """Providers the world's text or image model works with. Empty when unknown."""
     model = getattr(cfg, f"{kind}_model")
-    chosen_for = getattr(cfg, f"{kind}_provider")
-    if not model or chosen_for:
-        return [chosen_for] if model else []
-    # Worlds saved before overrides recorded a provider: look the model up instead.
+    if not model:
+        return []
     catalog = TEXT_PROVIDERS if kind == "text" else IMAGE_PROVIDERS
-    return [name for name, entry in catalog.items() if any(item["id"] == model for item in entry["models"])]
+    providers = [name for name, entry in catalog.items() if any(item["id"] == model for item in entry["models"])]
+    chosen_for = getattr(cfg, f"{kind}_provider")
+    if chosen_for:
+        return list(dict.fromkeys([chosen_for, *providers]))
+    # Worlds saved before overrides recorded a provider. Most got their model from Settings, and
+    # a text model no hosted service lists was running on a local server.
+    return providers or (["ollama", "local"] if kind == "text" else [])
 
 
 def world_model(cfg: WorldConfig, kind: str, provider: str) -> str:

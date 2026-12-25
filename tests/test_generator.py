@@ -209,6 +209,9 @@ class TestModelChoice:
             ("gemini-2.5-flash", "", "gemini", "gemini-2.5-flash"),
             ("gemini-2.5-flash", "", "ollama", ""),
             ("my-local-model", "", "ollama", "my-local-model"),
+            ("my-local-model", "", "gemini", ""),
+            # Offered by both.
+            ("openai/gpt-oss-120b", "groq", "openrouter", "openai/gpt-oss-120b"),
         ],
     )
     def test_world_model_applies_only_to_the_provider_it_was_chosen_for(self, model_id, chosen_for, provider, expected):

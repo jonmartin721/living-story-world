@@ -38,7 +38,7 @@ def init_world(
         theme=theme,
         style_pack=style_pack or settings.default_style_pack,
         image_model=image_model or "",
-        image_provider=settings.image_provider if image_model else "",
+        image_provider=settings.image_provider if image_model and settings.image_provider != "none" else "",
         maturity_level=maturity_level or settings.default_maturity_level,
         preset=preset or settings.default_preset,
         enable_choices=enable_choices,
