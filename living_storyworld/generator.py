@@ -19,6 +19,7 @@ from .models import (
 )
 from .presets import DEFAULT_PRESET, PRESETS
 from .providers import get_text_provider
+from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS
 from .settings import get_api_key_for_provider, load_user_settings
 from .storage import write_json, write_text
 
@@ -247,6 +248,23 @@ def _parse_meta(md_text: str) -> Dict[str, object]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def model_providers(cfg: WorldConfig, kind: str) -> list[str]:
+    """Providers the world's text or image model works with. Empty when unknown."""
+    model = getattr(cfg, f"{kind}_model")
+    chosen_for = getattr(cfg, f"{kind}_provider")
+    if not model or chosen_for:
+        return [chosen_for] if model else []
+    # Worlds saved before overrides recorded a provider: look the model up instead.
+    catalog = TEXT_PROVIDERS if kind == "text" else IMAGE_PROVIDERS
+    return [name for name, entry in catalog.items() if any(item["id"] == model for item in entry["models"])]
+
+
+def world_model(cfg: WorldConfig, kind: str, provider: str) -> str:
+    """The world's own text or image model, or "" when it belongs to another provider."""
+    providers = model_providers(cfg, kind)
+    return "" if providers and provider not in providers else getattr(cfg, f"{kind}_model")
+
+
 def resolve_generation_settings(
     cfg: WorldConfig, settings=None
 ) -> ResolvedGenerationSettings:
@@ -254,11 +272,11 @@ def resolve_generation_settings(
 
     user_settings = settings or load_user_settings()
     text_provider_order = get_available_text_providers(user_settings)
-    preferred_text_model = cfg.text_model or getattr(
-        user_settings, "default_text_model", None
+    preferred_text_model = (
+        world_model(cfg, "text", user_settings.text_provider) or user_settings.default_text_model
     )
-    preferred_image_model = cfg.image_model or getattr(
-        user_settings, "default_image_model", None
+    preferred_image_model = (
+        world_model(cfg, "image", user_settings.image_provider) or user_settings.default_image_model
     )
 
     return ResolvedGenerationSettings(
@@ -296,8 +314,8 @@ def resolve_image_model(
     except Exception:
         provider = None
     return (
-        cfg.image_model
-        or getattr(user_settings, "default_image_model", None)
+        world_model(cfg, "image", image_provider_name)
+        or user_settings.default_image_model
         or (provider.get_default_model() if provider else "")
     )
 

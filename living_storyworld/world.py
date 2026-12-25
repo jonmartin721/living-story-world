@@ -30,8 +30,6 @@ def init_world(
     # Load user settings to get proper defaults
     settings = load_user_settings()
 
-    text_model = settings.default_text_model
-
     slug = slug or slugify(title)
     dirs = ensure_world_dirs(slug, create_new=True)
     cfg = WorldConfig(
@@ -39,8 +37,8 @@ def init_world(
         slug=slug,
         theme=theme,
         style_pack=style_pack or settings.default_style_pack,
-        text_model=text_model,
-        image_model=image_model or settings.default_image_model,
+        image_model=image_model or "",
+        image_provider=settings.image_provider if image_model else "",
         maturity_level=maturity_level or settings.default_maturity_level,
         preset=preset or settings.default_preset,
         enable_choices=enable_choices,

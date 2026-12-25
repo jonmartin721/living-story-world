@@ -117,10 +117,12 @@ class WorldConfig:
     slug: str
     theme: str
     style_pack: str = "storybook-ink"
-    text_model: str = (
-        "gemini-2.5-flash"  # Will be overridden by user's chosen provider during world creation
-    )
-    image_model: str = "flux-dev"
+    # Model overrides. Empty follows Settings; an override applies only while the provider
+    # it was chosen for is selected.
+    text_model: str = ""
+    text_provider: str = ""
+    image_model: str = ""
+    image_provider: str = ""
     maturity_level: str = "general"  # general, teen, mature, explicit
     preset: str = "cozy-adventure"  # Narrative preset defines the vibe/tone
     enable_choices: bool = False  # Interactive chapter choices

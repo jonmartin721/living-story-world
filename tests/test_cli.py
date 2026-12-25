@@ -14,12 +14,11 @@ def test_empty_world_can_be_exported(stored_world):
 @pytest.mark.parametrize(
     "configured,override,expected",
     [
-        ("", None, ""),
-        ("workflow", None, "workflow"),
+        ("workflow", None, ""),
         ("workflow", "gpt-image-1-mini", "gpt-image-1-mini"),
     ],
 )
-def test_cli_init_inherits_image_settings_unless_explicitly_overridden(
+def test_cli_init_follows_settings_unless_an_image_model_is_given(
     stored_world, monkeypatch, configured, override, expected
 ):
     from living_storyworld.cli import main

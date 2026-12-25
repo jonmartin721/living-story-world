@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { WorldDetail } from "../../api/types";
 import { WorldEditor } from "./WorldEditor";
 
 it("submits the generated world and preserves edited memory", () => {
@@ -90,4 +91,41 @@ it("uses saved creation defaults without overwriting a form in progress", () => 
   );
   expect(screen.getByLabelText("World title")).toHaveValue("My story");
   expect(screen.getByLabelText("Art style")).toHaveValue("noir-sketch");
+});
+
+it("says when a saved model belongs to another provider", () => {
+  const world = {
+    config: {
+      title: "Harbor",
+      theme: "A flooded city",
+      style_pack: "storybook-ink",
+      preset: "cozy-adventure",
+      maturity_level: "general",
+      slug: "harbor",
+      text_model: "gemini-2.5-flash",
+      image_model: "",
+      text_model_providers: ["gemini"],
+      image_model_providers: [],
+    },
+  } as unknown as WorldDetail;
+  const editor = (provider: string) => (
+    <WorldEditor
+      mode="edit"
+      world={world}
+      randomWorld={null}
+      busy={false}
+      onCancel={vi.fn()}
+      onSubmit={vi.fn()}
+      settings={{
+        default_style_pack: "storybook-ink",
+        default_preset: "cozy-adventure",
+        text_provider: provider,
+        image_provider: "none",
+      }}
+    />
+  );
+  const { rerender } = render(editor("ollama"));
+  expect(screen.getAllByText(/belongs to another provider/)).toHaveLength(1);
+  rerender(editor("gemini"));
+  expect(screen.queryByText(/belongs to another provider/)).toBeNull();
 });

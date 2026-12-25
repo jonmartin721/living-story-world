@@ -817,7 +817,26 @@ def test_resolve_generation_settings_prefers_world_models(sample_world_config):
 
     assert resolved.text_provider_order == ["gemini", "openai"]
     assert resolved.preferred_text_model == sample_world_config.text_model
-    assert resolved.preferred_image_model == sample_world_config.image_model
+    assert resolved.preferred_image_model == "flux"
+
+
+@pytest.mark.parametrize(
+    "model, chosen_for, provider, expected",
+    [
+        ("my-local-model", "ollama", "ollama", "my-local-model"),
+        ("my-local-model", "ollama", "groq", ""),
+        ("", "", "ollama", ""),
+        # Saved before overrides recorded their provider.
+        ("gemini-2.5-flash", "", "gemini", "gemini-2.5-flash"),
+        ("gemini-2.5-flash", "", "ollama", ""),
+        ("my-local-model", "", "ollama", "my-local-model"),
+    ],
+)
+def test_world_model_applies_only_to_the_provider_it_was_chosen_for(model, chosen_for, provider, expected):
+    from living_storyworld.generator import world_model
+
+    cfg = WorldConfig(title="T", slug="t", theme="T", text_model=model, text_provider=chosen_for)
+    assert world_model(cfg, "text", provider) == expected
 
 
 def test_text_fallback_uses_provider_default_model_for_secondary_provider(

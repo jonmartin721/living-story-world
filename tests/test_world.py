@@ -151,7 +151,7 @@ class TestInitAndLoadWorld:
             assert state.next_chapter == 1
 
     def test_init_without_contacting_provider(self, tmp_path):
-        """World creation persists the configured model without a network call."""
+        """World creation needs no network call and leaves the model to Settings."""
         with patch("living_storyworld.storage.WORLDS_DIR", tmp_path / "worlds"), \
              patch("living_storyworld.world.load_user_settings") as mock_settings:
 
@@ -163,7 +163,7 @@ class TestInitAndLoadWorld:
             slug = init_world(title="Fallback", theme="Theme")
 
             cfg, state, dirs = load_world(slug)
-            assert cfg.text_model == "fallback-model"
+            assert (cfg.text_model, cfg.text_provider) == ("", "")
 
     def test_load_missing_world(self, tmp_path):
         """Test loading non-existent world."""
@@ -329,6 +329,7 @@ def test_load_and_save_world_preserves_image_model(tmp_path):
 
 def test_world_uses_saved_defaults_and_preserves_explicit_overrides(stored_world):
     settings = UserSettings(
+        image_provider="replicate",
         default_image_model="flux",
         default_style_pack="noir-sketch",
         default_preset="noir-mystery",
@@ -345,15 +346,15 @@ def test_world_uses_saved_defaults_and_preserves_explicit_overrides(stored_world
             image_model="flux-dev",
         )
     cfg = load_world(slug)[0]
-    assert (cfg.image_model, cfg.style_pack, cfg.preset, cfg.maturity_level) == (
-        "flux",
+    assert (cfg.image_model, cfg.image_provider) == ("", "")
+    assert (cfg.style_pack, cfg.preset, cfg.maturity_level) == (
         "noir-sketch",
         "noir-mystery",
         "teen",
     )
     cfg = load_world(explicit)[0]
-    assert (cfg.image_model, cfg.style_pack, cfg.preset, cfg.maturity_level) == (
-        "flux-dev",
+    assert (cfg.image_model, cfg.image_provider) == ("flux-dev", "replicate")
+    assert (cfg.style_pack, cfg.preset, cfg.maturity_level) == (
         "storybook-ink",
         "cozy-adventure",
         "general",

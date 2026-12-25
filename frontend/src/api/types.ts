@@ -47,6 +47,8 @@ export type WorldConfig = {
   style_pack: string;
   text_model: string;
   image_model: string;
+  text_model_providers?: string[];
+  image_model_providers?: string[];
   maturity_level: string;
   preset: string;
   enable_choices: boolean;

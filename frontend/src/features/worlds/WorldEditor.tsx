@@ -32,7 +32,8 @@ type Props = {
   settings?: Pick<
     SettingsResponse,
     "default_style_pack" | "default_preset"
-  > | null;
+  > &
+    Partial<Pick<SettingsResponse, "text_provider" | "image_provider">> | null;
 };
 
 function initialValue({
@@ -85,6 +86,17 @@ export function WorldEditor(props: Props) {
   });
   const set = (key: keyof WorldInput, text: string | boolean) =>
     setValue((previous) => ({ ...previous, [key]: text }));
+  const unused = (kind: "text" | "image") => {
+    const saved = props.world?.config;
+    const providers = saved?.[`${kind}_model_providers`];
+    const current = props.settings?.[`${kind}_provider`];
+    return (
+      !!current &&
+      !!providers?.length &&
+      !providers.includes(current) &&
+      value[`${kind}_model`] === saved?.[`${kind}_model`]
+    );
+  };
   return (
     <Workspace
       title={props.mode === "edit" ? "Edit world" : "New world"}
@@ -234,11 +246,6 @@ export function WorldEditor(props: Props) {
               </label>
               {props.mode === "edit" && (
                 <>
-                  <p className="field-note">
-                    Saved models are preserved. Clear a model ID to follow the
-                    current default in Settings. IDs must belong to the provider
-                    selected there.
-                  </p>
                   <label>
                     Writing model override
                     <input
@@ -247,6 +254,9 @@ export function WorldEditor(props: Props) {
                       onChange={(e) => set("text_model", e.target.value)}
                       placeholder="Use app default"
                     />
+                    {unused("text") && (
+                      <small>Not used: this model belongs to another provider.</small>
+                    )}
                   </label>
                   <label>
                     Illustration model override
@@ -256,6 +266,9 @@ export function WorldEditor(props: Props) {
                       onChange={(e) => set("image_model", e.target.value)}
                       placeholder="Use app default"
                     />
+                    {unused("image") && (
+                      <small>Not used: this model belongs to another provider.</small>
+                    )}
                   </label>
                 </>
               )}

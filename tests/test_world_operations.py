@@ -66,6 +66,26 @@ async def test_generation_reservation_survives_disconnect_and_releases_after_fai
 
 
 @pytest.mark.asyncio
+async def test_a_model_override_remembers_its_provider_until_the_model_changes(stored_world, monkeypatch):
+    from living_storyworld.settings import UserSettings
+
+    cfg, _, base = stored_world
+    settings = UserSettings(text_provider="ollama")
+    monkeypatch.setattr(worlds, "load_user_settings", lambda: settings)
+
+    async def save(**changes):
+        await worlds.update_world(worlds.WorldUpdateRequest(**changes), (cfg.slug, base))
+        saved = load_world(cfg.slug)[0]
+        return saved.text_model, saved.text_provider
+
+    assert await save(text_model="story-model") == ("story-model", "ollama")
+    settings.text_provider = "groq"
+    assert await save(title="Renamed", text_model="story-model") == ("story-model", "ollama")
+    assert await save(text_model="gpt-oss") == ("gpt-oss", "groq")
+    assert await save(text_model="") == ("", "")
+
+
+@pytest.mark.asyncio
 async def test_deleting_a_chapter_removes_every_image_made_for_it(stored_world):
     cfg, state, base = stored_world
     state.chapters = [Chapter(number=n, title=f"Chapter {n}", filename=f"chapter-000{n}.md") for n in (1, 2)]

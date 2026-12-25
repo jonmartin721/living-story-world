@@ -6,7 +6,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from ..generator import find_chapter_scene_path, serialize_chapter_response
+from ..generator import find_chapter_scene_path, model_providers, serialize_chapter_response
+from ..settings import load_user_settings
 from ..storage import WORLDS_DIR, get_current_world, set_current_world
 from ..world import init_world, load_world
 from .dependencies import get_validated_world_slug
@@ -210,6 +211,8 @@ async def get_world(world_info: tuple[str, Path] = Depends(get_validated_world_s
             "style_pack": cfg.style_pack,
             "text_model": cfg.text_model,
             "image_model": cfg.image_model,
+            "text_model_providers": model_providers(cfg, "text"),
+            "image_model_providers": model_providers(cfg, "image"),
             "maturity_level": getattr(cfg, "maturity_level", "general"),
             "preset": getattr(cfg, "preset", "cozy-adventure"),
             "enable_choices": getattr(cfg, "enable_choices", False),
@@ -253,10 +256,13 @@ async def update_world(
     check_world_idle(slug)
     cfg, state, dirs = load_world(slug)
 
-    if request.text_model is not None:
-        cfg.text_model = request.text_model.strip()
-    if request.image_model is not None:
-        cfg.image_model = request.image_model.strip()
+    settings = load_user_settings()
+    for kind in ("text", "image"):
+        model = getattr(request, f"{kind}_model")
+        if model is not None and model.strip() != getattr(cfg, f"{kind}_model"):
+            setattr(cfg, f"{kind}_model", model.strip())
+            provider = getattr(settings, f"{kind}_provider") if model.strip() else ""
+            setattr(cfg, f"{kind}_provider", provider)
     if request.title is not None:
         cfg.title = request.title
     if request.theme is not None:

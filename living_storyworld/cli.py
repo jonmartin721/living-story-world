@@ -10,7 +10,7 @@ from typing import Optional
 from rich import print
 
 from .config import STYLE_PACKS
-from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model
+from .generator import find_chapter_scene_path, generate_chapter, resolve_generation_settings, resolve_image_model
 from .image import generate_scene_result
 from .presets import PRESETS
 from .settings import (
@@ -144,11 +144,12 @@ def cmd_info(args: argparse.Namespace) -> None:
             print("[bold]Current:[/] ", current)
         return
     cfg, state, dirs = load_world(slug)
+    models = resolve_generation_settings(cfg)
     print(
         f"[bold]Title[/]: {cfg.title} | [bold]Slug[/]: {cfg.slug} | [bold]Theme[/]: {cfg.theme}"
     )
     print(
-        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {cfg.text_model} | [bold]Image[/]: {cfg.image_model}"
+        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {models.preferred_text_model or 'automatic'} | [bold]Image[/]: {models.preferred_image_model or 'automatic'}"
     )
     print(f"[bold]Ticks[/]: {state.tick} | [bold]Chapters[/]: {len(state.chapters)}")
 
