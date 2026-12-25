@@ -238,7 +238,7 @@ export function WorldEditor(props: Props) {
                     Writing model override
                     <input
                       value={value.text_model ?? ""}
-                      maxLength={100}
+                      maxLength={500}
                       onChange={(e) => set("text_model", e.target.value)}
                       placeholder="Use app default"
                     />
@@ -247,7 +247,7 @@ export function WorldEditor(props: Props) {
                     Illustration model override
                     <input
                       value={value.image_model ?? ""}
-                      maxLength={100}
+                      maxLength={500}
                       onChange={(e) => set("image_model", e.target.value)}
                       placeholder="Use app default"
                     />

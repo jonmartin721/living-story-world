@@ -42,8 +42,8 @@ class WorldCreateRequest(BaseModel):
 
 
 class WorldUpdateRequest(BaseModel):
-    text_model: Optional[str] = Field(None, max_length=100)
-    image_model: Optional[str] = Field(None, max_length=100)
+    text_model: Optional[str] = Field(None, max_length=500)
+    image_model: Optional[str] = Field(None, max_length=500)
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     theme: Optional[str] = Field(None, min_length=1, max_length=1000)
     style_pack: Optional[str] = Field(None, max_length=100)

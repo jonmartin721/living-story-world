@@ -177,8 +177,8 @@ class SettingsUpdateRequest(BaseModel):
     global_instructions: Optional[str] = Field(None, max_length=10000)
     default_style_pack: Optional[str] = Field(None, max_length=100)
     default_preset: Optional[str] = Field(None, max_length=100)
-    default_text_model: Optional[str] = Field(None, max_length=100)
-    default_image_model: Optional[str] = Field(None, max_length=100)
+    default_text_model: Optional[str] = Field(None, max_length=500)
+    default_image_model: Optional[str] = Field(None, max_length=500)
 
     # Reader preferences
     reader_font_family: Optional[str] = Field(None, max_length=50)

@@ -1,32 +1,46 @@
-"""Ollama and OpenAI-compatible servers running on this computer."""
+"""Ollama and OpenAI-compatible servers on this computer or the home network."""
 
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from urllib.parse import urlparse
 
 from .text import TextGenerationResult, TextProvider
+
+HOME_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net")
+TAILNET = ip_network("100.64.0.0/10")
+
+
+def is_home_host(host: str) -> bool:
+    """Whether a host name or address belongs to this computer or a private network."""
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return bool(host) and ("." not in host or host.endswith(HOME_SUFFIXES))
+    if address.is_link_local or address.is_unspecified:
+        return False
+    return address.is_loopback or address.is_private or (address.version == 4 and address in TAILNET)
 
 
 def validate_local_url(value: str, default_path: str = "/v1") -> str:
     value = value.strip().rstrip("/")
     parsed = urlparse(value)
     try:
-        loopback = (
-            parsed.hostname == "localhost"
-            or ip_address(parsed.hostname or "").is_loopback
-        )
+        home = is_home_host(parsed.hostname or "")
         port = parsed.port
     except ValueError:
-        loopback = False
+        home = False
         port = None
     if (
-        not loopback
+        not home
         or parsed.scheme not in {"http", "https"}
         or parsed.username
         or parsed.password
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError("Use a local server URL such as http://127.0.0.1:1234/v1.")
+        raise ValueError(
+            "Use a server on this computer or your own network, such as "
+            "http://127.0.0.1:1234/v1 or http://192.168.1.20:11434/v1."
+        )
     if port == 0:
         raise ValueError("The local server port must be greater than zero.")
     return value if parsed.path.rstrip("/") else f"{value}{default_path}"

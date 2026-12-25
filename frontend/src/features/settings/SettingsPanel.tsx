@@ -233,8 +233,8 @@ export function SettingsPanel({
                                       }}
                                     />
                                     <small>
-                                      The server runs on this computer. No cloud
-                                      fallback is used.
+                                      This computer or another one on your
+                                      network.
                                     </small>
                                   </label>
                                   <button

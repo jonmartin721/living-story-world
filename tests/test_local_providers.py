@@ -175,6 +175,32 @@ def test_local_connection_rejects_nonlocal_or_embedded_credentials(url):
         validate_local_url(url)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:1234",
+        "http://192.168.1.50:11434",
+        "http://100.101.102.103:8000",
+        "http://gpu-box:1234",
+        "http://gpu-box.local:1234",
+        "http://desktop.tail1234.ts.net:8080",
+        "http://host.docker.internal:11434",
+        "http://[::1]:8080",
+    ],
+)
+def test_local_connection_accepts_servers_on_the_home_network(url):
+    assert validate_local_url(url) == f"{url}/v1"
+
+
+def test_long_local_model_ids_are_saved(tmp_path, monkeypatch):
+    from living_storyworld.settings import load_user_settings
+
+    monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", tmp_path / "config.json")
+    model = "/home/someone/models/" + "nested/" * 20 + "Story-Model-Q5_K_M-00001-of-00003.gguf"
+    assert TestClient(app).put("/api/settings", json={"default_text_model": model}).status_code == 200
+    assert load_user_settings().default_text_model == model
+
+
 def test_ollama_does_not_generate_with_a_cloud_model():
     with pytest.raises(ValueError, match="installed local model"):
         LocalProvider(provider="ollama").generate([], model="remote:cloud")

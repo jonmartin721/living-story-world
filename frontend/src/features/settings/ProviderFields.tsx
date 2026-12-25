@@ -103,7 +103,7 @@ export function ProviderFields({
               <input
                 value={model}
                 required
-                maxLength={100}
+                maxLength={500}
                 spellCheck={false}
                 onChange={(event) => onChange(provider, event.target.value)}
               />
