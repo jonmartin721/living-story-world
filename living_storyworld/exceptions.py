@@ -273,7 +273,7 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
 
     if isinstance(error, LivingStoryworldError):
         return error
-    # Provider code raises these two with a message already written for the reader.
+    # Our provider code uses these two for messages already written for the reader.
     # JSON decoding errors and the like are subclasses and stay technical.
     if type(error) in (ValueError, RuntimeError):
         return LivingStoryworldError(str(error))

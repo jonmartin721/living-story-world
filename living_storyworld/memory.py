@@ -38,7 +38,7 @@ def _new_id(entries: dict, name: str) -> str:
 
 
 def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> None:
-    """Add a chapter's people and places. Descriptions stay fixed; a person's status moves on."""
+    """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on."""
     for entry in notes.characters:
         person = _known(state.characters, entry["name"], partial=True)
         if person is None:

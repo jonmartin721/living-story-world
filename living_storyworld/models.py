@@ -119,7 +119,7 @@ class WorldConfig:
     slug: str
     theme: str
     style_pack: str = "storybook-ink"
-    # Model overrides. Empty follows Settings; an override applies only while the provider
+    # Model overrides. Empty follows Settings. An override applies only while the provider
     # it was chosen for is selected.
     text_model: str = ""
     text_provider: str = ""
