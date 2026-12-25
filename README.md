@@ -351,7 +351,7 @@ Good enough for a local tool, not production-ready.
 
 - The local API runs one mutation per world at a time. Run a single server process; CLI writes and multiple server processes do not share this guard.
 - Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
-- Chapter length is a target. A 31B local model wrote about 1.6 times the chosen length in testing
+- Chapter length is a target. In testing, a 31B local model wrote about 1.6 times the chosen length and a 4B one about three quarters of it
 - Image generation time depends on the model, hardware, and service queue; AI Horde and ComfyUI jobs time out after five minutes.
 - No built-in story branching visualization (choice tree)
 - Reroll, deletion, and choice changes are limited to the latest chapter so later chapters retain their established history.
