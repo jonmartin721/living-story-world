@@ -21,7 +21,7 @@ describe("ChapterReader", () => {
     );
 
     expect(screen.getByText(/the tide came in/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: /stay hold position/i }));
+    fireEvent.click(screen.getByRole("radio", { name: /^stay/i }));
     expect(onSelectChoice).toHaveBeenCalledWith("stay");
     expect(screen.getAllByRole("heading", { name: "Harbor" })).toHaveLength(1);
   });
