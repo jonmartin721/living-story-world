@@ -120,7 +120,7 @@ export function AppearancePanel({
       )}
       <div className="appearance-panel__footer">
         <span className="muted" role="status">
-          {saving ? "Saving…" : error ? "Not saved" : "Saved automatically"}
+          {saving ? "Saving..." : error ? "Not saved" : "Saved automatically"}
         </span>
       </div>
     </div>

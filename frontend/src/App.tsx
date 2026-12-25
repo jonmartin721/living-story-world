@@ -689,7 +689,7 @@ export function App() {
   if (loadError || initializing || (selectedSlug && !worldDetail))
     return (
       <Workspace
-        title={loadError ? "Unable to load" : "Loading library…"}
+        title={loadError ? "Unable to load" : "Loading library..."}
         onBack={() => setLibraryOpen(true)}
         backLabel="Open library"
       >
@@ -959,7 +959,7 @@ export function App() {
                           onClick={() => void handleStop()}
                         >
                           {stopping
-                            ? "Stopping…"
+                            ? "Stopping..."
                             : streamState.progress?.stage === "image"
                               ? "Skip illustration"
                               : "Stop"}

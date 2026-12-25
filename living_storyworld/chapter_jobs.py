@@ -91,7 +91,7 @@ async def run_chapter_job(
                 return
 
         number = chapter_num or state.next_chapter
-        await queue.put({"stage": "init", "percent": 2, "message": "Starting…", "number": number})
+        await queue.put({"stage": "init", "percent": 2, "message": "Starting...", "number": number})
         live = _LiveText(stop)
         writing = in_thread(
             write_chapter, dirs["base"], cfg, state, chapter_length=request.chapter_length, on_text=live.update
@@ -102,7 +102,7 @@ async def run_chapter_job(
         warnings = []
         reading = in_thread(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
         try:
-            notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters…"), stop)
+            notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters..."), stop)
         except LivingStoryworldError as exc:
             logger.warning("No notes for %s: %s", job_id, exc)
             notes = ChapterNotes()
@@ -141,7 +141,7 @@ async def run_chapter_job(
                 revision=True,
             )
             try:
-                image = await _report(queue, drawing, _timer("image", 92, "Drawing the illustration…"), stop)
+                image = await _report(queue, drawing, _timer("image", 92, "Drawing the illustration..."), stop)
                 chapter.scene_filename = image.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
                 chapter.image_model_used = image.model
                 await in_thread(save_world, slug, cfg, state, dirs)
@@ -189,7 +189,7 @@ def _writing_progress(live: _LiveText, target: int, seconds: int) -> dict:
     return {
         "stage": "text",
         "percent": 5 + int(75 * min(words / target, 1)),
-        "message": f"{words:,} words" if words else f"Waiting for the model… {seconds}s",
+        "message": f"{words:,} words" if words else f"Waiting for the model... {seconds}s",
         "text": text,
     }
 

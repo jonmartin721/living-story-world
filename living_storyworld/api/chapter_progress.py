@@ -11,7 +11,7 @@ class ChapterProgress:
     def __init__(self, slug: str, job_id: str):
         self.slug = slug
         self.job_id = job_id
-        self.latest: dict = {"stage": "init", "percent": 0, "message": "Starting…"}
+        self.latest: dict = {"stage": "init", "percent": 0, "message": "Starting..."}
         self.number: int | None = None
         self.text = ""
         self.stop = threading.Event()

@@ -53,7 +53,7 @@ export function ChapterTimeline({
               </span>
               <span>
                 {draft.title}
-                <small className="chapter-link__note">Writing…</small>
+                <small className="chapter-link__note">Writing...</small>
               </span>
             </button>
           </li>

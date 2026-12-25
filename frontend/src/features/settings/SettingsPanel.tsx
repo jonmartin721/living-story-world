@@ -156,7 +156,7 @@ export function SettingsPanel({
           </nav>
           <fieldset disabled={busy} className="settings-content">
             {!settings ? (
-              <p role="status">Loading your settings…</p>
+              <p role="status">Loading your settings...</p>
             ) : (
               <>
                 {section === "generation" && (
@@ -178,7 +178,7 @@ export function SettingsPanel({
                       </div>
                     )}
                     {!catalog && !catalogError && (
-                      <p role="status">Loading available services…</p>
+                      <p role="status">Loading available services...</p>
                     )}
                     {catalog &&
                       (
@@ -293,7 +293,7 @@ export function SettingsPanel({
                                     }}
                                   >
                                     {checking
-                                      ? "Checking…"
+                                      ? "Checking..."
                                       : "Check connection"}
                                   </button>
                                   {connectionResult && (
@@ -499,7 +499,7 @@ export function SettingsPanel({
                         disabled={busy}
                         onClick={() => setClearConfirm(true)}
                       >
-                        Clear all API keys…
+                        Clear all API keys...
                       </button>
                     </div>
                   </>
@@ -536,7 +536,7 @@ export function SettingsPanel({
               type="submit"
               disabled={busy || !dirtyCount}
             >
-              {busy ? "Saving…" : "Save changes"}
+              {busy ? "Saving..." : "Save changes"}
             </button>
           </div>
         </footer>

@@ -15,7 +15,7 @@ export function ProgressCard({ title, showTitle, progress, error, actions }: Pro
       <div className="progress-card__status">
         <div>
           {showTitle && <strong>{title}</strong>}
-          <p role="status">{error ?? progress?.message ?? "Starting…"}</p>
+          <p role="status">{error ?? progress?.message ?? "Starting..."}</p>
         </div>
         {actions}
       </div>

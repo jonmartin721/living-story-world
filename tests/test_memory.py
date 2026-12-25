@@ -52,7 +52,7 @@ def test_more_room_means_more_chapters_in_full(story, tmp_path):
 def test_long_previous_chapter_keeps_its_ending(story, tmp_path):
     state = story(("Long.", "\n\n".join([FILLER] * 40 + ["The gate opened."])))
     text = story_so_far(state, tmp_path, "", 2_000)
-    assert "[…]" in text and "The gate opened." in text
+    assert "[...]" in text and "The gate opened." in text
     assert len(text) < 2_200
 
 

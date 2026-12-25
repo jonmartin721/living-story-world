@@ -64,7 +64,7 @@ export function ComfyUIFields({
           }
         }}
       >
-        {checking ? "Checking…" : "Check ComfyUI connection"}
+        {checking ? "Checking..." : "Check ComfyUI connection"}
       </button>
       {message && (
         <p role="status" className="field-note">

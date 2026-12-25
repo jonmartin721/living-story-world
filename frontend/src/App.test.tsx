@@ -277,7 +277,7 @@ describe("a chapter being written", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job");
     expect(
-      await screen.findByRole("button", { name: "Stopping…" }),
+      await screen.findByRole("button", { name: "Stopping..." }),
     ).toBeDisabled();
     act(() => finish().onStopped!());
     expect(await screen.findByText("Only the Harbor story.")).toBeVisible();

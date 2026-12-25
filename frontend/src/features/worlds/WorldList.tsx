@@ -39,7 +39,7 @@ export function WorldList({
             aria-busy={busy}
             onClick={onRandom}
           >
-            {busy ? "Generating…" : "Random world"}
+            {busy ? "Generating..." : "Random world"}
           </button>
         </div>
         {!!worlds.length && (

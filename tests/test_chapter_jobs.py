@@ -263,7 +263,7 @@ async def test_progress_follows_the_words_written(stored_world):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(chapter_length="short"), queue, "job", None)
     writing = [update for update in _drain_queue(queue) if update["stage"] == "text"]
     assert [(update["percent"], update["message"]) for update in writing] == [
-        (5, "Waiting for the model… 0s"),
+        (5, "Waiting for the model... 0s"),
         (42, "250 words"),
         (80, "600 words"),
     ]

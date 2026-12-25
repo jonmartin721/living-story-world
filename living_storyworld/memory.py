@@ -188,7 +188,7 @@ def _ending(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     kept = _within(reversed(text.split("\n\n")), limit)
-    return "\n\n".join(["[…]", *reversed(kept)]) if kept else ""
+    return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
 
 
 def _within(texts, limit: int) -> list[str]:

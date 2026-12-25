@@ -302,7 +302,7 @@ export function WorldEditor(props: Props) {
               }
             >
               {props.busy
-                ? "Saving…"
+                ? "Saving..."
                 : props.mode === "edit"
                   ? "Save world"
                   : "Create world"}
