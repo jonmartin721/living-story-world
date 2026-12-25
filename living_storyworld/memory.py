@@ -187,7 +187,7 @@ def _ending(text: str, limit: int) -> str:
     """The text, or as many of its last paragraphs as fit."""
     if len(text) <= limit:
         return text
-    kept = _within(reversed(text.split("\n\n")), limit)
+    kept = _within(reversed(re.split(r"\n+", text)), limit)
     return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
 
 

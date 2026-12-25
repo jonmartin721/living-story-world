@@ -158,3 +158,8 @@ def test_people_from_older_worlds_still_load():
     old = {"characters": {"bryn": {"id": "bryn", "name": "Bryn", "description": "A lamplighter."}}}
     person = WorldState.from_dict(json.loads(json.dumps(old))).characters["bryn"]
     assert (person.status, person.last_seen) == (None, None)
+
+
+def test_long_chapter_with_single_line_breaks_still_gives_its_ending(story, tmp_path):
+    state = story(("Bryn arrives.", "\n".join([FILLER] * 200 + ["The bell rang twice."])))
+    assert "The bell rang twice." in story_so_far(state, tmp_path, "", 4_000)
