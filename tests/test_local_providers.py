@@ -73,6 +73,9 @@ def model_server(request):
             if body["model"] == "no-schema" and "response_format" in body:
                 self.send({"error": {"message": "response_format is not supported"}}, status=400)
                 return
+            if body["model"] == "not-installed":
+                self.send({"error": "model 'not-installed' not found"}, status=404)
+                return
             pieces = ["<think>Private ", "reasoning</think>\n", "# The Lantern\n", "A story."]
             if self.path == "/api/chat":
                 self.stream(
@@ -183,6 +186,13 @@ def test_a_request_can_be_stopped_while_it_streams(model_server, server):
 def test_local_errors_name_the_server_and_the_reason(model_server, server):
     with pytest.raises(LivingStoryworldError, match="is not answering at http://127.0.0.1:9/v1"):
         server(base_url="http://127.0.0.1:9/v1").generate(STORY, model="story-model")
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_a_missing_model_is_reported_in_the_servers_words(model_server, server):
+    url, _ = model_server
+    with pytest.raises(LivingStoryworldError, match="reported an error: .*'not-installed' not found"):
+        server(base_url=url).generate(STORY, model="not-installed", on_text=lambda text: None)
 
 
 @pytest.mark.parametrize("model_server", ["local-test-token"], indirect=True)

@@ -109,7 +109,7 @@ class LocalProvider(OpenAICompatibleProvider):
             )
         return LivingStoryworldError(
             f"{self.provider_name} reported an error: {error_details(error) or type(error).__name__}",
-            help_text="Check that the selected model is loaded",
+            help_text="Check that the selected model is installed and loaded",
         )
 
     def estimate_cost(self, messages, model=None):
@@ -160,6 +160,8 @@ class OllamaProvider(LocalProvider):
                 stream=True,
                 timeout=(8, self.timeout),
             ) as response:
+                if not response.ok:
+                    _ = response.content  # The reason cannot be read once the stream is closed.
                 response.raise_for_status()
                 for line in response.iter_lines():
                     if not line:
