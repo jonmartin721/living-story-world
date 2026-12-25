@@ -8,6 +8,7 @@ from living_storyworld.api import chapters
 from living_storyworld.api.chapter_progress import ChapterProgress
 from living_storyworld.api.chapters import ChapterGenerateRequest
 from living_storyworld.chapter_jobs import run_chapter_job
+from living_storyworld.exceptions import LivingStoryworldError
 from living_storyworld.models import (
     Chapter,
     ChapterNotes,
@@ -178,22 +179,66 @@ async def test_writing_errors_reach_the_reader(stored_world):
 
 
 @pytest.mark.asyncio
-async def test_a_chapter_without_notes_is_saved_with_a_warning(stored_world):
-    from living_storyworld.exceptions import LivingStoryworldError
-
-    cfg, _, _ = stored_world
+@pytest.mark.parametrize(
+    "result, warning",
+    [
+        (LivingStoryworldError("The reply was not usable"), "it has no summary or choices. The reply was not usable."),
+        (KeyError("unexpected"), "it has no summary or choices."),
+        (ChapterNotes(summary="Bryn arrives."), "it has no choices."),
+    ],
+)
+async def test_a_chapter_is_saved_when_its_notes_are_not_complete(stored_world, result, warning):
+    cfg, state, dirs = load_world(stored_world[0].slug)
+    cfg.enable_choices = True
+    save_world(cfg.slug, cfg, state, dirs)
     queue = asyncio.Queue()
     draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
     with (
         patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
-        patch("living_storyworld.chapter_jobs.take_notes", side_effect=LivingStoryworldError("The reply was not usable")),
+        patch("living_storyworld.chapter_jobs.take_notes", side_effect=[result]),
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
     final = _drain_queue(queue)[-1]
-    assert final["chapter"]["warning"] == (
-        "The chapter is saved, but it has no summary or character updates. The reply was not usable."
-    )
-    assert load_world(cfg.slug)[1].chapters[0].title == "New"
+    assert final["chapter"]["warning"] == f"The chapter is saved, but {warning}"
+    assert load_world(cfg.slug)[1].chapters[-1].title == "New"
+
+
+@pytest.mark.asyncio
+async def test_stopped_calls_do_not_hold_up_other_jobs(stored_world):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    cfg, _, _ = stored_world
+    answered = threading.Event()
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+
+    def slow_model(*args, **kwargs):
+        answered.wait(20)
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        with patch("living_storyworld.chapter_jobs.write_chapter", side_effect=slow_model):
+            for _ in range(3):
+                job = ChapterProgress(cfg.slug, "job")
+                running = asyncio.create_task(
+                    run_chapter_job(cfg.slug, ChapterGenerateRequest(), job, "job", pool, stop=job.stop)
+                )
+                while job.latest["stage"] != "text":
+                    await asyncio.sleep(0.01)
+                job.stop.set()
+                await asyncio.wait_for(running, 5)
+        job = ChapterProgress(cfg.slug, "job")
+        with (
+            patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+            patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary")),
+        ):
+            await asyncio.wait_for(
+                run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), job, "job", pool, stop=job.stop), 5
+            )
+        assert job.latest["stage"] == "complete"
+    finally:
+        answered.set()
+        pool.shutdown()
 
 
 @pytest.mark.asyncio

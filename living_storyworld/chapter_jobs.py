@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
 import threading
 import time
@@ -9,7 +10,7 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Callable, Optional, Protocol
 
-from .exceptions import GenerationStopped, LivingStoryworldError, describe_error
+from .exceptions import GenerationStopped, describe_error
 from .generator import (
     find_chapter_scene_path,
     persist_generated_chapter,
@@ -49,8 +50,8 @@ async def run_chapter_job(
     loop = asyncio.get_running_loop()
     stop = stop or threading.Event()
 
-    def in_thread(function, *args, **kwargs) -> asyncio.Future:
-        return loop.run_in_executor(executor, partial(function, *args, **kwargs))
+    def in_thread(function, *args) -> asyncio.Future:
+        return loop.run_in_executor(executor, partial(function, *args))
 
     try:
         cfg, state, dirs = await in_thread(load_world, slug)
@@ -93,33 +94,32 @@ async def run_chapter_job(
         number = chapter_num or state.next_chapter
         await queue.put({"stage": "init", "percent": 2, "message": "Starting...", "number": number})
         live = _LiveText(stop)
-        writing = in_thread(
+        writing = _model_call(
             write_chapter, dirs["base"], cfg, state, chapter_length=request.chapter_length, on_text=live.update
         )
         progress = partial(_writing_progress, live, target_words(request.chapter_length))
         draft = await _report(queue, writing, progress, stop)
 
         warnings = []
-        reading = in_thread(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
+        reading = _model_call(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
+        reason = ""
         try:
             notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters..."), stop)
-        except LivingStoryworldError as exc:
-            logger.warning("No notes for %s: %s", job_id, exc)
-            notes = ChapterNotes()
-            missing = "summary, character updates or choices" if cfg.enable_choices else "summary or character updates"
-            warnings.append(f"The chapter is saved, but it has no {missing}. {describe_error(exc, '')}")
+        except GenerationStopped:
+            raise
+        except Exception as exc:
+            logger.warning("No notes for %s", job_id, exc_info=True)
+            notes, reason = ChapterNotes(), describe_error(exc, "")
+        missing = [] if notes.summary else ["summary"]
+        if cfg.enable_choices and not notes.choices:
+            missing.append("choices")
+        if missing:
+            warnings.append(f"The chapter is saved, but it has no {' or '.join(missing)}. {reason}".strip())
 
-        chapter = await in_thread(
-            persist_generated_chapter,
-            dirs["base"],
-            state,
-            draft,
-            notes,
-            number,
-            # Publish a new file, then atomically switch world.json to it. The previous
-            # revision remains readable if saving fails, and is retained after success.
-            filename=f"chapter-{number:04d}-{uuid.uuid4().hex}.md" if replaced else None,
-        )
+        # Publish a new file, then atomically switch world.json to it. The previous
+        # revision remains readable if saving fails, and is retained after success.
+        filename = f"chapter-{number:04d}-{uuid.uuid4().hex}.md" if replaced else None
+        chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number, filename)
         chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if replaced:
             chapter.image_model_used = replaced.image_model_used
@@ -130,7 +130,7 @@ async def run_chapter_job(
         await in_thread(save_world, slug, cfg, state, dirs)
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
-            drawing = in_thread(
+            drawing = _model_call(
                 generate_scene_result,
                 dirs["base"],
                 resolve_image_model(cfg, settings),
@@ -139,6 +139,7 @@ async def run_chapter_job(
                 chapter.number,
                 bypass_cache=bool(replaced),
                 revision=True,
+                stop=stop,
             )
             try:
                 image = await _report(queue, drawing, _timer("image", 92, "Drawing the illustration..."), stop)
@@ -168,6 +169,24 @@ async def run_chapter_job(
                 "job_id": job_id,
             }
         )
+
+
+def _model_call(function, *args, **kwargs) -> asyncio.Future:
+    """Run a call to a model in a thread of its own.
+
+    After Stop, the call holds its thread until the model sends its next piece of text. In a
+    shared pool a few of those would block every other job.
+    """
+    future: concurrent.futures.Future = concurrent.futures.Future()
+
+    def run():
+        try:
+            future.set_result(function(*args, **kwargs))
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    threading.Thread(target=run, daemon=True).start()
+    return asyncio.wrap_future(future)
 
 
 class _LiveText:

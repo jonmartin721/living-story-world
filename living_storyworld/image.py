@@ -3,13 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
+import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
 from .config import STYLE_PACKS
-from .exceptions import handle_api_error
+from .exceptions import GenerationStopped, handle_api_error
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult
@@ -125,6 +128,7 @@ def generate_scene_result(
     bypass_cache: bool = False,
     *,
     revision: bool = False,
+    stop: Optional[threading.Event] = None,
 ) -> ImageGenerationResult:
     """Generate a scene image using the configured image provider.
 
@@ -136,6 +140,7 @@ def generate_scene_result(
         chapter_num: Optional chapter number for filename
         aspect_ratio: Image aspect ratio (default "16:9" for landscape)
         bypass_cache: If True, generate a new image even if cached version exists
+        stop: Discards the image if set before it is finished
 
     Returns:
         Generated image path and the provider/model that actually produced it.
@@ -186,23 +191,30 @@ def generate_scene_result(
     image_provider_name = settings.image_provider
     api_key = get_api_key_for_provider(image_provider_name, settings)
 
-    try:
-        provider = get_image_provider(image_provider_name, api_key=api_key)
-        image_result = provider.generate(
-            prompt=full_prompt,
-            output_path=out,
-            aspect_ratio=aspect_ratio,
-            model=image_model,
-        )
+    # Drawn outside the world's folder, which may be deleted by the time a skipped image is done.
+    with tempfile.TemporaryDirectory() as folder:
+        drawn = Path(folder) / out.name
+        try:
+            provider = get_image_provider(image_provider_name, api_key=api_key)
+            image_result = provider.generate(
+                prompt=full_prompt,
+                output_path=drawn,
+                aspect_ratio=aspect_ratio,
+                model=image_model,
+            )
+        except Exception as exc:
+            logger.warning("Image generation failed with %s: %s", image_provider_name, exc)
+            raise handle_api_error(exc, IMAGE_PROVIDERS[image_provider_name]["name"]) from exc
         logger.info(
             "Generated image using %s (%s), estimated cost in USD: %s",
             image_result.provider,
             image_result.model,
             image_result.estimated_cost,
         )
-    except Exception as exc:
-        logger.warning("Image generation failed with %s: %s", image_provider_name, exc)
-        raise handle_api_error(exc, IMAGE_PROVIDERS[image_provider_name]["name"]) from exc
+        if stop and stop.is_set():
+            raise GenerationStopped
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(drawn, out)
 
     _append_media_index(
         base_dir,

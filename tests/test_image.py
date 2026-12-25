@@ -214,23 +214,27 @@ class TestGenerateSceneImage:
         mock_result.provider = "pollinations"
         mock_result.model = "flux"
         mock_result.estimated_cost = 0.0
-        mock_provider.generate.return_value = mock_result
 
         with patch("living_storyworld.image._cache_key") as mock_cache_key, \
              patch("living_storyworld.image.load_user_settings") as mock_settings, \
              patch("living_storyworld.image.get_image_provider") as mock_get_provider, \
              patch("living_storyworld.image._append_media_index") as mock_append:
+            mock_provider.generate.side_effect = lambda **options: (
+                options["output_path"].write_bytes(b"new") and mock_result
+            )
             mock_cache_key.return_value = "newkey123"
             mock_settings.return_value = MagicMock(image_provider="pollinations")
             mock_get_provider.return_value = mock_provider
 
-            generate_scene_image(
+            result = generate_scene_image(
                 tmp_path,
                 "flux",
                 "storybook-ink",
                 "A castle",
                 chapter_num=2,
             )
+            assert result == scenes_dir / "scene-0002-newkey123.png"
+            assert result.read_bytes() == b"new"
 
             # Should generate new image
             mock_provider.generate.assert_called_once()
@@ -255,7 +259,9 @@ class TestGenerateSceneImage:
         mock_result.provider = "pollinations"
         mock_result.model = "flux"
         mock_result.estimated_cost = 0.0
-        mock_provider.generate.return_value = mock_result
+        mock_provider.generate.side_effect = lambda **options: (
+            options["output_path"].write_bytes(b"new") and mock_result
+        )
 
         with patch("living_storyworld.image._cache_key") as mock_cache_key, \
              patch("living_storyworld.image.load_user_settings") as mock_settings, \
@@ -395,3 +401,28 @@ def test_provider_identity_survives_media_index_and_cache(tmp_path):
     assert (record["provider"], record["model"]) == ("pollinations", "flux")
     assert (cached.provider, cached.model, cached.cached) == ("pollinations", "flux", True)
     fallback.generate.assert_called_once()
+
+
+def test_skipped_image_does_not_bring_back_a_deleted_world(tmp_path):
+    import threading
+
+    from living_storyworld.exceptions import GenerationStopped
+    from living_storyworld.image import generate_scene_result
+    from living_storyworld.settings import UserSettings
+
+    base, stop = tmp_path / "harbor", threading.Event()
+    provider = MagicMock()
+
+    def generate(**options):
+        options["output_path"].write_bytes(b"image")
+        stop.set()
+        return MagicMock()
+
+    provider.generate.side_effect = generate
+    with (
+        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
+        patch("living_storyworld.image.get_image_provider", return_value=provider),
+        pytest.raises(GenerationStopped),
+    ):
+        generate_scene_result(base, "workflow", "storybook-ink", "Harbor", 1, revision=True, stop=stop)
+    assert not base.exists()

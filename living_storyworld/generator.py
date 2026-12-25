@@ -110,6 +110,8 @@ def ask_for_json(
         try:
             # Models that cannot enforce a schema tend to wrap the object in a code fence or a remark.
             data = json.loads(reply[reply.find("{") : reply.rfind("}") + 1])
+            # An escape for half an emoji is valid JSON but cannot be saved.
+            data = json.loads(json.dumps(data, ensure_ascii=False).encode("utf-8", "ignore"))
             return read(data)
         except (KeyError, TypeError, ValueError) as exc:
             logger.warning("Unusable JSON from the model on try %s: %s", attempt, exc)
@@ -156,34 +158,48 @@ def write_chapter(
 def take_notes(
     cfg: WorldConfig, state: WorldState, markdown: str, *, on_text: Optional[OnText] = None
 ) -> ChapterNotes:
-    """Read a finished chapter for what later chapters, the reader's choices and the illustration need."""
+    """Read a finished chapter for what later chapters, the reader's choices and the illustration need.
+
+    Notes without a summary or choices are asked for again, but kept if the second try is no better.
+    """
+    incomplete = None
 
     def read(data: dict) -> ChapterNotes:
+        nonlocal incomplete
         notes = ChapterNotes(
-            summary=str(data["summary"]).strip(),
-            image_prompt=str(data.get("image_prompt") or "").strip() or None,
+            summary=_text(data.get("summary")),
+            image_prompt=_text(data.get("image_prompt")) or None,
             characters=_entries(data.get("characters"), "name"),
             locations=_entries(data.get("locations"), "name"),
         )
-        if not notes.summary:
-            raise ValueError("The summary is empty")
-        if cfg.enable_choices:
+        options = _entries(data.get("choices"), "text") if cfg.enable_choices else []
+        if len(options) > 1:
             notes.choices = [
                 Choice(id=f"choice-{number}", text=entry["text"], description=entry.get("description"))
-                for number, entry in enumerate(_entries(data.get("choices"), "text"), 1)
+                for number, entry in enumerate(options, 1)
             ]
-            if len(notes.choices) < 2:
-                raise ValueError("There are not enough choices")
+        if not notes.summary or (cfg.enable_choices and not notes.choices):
+            incomplete = notes
+            raise ValueError("The summary or the choices are missing")
         return notes
 
-    return ask_for_json(
-        notes_messages(cfg, state, markdown),
-        notes_schema(cfg.enable_choices),
-        0.3,
-        read,
-        cfg,
-        on_text=on_text,
-    )
+    try:
+        return ask_for_json(
+            notes_messages(cfg, state, markdown),
+            notes_schema(cfg.enable_choices),
+            0.3,
+            read,
+            cfg,
+            on_text=on_text,
+        )
+    except LivingStoryworldError:
+        if incomplete is None:
+            raise
+        return incomplete
+
+
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _entries(value, required: str) -> list[dict[str, str]]:
@@ -202,13 +218,18 @@ def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     text = without_comments(text).strip()
     fence = re.fullmatch(r"```\w*\n(.*?)\n?```", text, flags=re.DOTALL)
     text = fence.group(1).strip() if fence else text
+    # Some models put a remark such as "Here is the chapter:" before the title.
+    text = re.sub(r"\A[^\n#]{1,200}\n+(?=#{1,3} )", "", text)
     first, _, rest = text.partition("\n")
     heading = re.fullmatch(r"#{1,3}\s+(.+?)\s*#*|\*\*(.+?)\*\*", first.strip())
-    if not heading:
-        return f"Chapter {number}", text
-    title = (heading.group(1) or heading.group(2)).strip("*_ ")
-    title = re.sub(r"^chapter\s+\w+\s*[:.–—-]\s*", "", title, flags=re.IGNORECASE)
-    return title, f"# {title}\n\n{rest.strip()}"
+    title = f"Chapter {number}"
+    if heading:
+        text = rest.strip()
+        named = (heading.group(1) or heading.group(2)).strip("*_ ")
+        title = re.sub(r"^chapter\s+\w+\s*[:.–—-]\s*", "", named, flags=re.IGNORECASE) or title
+    if "\n\n" not in text:
+        text = re.sub(r"\n+", "\n\n", text)  # Markdown would join these into one paragraph.
+    return title, f"# {title}\n\n{text}" if heading else text
 
 
 def persist_generated_chapter(
@@ -217,7 +238,6 @@ def persist_generated_chapter(
     draft: GeneratedChapterDraft,
     notes: ChapterNotes,
     chapter_number: int,
-    *,
     filename: Optional[str] = None,
 ) -> Chapter:
     entity_context = {

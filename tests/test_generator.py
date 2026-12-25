@@ -129,6 +129,9 @@ class TestWriteChapter:
             ("```markdown\n# The Gate\nIt opened.\n```", "The Gate", "# The Gate\n\nIt opened."),
             ('<!-- {"summary": "x"} -->\n# The Gate\nIt opened.', "The Gate", "# The Gate\n\nIt opened."),
             ("It opened.\n\nThen it closed.", "Chapter 1", "It opened.\n\nThen it closed."),
+            ("Here is the chapter:\n\n# The Gate\n\nIt opened.", "The Gate", "# The Gate\n\nIt opened."),
+            ("# Chapter 1:\n\nIt opened.", "Chapter 1", "# Chapter 1\n\nIt opened."),
+            ("# The Gate\nIt opened.\nThen it closed.", "The Gate", "# The Gate\n\nIt opened.\n\nThen it closed."),
         ],
     )
     def test_tidies_what_models_put_around_a_chapter(self, model, reply, title, markdown):
@@ -173,9 +176,27 @@ class TestTakeNotes:
         cfg = world(enable_choices=True)
         model.replies = [unusable, json.dumps(NOTES)]
         assert take_notes(cfg, WorldState(), "Story").choices
+
+    @pytest.mark.parametrize("unusable", ["No.", "[]"])
+    def test_replies_that_are_not_notes_are_an_error(self, model, unusable):
         model.replies = [unusable, unusable]
         with pytest.raises(LivingStoryworldError, match="format the app needs"):
-            take_notes(cfg, WorldState(), "Story")
+            take_notes(world(), WorldState(), "Story")
+
+    def test_keeps_what_is_usable_when_a_part_stays_missing(self, model):
+        one_choice = json.dumps({**NOTES, "choices": NOTES["choices"][:1]})
+        model.replies = [one_choice, one_choice]
+        notes = take_notes(world(enable_choices=True), WorldState(), "Story")
+        assert (notes.summary, notes.characters, notes.choices) == (NOTES["summary"], NOTES["characters"], [])
+
+        no_summary = json.dumps({**NOTES, "summary": None})
+        model.replies = [no_summary, no_summary]
+        notes = take_notes(world(enable_choices=True), WorldState(), "Story")
+        assert (notes.summary, len(notes.choices)) == ("", 3)
+
+    def test_drops_half_an_emoji_that_could_not_be_saved(self, model):
+        model.replies = [json.dumps(NOTES).replace("the lantern.", "the lantern.\\ud83d")]
+        assert take_notes(world(), WorldState(), "Story").summary == "Bryn finds the lantern."
 
 
 class TestAsk:
