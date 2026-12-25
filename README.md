@@ -328,7 +328,7 @@ Local writing needs no cloud key. For optional hosted services, add a key under 
 
 If your local OpenAI-compatible server requires a key, save it under Connections or set `LOCAL_API_KEY`. Environment keys take precedence over saved keys for both connection checks and generation.
 
-Worlds use the model chosen in Settings. To give one world its own model, open **Edit world → Additional details**. That override is only used while its provider is the one selected in Settings, so switching providers never sends a model name to the wrong service. Retired Gemini models produce an actionable error instead of silently changing the story's model.
+Worlds use the model chosen in Settings. To give one world its own model, open **Edit world → Additional details**. That override is only used with providers that offer the model, so switching providers in Settings never sends a model name to the wrong service. Retired Gemini models produce an actionable error instead of silently changing the story's model.
 
 ### Security Notes
 
