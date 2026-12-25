@@ -338,3 +338,17 @@ class TestErrorMessageFormatting:
             # Should suggest an action
             assert any(word in error.help_text.lower() for word in
                       ['try', 'check', 'wait', 'switch', 'add', 'adjust', 'use'])
+
+
+def test_errors_sent_during_a_streamed_reply_keep_their_reason():
+    import httpx
+    import openai
+
+    error = openai.APIError(
+        "The upstream model ran out of memory",
+        httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        body={"message": "The upstream model ran out of memory"},
+    )
+    assert describe_error(handle_api_error(error, "OpenRouter"), "").startswith(
+        "OpenRouter reported an error: The upstream model ran out of memory."
+    )

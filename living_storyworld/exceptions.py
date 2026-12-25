@@ -289,7 +289,7 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
     return APIError(
         provider=provider,
         message=f"Unexpected error: {error}",
-        user_message=f"Unexpected error with {provider}",
+        user_message=f"{provider} reported an error: {details}" if details else f"Unexpected error with {provider}",
         help_text="Try again or use a different provider",
     )
 
