@@ -136,6 +136,7 @@ class SettingsResponse(BaseModel):
     ollama_base_url: str
     local_base_url: str
     local_reasoning_effort: str
+    local_context_tokens: int
 
     # Global instructions and defaults
     global_instructions: Optional[str]
@@ -172,6 +173,7 @@ class SettingsUpdateRequest(BaseModel):
     ollama_base_url: Optional[str] = Field(None, max_length=500)
     local_base_url: Optional[str] = Field(None, max_length=500)
     local_reasoning_effort: Optional[str] = Field(None, max_length=20)
+    local_context_tokens: Optional[int] = Field(None, ge=2048, le=1_048_576)
 
     # Global instructions and defaults
     global_instructions: Optional[str] = Field(None, max_length=10000)
@@ -206,6 +208,7 @@ async def get_settings():
         ollama_base_url=settings.ollama_base_url,
         local_base_url=settings.local_base_url,
         local_reasoning_effort=settings.local_reasoning_effort,
+        local_context_tokens=settings.local_context_tokens,
         comfyui_base_url=settings.comfyui_base_url,
         comfyui_workflow=settings.comfyui_workflow,
         comfyui_prompt_node=settings.comfyui_prompt_node,
@@ -316,6 +319,9 @@ async def update_settings(request: SettingsUpdateRequest):
             settings, request_value, settings_attr, env_var, display_name, prefix
         )
 
+    if request.local_context_tokens is not None:
+        settings.local_context_tokens = request.local_context_tokens
+
     if request.global_instructions is not None:
         settings.global_instructions = request.global_instructions
 
@@ -369,7 +375,7 @@ def check_comfyui(request: LocalConnectionRequest):
 
 @router.post("/local-models")
 def check_local_models(request: LocalConnectionRequest):
-    from ..providers.local import LocalProvider, validate_local_url
+    from ..providers.local import LocalProvider, OllamaProvider, validate_local_url
 
     if request.provider not in {"ollama", "local"}:
         raise HTTPException(status_code=400, detail="Choose Ollama or a local server.")
@@ -378,7 +384,8 @@ def check_local_models(request: LocalConnectionRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        models = LocalProvider(provider=request.provider, base_url=url).list_models()
+        server = OllamaProvider if request.provider == "ollama" else LocalProvider
+        models = server(base_url=url).list_models()
     except Exception as exc:
         raise HTTPException(
             status_code=400,

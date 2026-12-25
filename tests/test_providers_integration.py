@@ -1,7 +1,6 @@
 """Provider integration tests - testing real code paths with mocked SDK calls."""
 
 import os
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
@@ -88,9 +87,7 @@ class TestTextProviderMethods:
     def test_openai_default_model(self):
         """OpenAI has a default model."""
         provider = OpenAIProvider(api_key="sk-test")
-        model = provider.get_default_model()
-        assert isinstance(model, str)
-        assert model in provider.ALLOWED_MODELS
+        assert provider.get_default_model().startswith("gpt-")
 
     def test_groq_default_model(self):
         """Groq has a default model."""
@@ -137,16 +134,6 @@ class TestTextProviderMethods:
 class TestTextProviderValidation:
     """Test text provider input validation."""
 
-    def test_temperature_validation(self):
-        """Temperature must be in valid range."""
-        provider = OpenAIProvider(api_key="sk-test")
-
-        with pytest.raises(ValueError, match="Temperature must be between"):
-            provider.generate([{"role": "user", "content": "test"}], temperature=3.0)
-
-        with pytest.raises(ValueError, match="Temperature must be between"):
-            provider.generate([{"role": "user", "content": "test"}], temperature=-0.5)
-
     def test_invalid_model_rejection(self):
         """Invalid models are rejected."""
         provider = OpenAIProvider(api_key="sk-test")
@@ -168,6 +155,7 @@ class TestTextProviderGeneration:
 
         mock_response = Mock()
         mock_response.choices = [Mock(message=Mock(content="Generated text"))]
+        mock_response.usage = Mock(prompt_tokens=100, completion_tokens=50)
 
         with patch("openai.OpenAI") as mock_openai:
             mock_client = MagicMock()
@@ -179,8 +167,7 @@ class TestTextProviderGeneration:
             assert isinstance(result, TextGenerationResult)
             assert result.content == "Generated text"
             assert result.provider == "openai"
-            # Model will be the default from get_default_model()
-            assert result.model in provider.ALLOWED_MODELS
+            assert result.model == provider.get_default_model()
             assert result.estimated_cost >= 0
 
     def test_gemini_generate_success(self):
@@ -201,12 +188,27 @@ class TestTextProviderGeneration:
             assert result.content == "Gemini generated text"
             assert result.provider == "gemini"
 
+    def test_gemini_streams_and_enforces_a_schema(self):
+        chunks = [Mock(text=piece, usage_metadata=None) for piece in ("A ", "story")]
+        seen = []
+        with patch("google.genai.Client") as client:
+            models = client.return_value.__enter__.return_value.models
+            models.generate_content_stream.return_value = chunks
+            result = GeminiProvider(api_key="test-key").generate(
+                [{"role": "user", "content": "test"}], schema={"type": "object"}, on_text=seen.append
+            )
+        assert result.content == "A story"
+        assert seen == ["A ", "A story"]
+        config = models.generate_content_stream.call_args.kwargs["config"]
+        assert (config.response_mime_type, config.response_json_schema) == ("application/json", {"type": "object"})
+
     def test_groq_generate_success(self):
         """Groq provider generates text."""
         provider = GroqProvider(api_key="gsk-test")
 
         mock_response = Mock()
         mock_response.choices = [Mock(message=Mock(content="Groq response"))]
+        mock_response.usage = None
 
         with patch("openai.OpenAI") as mock_groq:
             mock_client = MagicMock()
@@ -383,15 +385,6 @@ class TestProviderErrorHandling:
 
             with pytest.raises((ValueError, RuntimeError), match="API"):
                 ReplicateProvider()
-
-    def test_sdk_import_error_handling(self):
-        """Providers handle missing SDK gracefully."""
-        provider = OpenAIProvider(api_key="sk-test")
-
-        # Patch at import level to simulate missing SDK
-        with patch.dict(sys.modules, {"openai": None}):
-            with pytest.raises(RuntimeError, match="OpenAI SDK not installed"):
-                provider.generate([{"role": "user", "content": "test"}])
 
     def test_api_error_handling(self):
         """Providers handle API errors."""

@@ -254,7 +254,8 @@ def test_openai_uses_supported_sampling_parameters(model):
 
     from living_storyworld.providers.text import OpenAIProvider
 
-    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Story"))])
+    choice = SimpleNamespace(message=SimpleNamespace(content="Story"), finish_reason="stop")
+    response = SimpleNamespace(choices=[choice], usage=None)
     with patch("openai.OpenAI") as client:
         client.return_value = MagicMock()
         client.return_value.chat.completions.create.return_value = response

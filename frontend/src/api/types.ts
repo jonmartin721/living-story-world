@@ -107,6 +107,7 @@ export type SettingsResponse = {
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
   local_reasoning_effort?: string;
+  local_context_tokens?: number;
   ollama_base_url?: string;
   local_base_url?: string;
   global_instructions?: string | null;
@@ -136,6 +137,7 @@ export type SettingsUpdateRequest = {
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
   local_reasoning_effort?: string;
+  local_context_tokens?: number;
   ollama_base_url?: string;
   local_base_url?: string;
   global_instructions?: string;

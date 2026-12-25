@@ -40,6 +40,10 @@ class LivingStoryworldError(Exception):
         logger.debug(f"Technical details: {self.message}")
 
 
+class GenerationStopped(Exception):
+    """The reader stopped the request."""
+
+
 class APIError(LivingStoryworldError):
     """Base class for API-related errors."""
 
@@ -233,20 +237,38 @@ def describe_error(error: Exception, fallback: str) -> str:
     return " ".join(f"{part.strip().rstrip('.')}." for part in parts if part)
 
 
-def _mentions_policy(details: Optional[str]) -> bool:
-    return any(word in (details or "").lower() for word in ("policy", "safety", "inappropriate"))
+def error_details(error: Exception) -> Optional[str]:
+    """The reason a service gave for refusing a request, if it gave one."""
+    data = getattr(error, "body", None)
+    if data is None:
+        try:
+            data = error.response.json()  # type: ignore[attr-defined]
+        except Exception:
+            data = None
+    if isinstance(data, dict):
+        reason = data.get("error") or data.get("message") or data.get("detail")
+        if isinstance(reason, dict):
+            reason = reason.get("message")
+        if isinstance(reason, str):
+            return reason
+    reason = getattr(error, "message", None) or getattr(error, "detail", None)
+    return reason if isinstance(reason, str) else None
+
+
+def _status_code(error: Exception) -> Optional[int]:
+    """The HTTP status of an error from requests, httpx, or an openai, Gemini or Replicate client."""
+    response = getattr(error, "response", None)
+    for source, name in ((response, "status_code"), (error, "status_code"), (error, "status"), (error, "code")):
+        value = getattr(source, name, None)
+        if isinstance(value, int):
+            return value
+    return None
 
 
 def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
-    """Convert generic exceptions to user-friendly errors.
-
-    Args:
-        error: The original exception
-        provider: Name of the provider (for error messages)
-
-    Returns:
-        LivingStoryworldError subclass with helpful messages
-    """
+    """Convert an error from a provider's client to one with a message for the reader."""
+    import httpx
+    import openai
     import requests
 
     if isinstance(error, LivingStoryworldError):
@@ -256,103 +278,48 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
     if type(error) in (ValueError, RuntimeError):
         return LivingStoryworldError(str(error))
 
-    # Handle OpenAI SDK errors
-    try:
-        from openai import APIConnectionError, APITimeoutError
-        from openai import APIError as OpenAIAPIError
-        from openai import AuthenticationError as OpenAIAuthError
-        from openai import RateLimitError as OpenAIRateLimit
-
-        if isinstance(error, OpenAIRateLimit):
-            return RateLimitError(provider)
-        elif isinstance(error, OpenAIAuthError):
-            return AuthenticationError(provider, str(error))
-        elif isinstance(error, APITimeoutError):
-            return TimeoutError(provider)
-        elif isinstance(error, APIConnectionError):
-            return NetworkError(provider, str(error))
-        elif isinstance(error, OpenAIAPIError):
-            # Generic OpenAI API error
-            status_code = getattr(error, "status_code", None)
-            body = error.body if isinstance(error.body, dict) else {}
-            details = body.get("message") or error.message
-            if status_code == 402:
-                return QuotaExceededError(provider)
-            if status_code and status_code >= 500:
-                return ServerError(provider, status_code, details)
-            if status_code == 400 and _mentions_policy(details):
-                return ContentPolicyError(provider, details)
-            return APIError(
-                provider,
-                str(error),
-                status_code=status_code,
-                user_message=f"{provider} refused the request: {details}",
-                help_text="Check the model and connection in Settings",
-            )
-    except ImportError:
-        pass  # OpenAI SDK not installed, skip these checks
-
-    # Handle requests library errors
-    if isinstance(error, requests.exceptions.HTTPError):
-        status_code = error.response.status_code
-
-        # Try to get error details from response
-        details = None
-        try:
-            error_data = error.response.json()
-            details = error_data.get("error", {}).get("message") or error_data.get(
-                "message"
-            )
-        except Exception:
-            pass
-
-        if status_code == 429:
-            # Rate limit
-            retry_after = None
-            if "Retry-After" in error.response.headers:
-                try:
-                    retry_after = int(error.response.headers["Retry-After"])
-                except ValueError:
-                    pass
-            return RateLimitError(provider, retry_after)
-
-        elif status_code in (401, 403):
-            # Authentication error
-            return AuthenticationError(provider, details)
-
-        elif status_code == 402:
-            # Payment/quota error
-            return QuotaExceededError(provider)
-
-        elif status_code == 400:
-            # Bad request - could be content policy
-            if _mentions_policy(details):
-                return ContentPolicyError(provider, details)
-            return APIError(
-                provider,
-                f"Invalid request: {details or 'Unknown error'}",
-                status_code=400,
-                user_message=f"{provider} refused the request: {details or 'no reason given'}",
-                help_text="Check the model in Settings",
-            )
-
-        elif status_code >= 500:
-            # Server error
-            return ServerError(provider, status_code, details)
-
-    elif isinstance(error, requests.exceptions.Timeout):
+    status, details = _status_code(error), error_details(error)
+    if status is not None:
+        return _status_error(provider, status, details, _retry_after(error))
+    # Checked first: openai counts a timeout as a connection error.
+    if isinstance(error, (openai.APITimeoutError, httpx.TimeoutException, requests.Timeout)):
         return TimeoutError(provider)
-
-    elif isinstance(error, requests.exceptions.ConnectionError):
+    if isinstance(error, (openai.APIConnectionError, httpx.TransportError, requests.RequestException)):
         return NetworkError(provider, str(error))
-
-    elif isinstance(error, requests.exceptions.RequestException):
-        return NetworkError(provider, str(error))
-
-    # For unknown errors, wrap in generic APIError
     return APIError(
         provider=provider,
-        message=f"Unexpected error: {str(error)}",
+        message=f"Unexpected error: {error}",
         user_message=f"Unexpected error with {provider}",
         help_text="Try again or use a different provider",
+    )
+
+
+def _retry_after(error: Exception) -> Optional[int]:
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
+    try:
+        return int(headers["Retry-After"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _status_error(
+    provider: str, status: int, details: Optional[str], retry_after: Optional[int]
+) -> LivingStoryworldError:
+    reason = (details or "").lower()
+    if status == 429:
+        return RateLimitError(provider, retry_after)
+    if status in (401, 403) or "api key" in reason:
+        return AuthenticationError(provider, details)
+    if status == 402:
+        return QuotaExceededError(provider)
+    if status >= 500:
+        return ServerError(provider, status, details)
+    if status == 400 and any(word in reason for word in ("policy", "safety", "inappropriate")):
+        return ContentPolicyError(provider, details)
+    return APIError(
+        provider,
+        f"{provider} returned {status}: {details}",
+        status_code=status,
+        user_message=f"{provider} refused the request: {details or f'error {status}'}",
+        help_text="Check the model and connection in Settings",
     )

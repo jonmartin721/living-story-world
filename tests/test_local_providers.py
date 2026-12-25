@@ -7,7 +7,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from living_storyworld.providers.local import LocalProvider, validate_local_url
+from living_storyworld.exceptions import GenerationStopped, LivingStoryworldError
+from living_storyworld.providers.local import LocalProvider, OllamaProvider, validate_local_url
 from living_storyworld.settings import (
     UserSettings,
     get_api_key_for_provider,
@@ -32,6 +33,14 @@ def model_server(request):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+
+        def stream(self, lines):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for line in lines:
+                self.wfile.write(line.encode())
+                self.wfile.flush()
 
         def authorized(self):
             if (
@@ -61,6 +70,24 @@ def model_server(request):
                 return
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, body))
+            if body["model"] == "no-schema" and "response_format" in body:
+                self.send({"error": {"message": "response_format is not supported"}}, status=400)
+                return
+            pieces = ["<think>Private ", "reasoning</think>\n", "# The Lantern\n", "A story."]
+            if self.path == "/api/chat":
+                self.stream(
+                    [json.dumps({"message": {"content": piece}, "done": False}) + "\n" for piece in pieces]
+                    + [json.dumps({"message": {"content": ""}, "done": True, "done_reason": "stop"}) + "\n"]
+                )
+                return
+            if body.get("stream"):
+                deltas = [{"delta": {"content": piece}, "finish_reason": None} for piece in pieces]
+                deltas.append({"delta": {}, "finish_reason": "length" if body["model"] == "too-long" else "stop"})
+                self.stream(
+                    [f"data: {json.dumps({'id': 'local', 'choices': [{'index': 0, **delta}]})}\n\n" for delta in deltas]
+                    + ["data: [DONE]\n\n"]
+                )
+                return
             self.send(
                 {
                     "id": "local",
@@ -89,20 +116,80 @@ def model_server(request):
     thread.join()
 
 
-@pytest.mark.parametrize("provider", ["local", "ollama"])
-def test_local_generation_uses_compatible_wire_protocol(model_server, provider):
+STORY = [{"role": "user", "content": "Tell a story"}]
+SCHEMA = {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+@pytest.mark.parametrize("live", [False, True])
+def test_local_replies_leave_out_the_reasoning(model_server, server, live):
     url, requests = model_server
-    model = LocalProvider(provider=provider, base_url=url)
-    result = model.generate([{"role": "user", "content": "Tell a story"}])
+    seen = []
+    result = server(base_url=url).generate(STORY, on_text=seen.append if live else None)
     assert result.model == "installed-model"
     assert result.content == "# The Lantern\nA story."
     assert result.estimated_cost == 0
     assert requests[0] == ("/v1/models", None)
-    assert requests[1][0] == "/v1/chat/completions"
-    assert requests[1][1]["messages"] == [{"role": "user", "content": "Tell a story"}]
-    assert requests[1][1]["reasoning_effort"] == "none"
-    if provider == "ollama":
-        assert model.list_models() == ["installed-model"]
+    assert requests[1][1]["messages"] == STORY
+    if live:
+        assert seen[0] == "" and seen[-1] == result.content
+        assert "reasoning" not in "".join(seen)
+
+
+def test_openai_compatible_request(model_server):
+    url, requests = model_server
+    LocalProvider(base_url=url).generate(STORY, 0.7, "story-model", schema=SCHEMA)
+    path, body = requests[0]
+    assert path == "/v1/chat/completions"
+    assert (body["temperature"], body["reasoning_effort"]) == (0.7, "none")
+    assert body["response_format"]["json_schema"]["schema"] == SCHEMA
+
+
+def test_ollama_request_sets_the_context_size(model_server):
+    url, requests = model_server
+    OllamaProvider(base_url=url).generate(STORY, 0.7, "story-model", schema=SCHEMA)
+    path, body = requests[0]
+    assert path == "/api/chat"
+    assert body["options"] == {"temperature": 0.7, "num_ctx": 8192}
+    assert (body["format"], body["think"]) == (SCHEMA, False)
+
+
+def test_schema_is_dropped_when_the_model_cannot_enforce_it(model_server):
+    url, requests = model_server
+    result = LocalProvider(base_url=url).generate(STORY, model="no-schema", schema=SCHEMA)
+    assert result.content == "# The Lantern\nA story."
+    assert ["response_format" in body for _, body in requests] == [True, False]
+
+
+def test_reply_cut_off_by_the_output_limit_is_an_error(model_server):
+    url, _ = model_server
+    with pytest.raises(LivingStoryworldError, match="output limit"):
+        LocalProvider(base_url=url).generate(STORY, model="too-long", on_text=lambda text: None)
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_a_request_can_be_stopped_while_it_streams(model_server, server):
+    url, _ = model_server
+
+    def stop(text):
+        if text:
+            raise GenerationStopped
+
+    with pytest.raises(GenerationStopped):
+        server(base_url=url).generate(STORY, model="story-model", on_text=stop)
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_local_errors_name_the_server_and_the_reason(model_server, server):
+    with pytest.raises(LivingStoryworldError, match="is not answering at http://127.0.0.1:9/v1"):
+        server(base_url="http://127.0.0.1:9/v1").generate(STORY, model="story-model")
+
+
+@pytest.mark.parametrize("model_server", ["local-test-token"], indirect=True)
+def test_local_server_refusal_is_passed_on(model_server):
+    url, _ = model_server
+    with pytest.raises(LivingStoryworldError, match="reported an error: Unauthorized"):
+        LocalProvider(base_url=url).generate(STORY, model="story-model")
 
 
 @pytest.mark.parametrize("model_server", ["local-test-token"], indirect=True)
@@ -201,9 +288,17 @@ def test_long_local_model_ids_are_saved(tmp_path, monkeypatch):
     assert load_user_settings().default_text_model == model
 
 
+def test_context_size_is_saved_within_limits(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", tmp_path / "config.json")
+    client = TestClient(app)
+    assert client.put("/api/settings", json={"local_context_tokens": 100}).status_code == 422
+    assert client.put("/api/settings", json={"local_context_tokens": 16384}).status_code == 200
+    assert client.get("/api/settings").json()["local_context_tokens"] == 16384
+
+
 def test_ollama_does_not_generate_with_a_cloud_model():
     with pytest.raises(ValueError, match="installed local model"):
-        LocalProvider(provider="ollama").generate([], model="remote:cloud")
+        OllamaProvider().generate([], model="remote:cloud")
 
 
 def test_local_metadata_missing_only_the_outer_brace_is_recovered():

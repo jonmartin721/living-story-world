@@ -22,6 +22,13 @@ type Props = {
   onAppearance?: () => void;
 };
 
+function contextSizes(current: number) {
+  const sizes = [4096, 8192, 16384, 32768, 65536, 131072];
+  return sizes.includes(current)
+    ? sizes
+    : [...sizes, current].sort((a, b) => a - b);
+}
+
 export function SettingsPanel({
   settings,
   busy,
@@ -82,7 +89,10 @@ export function SettingsPanel({
       .catch((e: Error) => setCatalogError(e.message));
   };
   useEffect(loadCatalog, []);
-  const change = (key: keyof SettingsUpdateRequest, value: string) => {
+  const change = (
+    key: keyof SettingsUpdateRequest,
+    value: string | number,
+  ) => {
     setSaved(false);
     setChanges((current) => {
       const next = { ...current, [key]: value };
@@ -319,6 +329,31 @@ export function SettingsPanel({
                                     <small>
                                       If your server does not support reasoning
                                       controls, choose its default.
+                                    </small>
+                                  </label>
+                                  <label>
+                                    Context size
+                                    <select
+                                      value={form.local_context_tokens ?? 8192}
+                                      onChange={(e) =>
+                                        change(
+                                          "local_context_tokens",
+                                          Number(e.target.value),
+                                        )
+                                      }
+                                    >
+                                      {contextSizes(
+                                        form.local_context_tokens ?? 8192,
+                                      ).map((size) => (
+                                        <option key={size} value={size}>
+                                          {size.toLocaleString()} tokens
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <small>
+                                      {form.text_provider === "ollama"
+                                        ? "Larger sizes remember more of the story and use more video memory."
+                                        : "Match the size your server was started with."}
                                     </small>
                                   </label>
                                 </div>
