@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
@@ -31,8 +30,7 @@ def _generate_random_world() -> dict:
         import random
         import time
 
-        from ..providers import get_text_provider
-        from ..settings import get_api_key_for_provider, load_user_settings
+        from ..generator import ask_for_json
 
         # Pre-select preset and style pack for guaranteed variety
         presets = [
@@ -73,12 +71,6 @@ def _generate_random_world() -> dict:
         random_seed = random.randint(1000, 9999)
         timestamp = int(time.time())
 
-        settings = load_user_settings()
-        text_provider_name = settings.text_provider
-        api_key = get_api_key_for_provider(text_provider_name, settings)
-        provider = get_text_provider(text_provider_name, api_key=api_key)
-        model = settings.default_text_model or None
-
         messages = [
             {
                 "role": "system",
@@ -112,38 +104,20 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
             },
         ]
 
-        # Generate using the provider
-        result = provider.generate(messages, temperature=0.9, model=model)
-
-        # Extract JSON from response (might be wrapped in markdown code blocks)
-        content = result.content.strip()
-        if content.startswith("```json"):
-            content = content[7:]  # Remove ```json
-        if content.startswith("```"):
-            content = content[3:]  # Remove ```
-        if content.endswith("```"):
-            content = content[:-3]  # Remove trailing ```
-        content = content.strip()
-
-        world_config = json.loads(content)
-
-        world_result = {
-            "title": world_config.get("title", "Untitled World"),
-            "theme": world_config.get("theme", "A world of mystery and wonder"),
+        fields = ("title", "theme", "memory")
+        schema = {
+            "type": "object",
+            "properties": {name: {"type": "string"} for name in fields},
+            "required": list(fields),
+            "additionalProperties": False,
+        }
+        world = ask_for_json(messages, schema, 0.9, lambda data: {name: str(data[name]) for name in fields})
+        return {
+            **world,
             "style_pack": selected_style,
             "preset": selected_preset,
             "maturity_level": selected_maturity,
-            "memory": world_config.get("memory", ""),
         }
-
-        logger.info(
-            "Generated random world via %s [%s/%s]: %s",
-            text_provider_name,
-            selected_preset,
-            selected_style,
-            world_result["title"],
-        )
-        return world_result
 
     except Exception as e:
         logger.warning("Random world generation failed, using fallback: %s", e)

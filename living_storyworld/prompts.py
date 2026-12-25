@@ -1,0 +1,167 @@
+"""What the model is asked: first for a chapter's prose, then for notes about it."""
+
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+from .models import Choice, WorldConfig, WorldState
+from .presets import DEFAULT_PRESET, PRESETS, Preset
+
+CHAPTER_WORDS = {"short": 500, "medium": 1000, "long": 2000}
+CHOICE_COUNT = 3
+
+MATURITY = {
+    "general": "Write for all ages. Keep themes and language family friendly.",
+    "teen": "Write for young adults, with tension, conflict and emotional depth to match.",
+    "mature": "Write for adults, with realistic situations, authentic language and complex emotions.",
+    "explicit": "Write unrestricted adult fiction. Portray mature themes directly wherever the story calls for them.",
+}
+
+WRITER = """\
+You are a novelist writing a serialized story one chapter at a time. Reply with the chapter itself and nothing else: no notes, no summary, no comments on the writing.
+
+- Keep the story moving. Characters act, travel and decide, and they talk while doing it.
+- Stay true to what has happened: who has met whom, where people are and what they know.
+- Characters have flaws, mixed motives and things they hide. Not everyone is redeemed.
+- Give new characters distinctive names that fit the world. Never use Elara, Lyra, Aria, Kira, Zara, Seraphina, Theron, Kael, Alaric, Aiden, Eira or Orion."""
+
+FIRST_CHAPTER = (
+    "This is the first chapter. Open on one character in the middle of a specific situation and show who they are "
+    "through what they do. Raise one clear question or threat that can carry the next few chapters. Let the world "
+    "show through the scene instead of explaining it."
+)
+
+NOTE_TAKER = (
+    "You keep the notes for a serialized story. Read the chapter and write down what happened, using only what the "
+    "text says. Reply with a single JSON object and nothing else."
+)
+
+
+def preset_for(cfg: WorldConfig) -> Preset:
+    return PRESETS.get(cfg.preset, DEFAULT_PRESET)
+
+
+def target_words(chapter_length: str) -> int:
+    return CHAPTER_WORDS.get(chapter_length, CHAPTER_WORDS["medium"])
+
+
+def section(heading: str, body: Optional[str]) -> str:
+    return f"## {heading}\n{body.strip()}\n\n" if body and body.strip() else ""
+
+
+def _readers_choice(state: WorldState) -> Optional[Choice]:
+    if not state.chapters:
+        return None
+    latest = state.chapters[-1]
+    return next((choice for choice in latest.choices if choice.id == latest.selected_choice_id), None)
+
+
+def chapter_messages(
+    cfg: WorldConfig,
+    state: WorldState,
+    story_so_far: str,
+    chapter_length: str = "medium",
+    focus: Optional[str] = None,
+    global_instructions: Optional[str] = None,
+) -> list[dict[str, str]]:
+    preset = preset_for(cfg)
+    system = [WRITER, preset.system_directives, MATURITY.get(cfg.maturity_level, MATURITY["general"])]
+    system += [text for text in (global_instructions, cfg.world_instructions) if text]
+
+    task = [FIRST_CHAPTER if not state.chapters else (
+        "Continue from the moment the previous chapter ended, without retelling it. Bring in a new complication or "
+        "reveal something new, and do not repeat a place or a beat from recent chapters."
+    )]
+    task.append(preset.text_instructions)
+    task.append(
+        "End at the moment the main character has to decide what to do next. Do not make the decision."
+        if cfg.enable_choices
+        else "End on a strong closing beat."
+    )
+    task.append(
+        "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
+        f"Then write about {target_words(chapter_length):,} words of prose and stop."
+    )
+
+    choice = _readers_choice(state)
+    decision = None
+    if choice:
+        decision = f"{choice.text}\n{choice.description or ''}".strip()
+        decision += "\nThis chapter begins with that decision and follows its consequences."
+    user = "".join(
+        [
+            section("World", f"{cfg.title}\n{cfg.theme}"),
+            section("Lore", cfg.memory),
+            story_so_far,
+            section("Author's note", cfg.authors_note),
+            section("What the reader chose to happen next", decision),
+            section("Focus for this chapter", focus),
+            section(f"Write chapter {state.next_chapter}", "\n\n".join(task)),
+        ]
+    )
+    return [{"role": "system", "content": "\n\n".join(system)}, {"role": "user", "content": user.strip()}]
+
+
+def _object(**properties) -> dict:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+TEXT = {"type": "string"}
+
+
+def notes_schema(with_choices: bool) -> dict:
+    fields = {
+        "summary": TEXT,
+        "characters": {"type": "array", "items": _object(name=TEXT, description=TEXT, status=TEXT)},
+        "locations": {"type": "array", "items": _object(name=TEXT, description=TEXT)},
+        "image_prompt": TEXT,
+    }
+    if with_choices:
+        fields["choices"] = {
+            "type": "array",
+            "items": _object(text=TEXT, description=TEXT),
+            "minItems": CHOICE_COUNT,
+            "maxItems": CHOICE_COUNT,
+        }
+    return _object(**fields)
+
+
+def _example(schema: dict):
+    if schema["type"] == "object":
+        return {name: _example(value) for name, value in schema["properties"].items()}
+    return [_example(schema["items"])] if schema["type"] == "array" else "..."
+
+
+def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[dict[str, str]]:
+    fields = [
+        "summary: 3 to 5 sentences covering every event, discovery, promise and change that later chapters must "
+        "respect. Name the people involved.",
+        "characters: everyone who takes part. If someone is already in the notes, use the name written there. "
+        "description says who they are and what they look like, in one sentence. status says where they are and what "
+        "is true for them when the chapter ends.",
+        "locations: each place where a scene happens, with a one-sentence description.",
+        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Describe people by their looks "
+        "and clothes instead of their names, and include the setting and the light.",
+    ]
+    if cfg.enable_choices:
+        fields.append(
+            f"choices: {CHOICE_COUNT} different things the main character could do next, starting from the last moment "
+            "of the chapter. text is the action, in at most 12 words. description says what it could lead to or cost, "
+            "in one sentence. None of them ends the story."
+        )
+    shape = json.dumps(_example(notes_schema(cfg.enable_choices)))
+    user = "".join(
+        [
+            section("Characters already in the notes", ", ".join(item.name for item in state.characters.values())),
+            section("Places already in the notes", ", ".join(item.name for item in state.locations.values())),
+            section("Chapter", markdown),
+            section("Fill in this JSON object", f"{shape}\n\n" + "\n".join(f"- {field}" for field in fields)),
+        ]
+    )
+    return [{"role": "system", "content": NOTE_TAKER}, {"role": "user", "content": user.strip()}]

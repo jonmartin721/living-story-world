@@ -42,6 +42,7 @@ def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
 ):
     from living_storyworld.cli import main
     from living_storyworld.presets import PRESETS
+    from living_storyworld.providers.text import TextGenerationResult
     from living_storyworld.settings import UserSettings
     from living_storyworld.world import load_world
 
@@ -49,10 +50,10 @@ def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
 
     def write(messages, *args, **kwargs):
         prompts.append("\n".join(message["content"] for message in messages))
-        return "# The Gate\nA story.", "ollama", "test-model"
+        return TextGenerationResult("# The Gate\nA story.", "ollama", "test-model", 0.0)
 
     monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: UserSettings())
-    monkeypatch.setattr("living_storyworld.generator._generate_text_with_fallback", write)
+    monkeypatch.setattr("living_storyworld.generator.ask", write)
     main(["chapter", "--world", "harbor", "--preset", "gothic-horror", "--focus", "the lighthouse"])
     assert PRESETS["gothic-horror"].text_instructions in prompts[0]
     assert "the lighthouse" in prompts[0]
@@ -80,10 +81,11 @@ def test_world_wizard_respects_illustration_settings(
         "living_storyworld.settings.load_user_settings", lambda: settings
     )
     monkeypatch.setattr("living_storyworld.world.load_user_settings", lambda: settings)
-    replies = iter(["Wizard world", "A workshop", "", "", "y", "n"])
+    replies = iter(["Wizard world", "A workshop", "", "2", "y", "n"])
     monkeypatch.setattr("builtins.input", lambda _: next(replies))
 
-    def generate(base, config, state, *, make_scene_image):
+    def generate(base, config, state):
+        assert config.preset == "noir-mystery"
         chapter = Chapter(
             number=1,
             title="The Clock",
@@ -112,9 +114,7 @@ def test_world_wizard_respects_illustration_settings(
     assert (dirs["chapters"] / state.chapters[0].filename).read_text(
         encoding="utf-8"
     ) == "# The Clock\nA story."
-    assert generate_mock.call_args.kwargs["make_scene_image"] is (
-        image_provider != "none"
-    )
+    generate_mock.assert_called_once()
     if image_provider == "none":
         image_mock.assert_not_called()
         assert not state.chapters[0].scene_filename

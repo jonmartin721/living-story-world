@@ -12,7 +12,7 @@ from rich import print
 
 from .config import STYLE_PACKS
 from .exceptions import LivingStoryworldError, describe_error
-from .generator import find_chapter_scene_path, generate_chapter, resolve_generation_settings, resolve_image_model
+from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model, resolve_text_model
 from .image import generate_scene_result
 from .presets import PRESETS
 from .settings import (
@@ -78,7 +78,6 @@ def cmd_chapter(args: argparse.Namespace) -> None:
         dirs["base"],
         dataclasses.replace(cfg, preset=args.preset or cfg.preset),
         state,
-        make_scene_image=not args.no_images and settings.image_provider != "none",
         focus=args.focus,
     )
 
@@ -152,12 +151,13 @@ def cmd_info(args: argparse.Namespace) -> None:
             print("[bold]Current:[/] ", current)
         return
     cfg, state, dirs = load_world(slug)
-    models = resolve_generation_settings(cfg)
+    settings = load_user_settings()
+    text_model, image_model = resolve_text_model(cfg, settings), resolve_image_model(cfg, settings)
     print(
         f"[bold]Title[/]: {cfg.title} | [bold]Slug[/]: {cfg.slug} | [bold]Theme[/]: {cfg.theme}"
     )
     print(
-        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {models.preferred_text_model or 'automatic'} | [bold]Image[/]: {models.preferred_image_model or 'automatic'}"
+        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {text_model or 'automatic'} | [bold]Image[/]: {image_model or 'automatic'}"
     )
     print(f"[bold]Ticks[/]: {state.tick} | [bold]Chapters[/]: {len(state.chapters)}")
 

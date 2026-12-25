@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
@@ -21,7 +21,6 @@ from living_storyworld.api import chapters, worlds
 from living_storyworld.api.chapters import (
     ChapterGenerateRequest,
     ChoiceSelectionRequest,
-    get_cached_settings,
     get_chapter_content,
     select_choice,
     start_chapter_generation,
@@ -671,36 +670,6 @@ class TestChaptersAPI:
             assert exc.value.status_code == 400
             assert "Invalid choice ID" in exc.value.detail
 
-    def test_get_cached_settings_fresh(self):
-        """get_cached_settings loads fresh settings when cache empty."""
-        # Reset cache
-        chapters._settings_cache = None
-        chapters._settings_cache_time = 0
-
-        mock_settings = UserSettings(text_provider="openai")
-
-        with patch(
-            "living_storyworld.api.chapters.load_user_settings",
-            return_value=mock_settings,
-        ):
-            settings = get_cached_settings()
-            assert settings.text_provider == "openai"
-
-    def test_get_cached_settings_uses_cache(self):
-        """get_cached_settings returns cached value within TTL."""
-        import time
-
-        mock_settings = UserSettings(text_provider="cached")
-        chapters._settings_cache = mock_settings
-        chapters._settings_cache_time = time.time()
-
-        with patch(
-            "living_storyworld.api.chapters.load_user_settings"
-        ) as mock_load:
-            settings = get_cached_settings()
-            assert settings.text_provider == "cached"
-            mock_load.assert_not_called()
-
 
 # ============================================================================
 # Generate API Tests
@@ -711,52 +680,23 @@ class TestGenerateAPI:
     """Test api/generate.py functions."""
 
     def test_generate_random_world_success(self):
-        """_generate_random_world generates complete world config."""
-        mock_settings = UserSettings(
-            text_provider="openai", default_text_model="gpt-4o-mini"
-        )
-        mock_provider = Mock()
-        mock_result = Mock(
-            content=json.dumps(
-                {
-                    "title": "Test World",
-                    "theme": "A test theme",
-                    "memory": "World lore here",
-                }
-            )
-        )
-        mock_provider.generate.return_value = mock_result
-
-        with patch(
-            "living_storyworld.settings.load_user_settings",
-            return_value=mock_settings,
-        ), patch(
-            "living_storyworld.settings.get_api_key_for_provider",
-            return_value="sk-test",
-        ), patch(
-            "living_storyworld.providers.get_text_provider",
-            return_value=mock_provider,
-        ):
+        """The model names the world; the app picks its style and tone."""
+        reply = {"title": "Test World", "theme": "A test theme", "memory": "World lore here"}
+        with patch("living_storyworld.generator.ask") as ask:
+            ask.return_value.content = json.dumps(reply)
             world = _generate_random_world()
-
-            assert world["title"] == "Test World"
-            assert world["theme"] == "A test theme"
-            assert "style_pack" in world
-            assert "preset" in world
-            assert "is_sample" not in world
+        assert {name: world[name] for name in reply} == reply
+        assert "style_pack" in world and "preset" in world
+        assert "is_sample" not in world
 
     def test_generate_random_world_fallback(self):
-        """_generate_random_world uses fallback on error."""
-        with patch(
-            "living_storyworld.settings.load_user_settings",
-            side_effect=Exception("Settings error"),
-        ):
+        """Without a usable reply the world is one of the built-in examples."""
+        with patch("living_storyworld.generator.ask") as ask:
+            ask.return_value.content = "Sorry, I can't do that."
             world = _generate_random_world()
-            # Should be one of the fallback worlds
-            assert "title" in world
-            assert "theme" in world
-            assert "style_pack" in world
-            assert world["is_sample"] is True
+        assert ask.call_count == 2
+        assert world["title"] and world["theme"]
+        assert world["is_sample"] is True
 
     @pytest.mark.asyncio
     async def test_generate_world_endpoint(self):

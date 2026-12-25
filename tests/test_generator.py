@@ -1,918 +1,254 @@
+"""Chapter writing: what the model is asked, how its replies are read and what is saved."""
+
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
-from living_storyworld.exceptions import LivingStoryworldError
+from living_storyworld import generator
+from living_storyworld.exceptions import GenerationStopped, LivingStoryworldError
 from living_storyworld.generator import (
-    _build_chapter_prompt,
-    _extract_title,
-    _generate_text_with_fallback,
-    _parse_meta,
-    _register_new_entities,
-    _write_scene_request,
+    ask_for_json,
     generate_chapter,
-    generate_chapter_summary,
-    infer_choice_reasoning,
-    resolve_generation_settings,
+    persist_generated_chapter,
+    resolve_image_model,
+    resolve_text_model,
+    take_notes,
+    world_model,
+    write_chapter,
 )
-from living_storyworld.models import (
-    Chapter,
-    Character,
-    Choice,
-    Location,
-    WorldConfig,
-    WorldState,
-)
+from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft, WorldConfig, WorldState
+from living_storyworld.prompts import chapter_messages, notes_messages, notes_schema
+from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 
+NOTES = {
+    "summary": "Bryn finds the lantern.",
+    "characters": [{"name": "Bryn", "description": "A lamplighter.", "status": "At the pier with the lantern."}],
+    "locations": [{"name": "The Pier", "description": "Half of it is under water."}],
+    "image_prompt": "A lamplighter lifts a lantern from dark water.",
+    "choices": [
+        {"text": "Light the lantern", "description": "Someone may see it."},
+        {"text": "Hide it", "description": "It is safer."},
+        {"text": "Throw it back", "description": "The tide will take it."},
+    ],
+}
 
-class TestBuildChapterPrompt:
-    """Test prompt building logic."""
 
-    def test_basic_prompt_structure(self):
-        """Test basic prompt structure with minimal config."""
-        cfg = WorldConfig(
-            title="Test World",
-            slug="test-world",
-            theme="Fantasy realm",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
+@pytest.fixture
+def model(monkeypatch):
+    """A writing provider whose replies are set by the test. model.requests records what it was asked."""
+    provider = MagicMock()
+    provider.replies = []
+    provider.requests = []
+
+    def generate(messages, **options):
+        provider.requests.append({"messages": messages, **options})
+        reply = provider.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return TextGenerationResult(reply, "local", "story-model", 0.0)
+
+    provider.generate.side_effect = generate
+    settings = UserSettings(text_provider="local", local_api_key="key")
+    monkeypatch.setattr(generator, "load_user_settings", lambda: settings)
+    monkeypatch.setattr(generator, "get_text_provider", lambda name, api_key=None: provider)
+    provider.settings = settings
+    return provider
+
+
+def prompt(cfg, state=None, story_so_far="", **options):
+    system, user = chapter_messages(cfg, state or WorldState(), story_so_far, **options)
+    assert (system["role"], user["role"]) == ("system", "user")
+    return system["content"], user["content"]
+
+
+def world(**changes):
+    return WorldConfig(**{"title": "Harbor", "slug": "harbor", "theme": "A flooded city", **changes})
+
+
+class TestChapterPrompt:
+    def test_includes_everything_the_author_wrote(self):
+        cfg = world(memory="The gates are locked.", authors_note="Keep it tense.", world_instructions="Use British spelling.")
+        system, user = prompt(
+            cfg, story_so_far="## Story so far\nBryn arrived.\n\n", focus="The lost key", global_instructions="No dreams."
         )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
+        assert "Use British spelling." in system and "No dreams." in system
+        for text in ("Harbor", "A flooded city", "The gates are locked.", "Keep it tense.", "Bryn arrived.", "The lost key"):
+            assert text in user
 
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            style, messages, temp = _build_chapter_prompt(cfg, state)
-
-        assert isinstance(messages, list)
-        assert len(messages) == 2
-        assert messages[0]["role"] == "system"
-        assert messages[1]["role"] == "user"
-        assert "Test World" in messages[1]["content"]
-        assert "Fantasy realm" in messages[1]["content"]
-        assert isinstance(temp, float)
-
-    def test_prompt_with_memory(self):
-        """Test prompt includes memory field."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            memory="Important lore about dragons",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        user_content = messages[1]["content"]
-        assert "Memory/Lore" in user_content
-        assert "Important lore about dragons" in user_content
-
-    def test_prompt_with_authors_note(self):
-        """Test prompt includes author's note."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            authors_note="Keep it whimsical",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        user_content = messages[1]["content"]
-        assert "Author's Note" in user_content
-        assert "Keep it whimsical" in user_content
-
-    def test_prompt_with_world_instructions(self):
-        """Test prompt includes world-specific instructions."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            world_instructions="Focus on character development",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        system_content = messages[0]["content"]
-        assert "World Instructions" in system_content
-        assert "Focus on character development" in system_content
-
-    def test_prompt_with_global_instructions(self):
-        """Test prompt includes global instructions from settings."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(
-                global_instructions="Always include humor"
-            )
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        system_content = messages[0]["content"]
-        assert "Global Instructions" in system_content
-        assert "Always include humor" in system_content
+    def test_empty_sections_are_left_out(self):
+        user = prompt(world())[1]
+        assert "## Lore" not in user and "## Author's note" not in user and "## Focus" not in user
 
     @pytest.mark.parametrize(
-        "maturity_level,expected_keyword",
+        "level, expected", [("general", "all ages"), ("teen", "young adults"), ("mature", "adults"), ("explicit", "unrestricted")]
+    )
+    def test_maturity(self, level, expected):
+        assert expected in prompt(world(maturity_level=level))[0]
+
+    @pytest.mark.parametrize("length, words", [("short", "500"), ("medium", "1,000"), ("long", "2,000"), ("unknown", "1,000")])
+    def test_length(self, length, words):
+        assert f"about {words} words" in prompt(world(), chapter_length=length)[1]
+
+    def test_only_the_first_chapter_gets_an_opening(self):
+        assert "This is the first chapter" in prompt(world())[1]
+        state = WorldState(chapters=[Chapter(number=1, title="One", filename="1.md")], next_chapter=2)
+        user = prompt(world(), state)[1]
+        assert "This is the first chapter" not in user
+        assert "Write chapter 2" in user and "Continue from the moment" in user
+
+    def test_the_readers_choice_leads_the_chapter(self):
+        choices = [Choice(id="a", text="Open the gate", description="The water waits."), Choice(id="b", text="Turn back")]
+        state = WorldState(
+            chapters=[Chapter(number=1, title="One", filename="1.md", choices=choices, selected_choice_id="a")], next_chapter=2
+        )
+        user = prompt(world(enable_choices=True), state)[1]
+        assert "Open the gate\nThe water waits." in user
+        assert "Turn back" not in user
+        assert "Do not make the decision" in user
+
+
+class TestWriteChapter:
+    def test_returns_the_prose_and_its_title(self, model):
+        model.replies = ["# The Lantern\n\nBryn climbed the pier."]
+        seen = []
+        draft = write_chapter(world(), WorldState(), on_text=seen.append)
+        assert (draft.title, draft.markdown) == ("The Lantern", "# The Lantern\n\nBryn climbed the pier.")
+        assert draft.text_model_used == "story-model"
+        assert model.requests[0]["on_text"] == seen.append
+        assert model.requests[0]["schema"] is None
+
+    @pytest.mark.parametrize(
+        "reply, title, markdown",
         [
-            ("general", "family-friendly"),
-            ("teen", "young adult"),
-            ("mature", "adult fiction"),
-            ("explicit", "unrestricted"),
+            ("# Chapter 3: The Gate\nIt opened.", "The Gate", "# The Gate\n\nIt opened."),
+            ("## Chapter Three — The Gate\n\nIt opened.", "The Gate", "# The Gate\n\nIt opened."),
+            ("**The Gate**\n\nIt opened.", "The Gate", "# The Gate\n\nIt opened."),
+            ("```markdown\n# The Gate\nIt opened.\n```", "The Gate", "# The Gate\n\nIt opened."),
+            ('<!-- {"summary": "x"} -->\n# The Gate\nIt opened.', "The Gate", "# The Gate\n\nIt opened."),
+            ("It opened.\n\nThen it closed.", "Chapter 1", "It opened.\n\nThen it closed."),
         ],
     )
-    def test_maturity_levels(self, maturity_level, expected_keyword):
-        """Test different maturity levels produce appropriate guidance."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            maturity_level=maturity_level,
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        system_content = messages[0]["content"]
-        assert expected_keyword in system_content.lower()
-
-    def test_prompt_with_story_context(self):
-        """Test prompt includes recent chapter summaries."""
-        ch1 = Chapter(
-            number=1,
-            title="Beginning",
-            filename="chapter-0001.md",
-            summary="Hero starts journey",
-            scene_prompt="Hero at crossroads",
-        )
-        ch2 = Chapter(
-            number=2,
-            title="Journey",
-            filename="chapter-0002.md",
-            summary="Hero meets companion",
-            scene_prompt="Forest meeting",
-        )
-
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(
-            tick=2,
-            characters={},
-            locations={},
-            items={},
-            chapters=[ch1, ch2],
-        )
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        user_content = messages[1]["content"]
-        assert "Story progression" in user_content
-        assert "Hero starts journey" in user_content
-        assert "Hero meets companion" in user_content
-
-    def test_prompt_with_selected_choice(self):
-        """Test prompt includes selected choice from previous chapter."""
-        choice1 = Choice(
-            id="choice-1",
-            text="Enter the forest",
-            description="Leads to dark woods",
-        )
-        ch1 = Chapter(
-            number=1,
-            title="Beginning",
-            filename="chapter-0001.md",
-            summary="Hero at crossroads",
-            scene_prompt="Crossroads",
-            choices=[choice1],
-            selected_choice_id="choice-1",
-        )
-
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            enable_choices=True,
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(
-            tick=1,
-            characters={},
-            locations={},
-            items={},
-            chapters=[ch1],
-        )
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        user_content = messages[1]["content"]
-        assert "READER'S CHOICE" in user_content
-        assert "Enter the forest" in user_content
-
-    def test_first_chapter_guidance(self):
-        """Test first chapter includes special guidance."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        user_content = messages[1]["content"]
-        assert "FIRST CHAPTER GUIDANCE" in user_content
-        assert "compelling narrative seed" in user_content
-
-    def test_chapter_length_variations(self):
-        """Test different chapter lengths produce different word counts."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=1, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-
-            # Test short
-            _, msgs_short, _ = _build_chapter_prompt(cfg, state, chapter_length="short")
-            # Test medium
-            _, msgs_medium, _ = _build_chapter_prompt(
-                cfg, state, chapter_length="medium"
-            )
-            # Test long
-            _, msgs_long, _ = _build_chapter_prompt(cfg, state, chapter_length="long")
-
-        # Verify they all have prompts (actual word counts vary with random.uniform)
-        assert "words of rich prose" in msgs_short[1]["content"]
-        assert "words of rich prose" in msgs_medium[1]["content"]
-        assert "words of rich prose" in msgs_long[1]["content"]
-
-    def test_choices_enabled_metadata(self):
-        """Test choices enabled adds choice metadata to prompt."""
-        cfg = WorldConfig(
-            title="Test",
-            slug="test",
-            theme="Theme",
-            enable_choices=True,
-            text_model="gpt-4",
-            style_pack="storybook-ink",
-        )
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings:
-            mock_settings.return_value = MagicMock(global_instructions="")
-            _, messages, _ = _build_chapter_prompt(cfg, state)
-
-        system_content = messages[0]["content"]
-        messages[1]["content"]
-        assert "choices" in system_content
-        assert "story_health" in system_content
+    def test_tidies_what_models_put_around_a_chapter(self, model, reply, title, markdown):
+        model.replies = [reply]
+        draft = write_chapter(world(), WorldState())
+        assert (draft.title, draft.markdown) == (title, markdown)
 
 
-class TestParseMeta:
-    """Test metadata parsing from markdown."""
-
-    def test_parse_valid_metadata(self):
-        """Test parsing valid JSON metadata."""
-        md = """<!-- {"scene_prompt": "A forest", "summary": "Hero enters woods"} -->
-# Chapter 1
-
-Content here."""
-        meta = _parse_meta(md)
-        assert meta["scene_prompt"] == "A forest"
-        assert meta["summary"] == "Hero enters woods"
-
-    def test_parse_no_metadata(self):
-        """Test parsing markdown without metadata."""
-        md = "# Chapter 1\n\nContent here."
-        meta = _parse_meta(md)
-        assert meta == {}
-
-    def test_parse_invalid_json(self):
-        """Test parsing invalid JSON returns empty dict."""
-        md = '<!-- {invalid json} -->\n# Chapter 1\n\nContent'
-        meta = _parse_meta(md)
-        assert meta == {}
-
-    def test_parse_multiline_metadata(self):
-        """Test parsing metadata across multiple lines."""
-        md = """<!--
-{
-  "scene_prompt": "A castle",
-  "characters_in_scene": ["hero", "villain"]
-}
--->
-# Chapter 1"""
-        meta = _parse_meta(md)
-        assert meta["scene_prompt"] == "A castle"
-        assert meta["characters_in_scene"] == ["hero", "villain"]
-
-
-class TestExtractTitle:
-    """Test title extraction from markdown."""
-
-    def test_extract_simple_title(self):
-        """Test extracting simple H1 title."""
-        md = "# The Great Adventure\n\nOnce upon a time..."
-        title = _extract_title(md)
-        assert title == "The Great Adventure"
-
-    def test_extract_title_with_chapter_prefix(self):
-        """Test extracting title with 'Chapter N:' prefix removed."""
-        md = "# Chapter 1: The Beginning\n\nContent"
-        title = _extract_title(md)
-        assert title == "The Beginning"
-
-    def test_extract_title_no_h1(self):
-        """Test extracting title when no H1 exists."""
-        md = "Just some content without a heading."
-        title = _extract_title(md)
-        assert title is None
-
-    def test_extract_title_with_whitespace(self):
-        """Test extracting title with extra whitespace."""
-        md = "#    The Title With Spaces    \n\nContent"
-        title = _extract_title(md)
-        assert title == "The Title With Spaces"
-
-
-class TestRegisterNewEntities:
-    """Test entity registration from chapter metadata."""
-
-    def test_register_new_character(self):
-        """Test registering a new character."""
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-        new_characters = [
-            {
-                "id": "char-1",
-                "name": "Hero",
-                "description": "A brave warrior",
-            }
+class TestTakeNotes:
+    def test_reads_the_reply(self, model):
+        model.replies = [json.dumps(NOTES)]
+        notes = take_notes(world(enable_choices=True), WorldState(), "# The Lantern\n\nBryn climbed.")
+        assert notes.summary == "Bryn finds the lantern."
+        assert notes.characters == NOTES["characters"]
+        assert [(choice.id, choice.text) for choice in notes.choices] == [
+            ("choice-1", "Light the lantern"),
+            ("choice-2", "Hide it"),
+            ("choice-3", "Throw it back"),
         ]
-        _register_new_entities(state, new_characters, [])
+        assert model.requests[0]["schema"] == notes_schema(with_choices=True)
+        assert "Bryn climbed." in model.requests[0]["messages"][1]["content"]
 
-        assert "char-1" in state.characters
-        assert state.characters["char-1"].name == "Hero"
-        assert state.characters["char-1"].description == "A brave warrior"
+    def test_choices_are_only_asked_for_when_they_are_on(self, model):
+        model.replies = [json.dumps(NOTES)]
+        assert take_notes(world(), WorldState(), "Story").choices == []
+        assert "choices" not in model.requests[0]["schema"]["properties"]
+        assert "choices" not in notes_messages(world(), WorldState(), "Story")[1]["content"]
 
-    def test_register_new_location(self):
-        """Test registering a new location."""
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-        new_locations = [
-            {
-                "id": "loc-1",
-                "name": "Dark Forest",
-                "description": "A mysterious woodland",
-            }
-        ]
-        _register_new_entities(state, [], new_locations)
+    @pytest.mark.parametrize("reply", ["```json\n{}\n```", "Here you go: {} Enjoy!"])
+    def test_accepts_json_with_something_around_it(self, model, reply):
+        model.replies = [reply.replace("{}", json.dumps(NOTES))]
+        assert take_notes(world(), WorldState(), "Story").summary == "Bryn finds the lantern."
 
-        assert "loc-1" in state.locations
-        assert state.locations["loc-1"].name == "Dark Forest"
+    def test_skips_entries_without_a_name(self, model):
+        model.replies = [json.dumps({**NOTES, "characters": [{"name": " "}, "Bryn", {"name": "Pax", "status": None}], "locations": None})]
+        notes = take_notes(world(), WorldState(), "Story")
+        assert notes.characters == [{"name": "Pax"}]
+        assert notes.locations == []
 
-    def test_skip_existing_entities(self):
-        """Test that existing entities are not overwritten."""
-        state = WorldState(
-            tick=0,
-            characters={"char-1": {"id": "char-1", "name": "Original"}},
-            locations={},
-            items={},
-            chapters=[],
+    @pytest.mark.parametrize("unusable", ["No.", "[]", '{"summary": ""}', json.dumps({**NOTES, "choices": []})])
+    def test_asks_once_more_before_giving_up(self, model, unusable):
+        cfg = world(enable_choices=True)
+        model.replies = [unusable, json.dumps(NOTES)]
+        assert take_notes(cfg, WorldState(), "Story").choices
+        model.replies = [unusable, unusable]
+        with pytest.raises(LivingStoryworldError, match="format the app needs"):
+            take_notes(cfg, WorldState(), "Story")
+
+
+class TestAsk:
+    def test_errors_are_written_for_the_reader(self, model):
+        model.replies = [KeyError("choices")]
+        with pytest.raises(LivingStoryworldError) as error:
+            write_chapter(world(), WorldState())
+        assert error.value.user_message == "Unexpected error with Local OpenAI-compatible server"
+
+    def test_stopping_is_not_an_error(self, model):
+        model.replies = [GenerationStopped()]
+        with pytest.raises(GenerationStopped):
+            ask_for_json([], {}, 0.3, dict)
+        assert len(model.requests) == 1
+
+    def test_missing_key_is_explained(self, monkeypatch):
+        monkeypatch.delenv("GROQ_API_KEY", raising=False)
+        monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="groq"))
+        with pytest.raises(LivingStoryworldError, match="Groq API key not found. Add it in Settings"):
+            write_chapter(world(), WorldState())
+
+
+class TestModelChoice:
+    @pytest.mark.parametrize(
+        "model_id, chosen_for, provider, expected",
+        [
+            ("my-local-model", "ollama", "ollama", "my-local-model"),
+            ("my-local-model", "ollama", "groq", ""),
+            ("", "", "ollama", ""),
+            # Saved before overrides recorded their provider.
+            ("gemini-2.5-flash", "", "gemini", "gemini-2.5-flash"),
+            ("gemini-2.5-flash", "", "ollama", ""),
+            ("my-local-model", "", "ollama", "my-local-model"),
+        ],
+    )
+    def test_world_model_applies_only_to_the_provider_it_was_chosen_for(self, model_id, chosen_for, provider, expected):
+        assert world_model(world(text_model=model_id, text_provider=chosen_for), "text", provider) == expected
+
+    def test_a_world_without_its_own_models_follows_settings(self):
+        settings = UserSettings(
+            text_provider="openai", default_text_model="gpt-5-mini", image_provider="replicate", default_image_model="flux-dev"
         )
-        new_characters = [{"id": "char-1", "name": "Duplicate"}]
-        _register_new_entities(state, new_characters, [])
-
-        # Should not be overwritten
-        assert state.characters["char-1"].name == "Original"
-
-    def test_register_invalid_data(self):
-        """Test that invalid entity data is skipped."""
-        state = WorldState(tick=0, characters={}, locations={}, items={}, chapters=[])
-        # Missing required fields
-        new_characters = [
-            {"id": "char-1"},  # Missing name
-            {"name": "No ID"},  # Missing id
-            "invalid",  # Not a dict
-        ]
-        _register_new_entities(state, new_characters, [])
-
-        assert len(state.characters) == 0
-
-
-class TestWriteSceneRequest:
-    """Test scene request file writing."""
-
-    def test_write_new_scene_request(self, tmp_path):
-        """Test writing a new scene request file."""
-        media_dir = tmp_path / "media"
-        media_dir.mkdir()
-
-        _write_scene_request(tmp_path, 1, "storybook-ink", "A beautiful sunset")
-
-        req_file = tmp_path / "media" / "scene_requests.json"
-        assert req_file.exists()
-
-        data = json.loads(req_file.read_text())
-        assert len(data) == 1
-        assert data[0]["chapter"] == 1
-        assert data[0]["style_pack"] == "storybook-ink"
-        assert data[0]["prompt"] == "A beautiful sunset"
-
-    def test_append_scene_request(self, tmp_path):
-        """Test appending to existing scene requests."""
-        media_dir = tmp_path / "media"
-        media_dir.mkdir()
-
-        # Write first request
-        _write_scene_request(tmp_path, 1, "storybook-ink", "First scene")
-        # Write second request
-        _write_scene_request(tmp_path, 2, "pixel-rpg", "Second scene")
-
-        req_file = tmp_path / "media" / "scene_requests.json"
-        data = json.loads(req_file.read_text())
-        assert len(data) == 2
-        assert data[0]["chapter"] == 1
-        assert data[1]["chapter"] == 2
-
-
-class TestGenerateChapter:
-    """Test full chapter generation."""
-
-    def test_generate_chapter_success(
-        self, tmp_path, sample_world_config, sample_world_state, mock_text_provider
-    ):
-        """Test successful chapter generation."""
-        # Setup world directories
-        chapters_dir = tmp_path / "chapters"
-        media_dir = tmp_path / "media"
-        chapters_dir.mkdir()
-        media_dir.mkdir()
-
-        # Mock provider response with metadata
-        mock_response = MagicMock()
-        mock_response.content = """<!-- {
-  "scene_prompt": "Hero standing",
-  "image_prompt": "A brave hero",
-  "summary": "Chapter summary",
-  "characters_in_scene": ["hero"],
-  "new_characters": [],
-  "new_locations": []
-} -->
-# The Beginning
-
-Once upon a time..."""
-        mock_response.provider = "openai"
-        mock_response.model = "gpt-4"
-        mock_response.estimated_cost = 0.01
-        mock_text_provider.generate.return_value = mock_response
-        mock_text_provider.get_default_model.return_value = "gpt-4"
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.settings.get_available_text_providers") as mock_avail, \
-             patch("living_storyworld.settings.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(global_instructions="")
-            mock_avail.return_value = ["openai"]
-            mock_key.return_value = "test-key"
-            mock_get_provider.return_value = mock_text_provider
-
-            chapter = generate_chapter(
-                tmp_path, sample_world_config, sample_world_state, make_scene_image=True
-            )
-
-        assert chapter.number == 1
-        assert chapter.title == "The Beginning"
-        assert chapter.summary == "Chapter summary"
-        assert chapter.scene_prompt == "Hero standing"
-
-        # Verify chapter file was written
-        chapter_file = tmp_path / "chapters" / "chapter-0001.md"
-        assert chapter_file.exists()
-
-    def test_generate_chapter_no_providers(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """Test chapter generation fails when no providers configured."""
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.settings.get_available_text_providers") as mock_avail:
-
-            mock_settings.return_value = MagicMock()
-            mock_avail.return_value = []
-
-            with pytest.raises(LivingStoryworldError, match="No writing provider is set up"):
-                generate_chapter(tmp_path, sample_world_config, sample_world_state)
-
-    def test_generate_chapter_provider_fallback(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """Test provider fallback when first provider fails."""
-        chapters_dir = tmp_path / "chapters"
-        media_dir = tmp_path / "media"
-        chapters_dir.mkdir()
-        media_dir.mkdir()
-
-        # First provider fails, second succeeds
-        failing_provider = MagicMock()
-        failing_provider.generate.side_effect = Exception("API Error")
-
-        success_provider = MagicMock()
-        success_response = MagicMock()
-        success_response.content = """<!-- {"scene_prompt": "Test"} -->
-# Chapter Title
-
-Content"""
-        success_response.provider = "groq"
-        success_response.model = "llama"
-        success_response.estimated_cost = 0.001
-        success_provider.generate.return_value = success_response
-        success_provider.get_default_model.return_value = "llama"
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.settings.get_available_text_providers") as mock_avail, \
-             patch("living_storyworld.settings.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(global_instructions="")
-            mock_avail.return_value = ["openai", "groq"]
-            mock_key.return_value = "test-key"
-            mock_get_provider.side_effect = [failing_provider, success_provider]
-
-            chapter = generate_chapter(tmp_path, sample_world_config, sample_world_state)
-
-        assert chapter.title == "Chapter Title"
-
-    def test_generate_chapter_with_new_entities(
-        self, tmp_path, sample_world_config, sample_world_state, mock_text_provider
-    ):
-        """Test chapter generation registers new entities."""
-        chapters_dir = tmp_path / "chapters"
-        media_dir = tmp_path / "media"
-        chapters_dir.mkdir()
-        media_dir.mkdir()
-
-        mock_response = MagicMock()
-        mock_response.content = """<!-- {
-  "scene_prompt": "Village",
-  "new_characters": [{"id": "new-char", "name": "NewChar", "description": "A new character"}],
-  "new_locations": [{"id": "new-loc", "name": "NewPlace", "description": "A new place"}]
-} -->
-# Chapter
-
-Content"""
-        mock_response.provider = "openai"
-        mock_response.model = "gpt-4"
-        mock_response.estimated_cost = 0.01
-        mock_text_provider.generate.return_value = mock_response
-        mock_text_provider.get_default_model.return_value = "gpt-4"
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.settings.get_available_text_providers") as mock_avail, \
-             patch("living_storyworld.settings.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(global_instructions="")
-            mock_avail.return_value = ["openai"]
-            mock_key.return_value = "test-key"
-            mock_get_provider.return_value = mock_text_provider
-
-            generate_chapter(tmp_path, sample_world_config, sample_world_state)
-
-        # Verify entities were registered
-        assert "new-char" in sample_world_state.characters
-        assert "new-loc" in sample_world_state.locations
-
-
-@pytest.mark.asyncio
-class TestInferChoiceReasoning:
-    """Test choice reasoning inference."""
-
-    async def test_infer_choice_reasoning_success(self, sample_world_config):
-        """Test successful choice reasoning inference."""
-        mock_provider = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = "The reader wanted to see what happens in the forest."
-        mock_provider.generate.return_value = mock_response
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.generator.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(
-                text_provider="openai",
-                default_text_model="gpt-4",
-            )
-            mock_key.return_value = "test-key"
-            mock_get_provider.return_value = mock_provider
-
-            reasoning = await infer_choice_reasoning(
-                "Enter the forest",
-                "Hero at crossroads",
-                "Fantasy adventure",
-                sample_world_config,
-            )
-
-        assert "forest" in reasoning.lower()
-
-    async def test_infer_choice_reasoning_provider_failure(self, sample_world_config):
-        """Test fallback when provider fails."""
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.generator.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(
-                text_provider="openai",
-                default_text_model="gpt-4",
-            )
-            mock_key.return_value = "test-key"
-            mock_get_provider.side_effect = Exception("Provider failed")
-
-            reasoning = await infer_choice_reasoning(
-                "Enter the forest",
-                "Hero at crossroads",
-                "Fantasy adventure",
-                sample_world_config,
-            )
-
-        assert "enter the forest" in reasoning.lower()
-
-
-@pytest.mark.asyncio
-class TestGenerateChapterSummary:
-    """Test chapter summary generation."""
-
-    async def test_generate_summary_success(self, sample_world_config):
-        """Test successful summary generation."""
-        mock_provider = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = "The hero enters a dark forest and meets a mysterious stranger."
-        mock_provider.generate.return_value = mock_response
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.generator.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(
-                text_provider="openai",
-                default_text_model="gpt-4",
-            )
-            mock_key.return_value = "test-key"
-            mock_get_provider.return_value = mock_provider
-
-            summary = await generate_chapter_summary(
-                "# Chapter 1\n\nThe hero walked into the forest...",
-                sample_world_config,
-            )
-
-        assert "forest" in summary.lower()
-        assert len(summary) > 0
-
-    async def test_generate_summary_provider_failure(self, sample_world_config):
-        """Test fallback when provider fails."""
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.generator.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(
-                text_provider="openai",
-                default_text_model="gpt-4",
-            )
-            mock_key.return_value = "test-key"
-            mock_get_provider.side_effect = Exception("Provider failed")
-
-            summary = await generate_chapter_summary(
-                "# Chapter 1\n\nContent",
-                sample_world_config,
-            )
-
-        assert summary == ""
-
-    async def test_generate_summary_truncates_long_output(self, sample_world_config):
-        """Test that very long summaries are truncated."""
-        mock_provider = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = "A" * 400  # Longer than 300 char limit
-        mock_provider.generate.return_value = mock_response
-
-        with patch("living_storyworld.generator.load_user_settings") as mock_settings, \
-             patch("living_storyworld.generator.get_api_key_for_provider") as mock_key, \
-             patch("living_storyworld.generator.get_text_provider") as mock_get_provider:
-
-            mock_settings.return_value = MagicMock(
-                text_provider="openai",
-                default_text_model="gpt-4",
-            )
-            mock_key.return_value = "test-key"
-            mock_get_provider.return_value = mock_provider
-
-            summary = await generate_chapter_summary("Content", sample_world_config)
-
-        assert len(summary) <= 300
-        assert summary.endswith("...")
-
-
-def test_prompt_contains_entity_details(sample_world_config):
-    state = WorldState(
-        characters={
-            "sailor": Character(
-                id="sailor",
-                name="Moss",
-                traits=["distrustful"],
-                description="Lost a hand at sea",
-            )
-        },
-        locations={
-            "port": Location(
-                id="port", name="Amber Port", description="A flooded harbor"
-            )
-        },
-    )
-    with patch(
-        "living_storyworld.generator.load_user_settings", return_value=UserSettings()
-    ):
-        _, messages, _ = _build_chapter_prompt(sample_world_config, state)
-    prompt = messages[-1]["content"]
-    assert "Lost a hand at sea" in prompt
-    assert "distrustful" in prompt
-    assert "A flooded harbor" in prompt
-
-
-@pytest.mark.asyncio
-async def test_summary_includes_ending_beyond_first_thousand_characters(
-    sample_world_config,
-):
-    content = "<!-- hidden metadata -->\n" + "Opening. " * 200 + "THE FINAL REVELATION"
-    with (
-        patch(
-            "living_storyworld.generator.load_user_settings",
-            return_value=UserSettings(),
-        ),
-        patch(
-            "living_storyworld.generator._generate_text_with_fallback",
-            return_value=("Summary", "fake", "fake"),
-        ) as generate,
-    ):
-        await generate_chapter_summary(content, sample_world_config)
-    prompt = generate.call_args.args[0][-1]["content"]
-    assert "THE FINAL REVELATION" in prompt
-    assert "hidden metadata" not in prompt
-
-
-def test_resolve_generation_settings_prefers_world_models(sample_world_config):
-    settings = UserSettings(
-        text_provider="gemini",
-        image_provider="pollinations",
-        default_text_model="gemini-2.5-flash-lite",
-        default_image_model="flux",
-    )
-
-    with patch(
-        "living_storyworld.settings.get_available_text_providers",
-        return_value=["gemini", "openai"],
-    ):
-        resolved = resolve_generation_settings(sample_world_config, settings)
-
-    assert resolved.text_provider_order == ["gemini", "openai"]
-    assert resolved.preferred_text_model == sample_world_config.text_model
-    assert resolved.preferred_image_model == "flux"
-
-
-@pytest.mark.parametrize(
-    "model, chosen_for, provider, expected",
-    [
-        ("my-local-model", "ollama", "ollama", "my-local-model"),
-        ("my-local-model", "ollama", "groq", ""),
-        ("", "", "ollama", ""),
-        # Saved before overrides recorded their provider.
-        ("gemini-2.5-flash", "", "gemini", "gemini-2.5-flash"),
-        ("gemini-2.5-flash", "", "ollama", ""),
-        ("my-local-model", "", "ollama", "my-local-model"),
-    ],
-)
-def test_world_model_applies_only_to_the_provider_it_was_chosen_for(model, chosen_for, provider, expected):
-    from living_storyworld.generator import world_model
-
-    cfg = WorldConfig(title="T", slug="t", theme="T", text_model=model, text_provider=chosen_for)
-    assert world_model(cfg, "text", provider) == expected
-
-
-def test_text_fallback_uses_provider_default_model_for_secondary_provider(
-    sample_world_config,
-):
-    settings = UserSettings(
-        text_provider="openai",
-        default_text_model="gpt-4o-mini",
-    )
-    messages = [{"role": "user", "content": "Hello"}]
-
-    primary_provider = MagicMock()
-    secondary_provider = MagicMock()
-    primary_provider.generate.side_effect = RuntimeError("primary failed")
-    primary_provider.get_default_model.return_value = "gpt-5-mini"
-    secondary_provider.generate.return_value = type(
-        "Result",
-        (),
-        {
-            "content": "fallback worked",
-            "provider": "gemini",
-            "model": "gemini-2.5-flash",
-            "estimated_cost": 0.0,
-        },
-    )()
-    secondary_provider.get_default_model.return_value = "gemini-2.5-flash"
-
-    with patch(
-        "living_storyworld.generator.get_text_provider",
-        side_effect=[primary_provider, secondary_provider],
-    ), patch(
-        "living_storyworld.generator.get_api_key_for_provider",
-        return_value="test-key",
-    ), patch(
-        "living_storyworld.settings.get_available_text_providers",
-        return_value=["openai", "gemini"],
-    ):
-        content, provider_name, model_name = _generate_text_with_fallback(
-            messages,
-            sample_world_config,
-            0.7,
-            settings=settings,
-        )
-
-    assert content == "fallback worked"
-    assert provider_name == "gemini"
-    assert model_name == "gemini-2.5-flash"
-    secondary_provider.generate.assert_called_once_with(
-        messages,
-        temperature=0.7,
-        model="gemini-2.5-flash",
-    )
-
-
-@pytest.mark.parametrize(
-    "choices, expected",
-    [
-        (None, []),
-        ({"id": "x"}, []),
-        (
-            [{"id": "stay", "text": "Stay", "consequence": "Wait", "description": None}],
-            [Choice(id="stay", text="Stay", description="")],
-        ),
-    ],
-)
-def test_optional_choice_metadata_does_not_discard_story(sample_world_config, choices, expected):
-    import json
-
-    from living_storyworld.generator import generate_chapter_draft
-
-    markdown = "<!-- " + json.dumps({"choices": choices}) + " -->\n# Harbor\nThe tide turned."
-    with (
-        patch("living_storyworld.generator.load_user_settings", return_value=UserSettings()),
-        patch("living_storyworld.generator._generate_text_with_fallback", return_value=(markdown, "fake", "fake")),
-    ):
-        draft = generate_chapter_draft(sample_world_config, WorldState())
-    assert draft.markdown == markdown
-    assert draft.choices == expected
+        assert resolve_text_model(world(), settings) == "gpt-5-mini"
+        assert resolve_image_model(world(), settings) == "flux-dev"
+        cfg = world(text_model="gpt-5.6-luna", text_provider="openai", image_model="flux-schnell", image_provider="replicate")
+        assert resolve_text_model(cfg, settings) == "gpt-5.6-luna"
+        assert resolve_image_model(cfg, settings) == "flux-schnell"
+        assert resolve_image_model(world(), UserSettings(image_provider="replicate")) == "flux-schnell"
+
+
+class TestSaving:
+    def test_generate_chapter_saves_prose_and_notes(self, model, tmp_path):
+        model.replies = ["# The Lantern\n\nBryn climbed.", json.dumps(NOTES)]
+        state = WorldState()
+        chapter = generate_chapter(tmp_path, world(enable_choices=True), state)
+        assert (tmp_path / "chapters" / "chapter-0001.md").read_text(encoding="utf-8") == "# The Lantern\n\nBryn climbed."
+        assert (chapter.number, chapter.title, chapter.summary) == (1, "The Lantern", "Bryn finds the lantern.")
+        assert chapter.characters_in_scene == ["Bryn"]
+        assert len(chapter.choices) == 3
+        assert state.next_chapter == 2
+        assert state.characters["bryn"].status == "At the pier with the lantern."
+        assert state.locations["the-pier"].description == "Half of it is under water."
+
+    def test_a_chapter_is_kept_when_its_notes_fail(self, model, tmp_path):
+        model.replies = ["# The Lantern\n\nBryn climbed.", "No.", "No."]
+        state = WorldState()
+        chapter = generate_chapter(tmp_path, world(), state)
+        assert (chapter.title, chapter.summary) == ("The Lantern", None)
+        assert [saved.number for saved in state.chapters] == [1]
+
+    def test_context_before_the_chapter_is_kept_for_a_rewrite(self, tmp_path):
+        state = WorldState()
+        draft = GeneratedChapterDraft(markdown="Story", title="One")
+        first = persist_generated_chapter(tmp_path, state, draft, ChapterNotes(characters=NOTES["characters"]), 1)
+        second = persist_generated_chapter(tmp_path, state, draft, ChapterNotes(), 2)
+        assert first.entity_context["characters"] == {}
+        assert second.entity_context["characters"]["bryn"]["last_seen"] == 1

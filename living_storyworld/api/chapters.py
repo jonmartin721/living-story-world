@@ -12,7 +12,6 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
-from ..settings import load_user_settings
 from ..storage import WORLDS_DIR, validate_slug
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
@@ -25,19 +24,6 @@ active_jobs: Dict[str, ChapterProgress] = {}
 _JOB_TTL = 600
 _MAX_FINISHED_JOBS = 100
 active_slug_jobs = active_world_operations
-
-_settings_cache = None
-_settings_cache_time = 0
-_SETTINGS_CACHE_TTL = 60
-
-
-def get_cached_settings():
-    global _settings_cache, _settings_cache_time
-    now = time.time()
-    if _settings_cache is None or now - _settings_cache_time > _SETTINGS_CACHE_TTL:
-        _settings_cache = load_user_settings()
-        _settings_cache_time = now
-    return _settings_cache
 
 
 class ChapterGenerateRequest(BaseModel):

@@ -301,15 +301,6 @@ def test_ollama_does_not_generate_with_a_cloud_model():
         OllamaProvider().generate([], model="remote:cloud")
 
 
-def test_local_metadata_missing_only_the_outer_brace_is_recovered():
-    from living_storyworld.generator import _parse_meta
-
-    raw = '<!-- {"choices": [{"id": "a", "text": "Open the gate"}], "story_health": {"notes": "A beginning"} -->\n# The Gate'
-    assert _parse_meta(raw)["choices"][0]["text"] == "Open the gate"
-    assert _parse_meta('<!-- {"choices": [{"id": "unfinished} -->') == {}
-    assert _parse_meta('<!-- {"choices": [invalid]} -->') == {}
-
-
 def test_settings_catalog_and_local_discovery_do_not_return_secrets(model_server):
     url, _ = model_server
     client = TestClient(app)

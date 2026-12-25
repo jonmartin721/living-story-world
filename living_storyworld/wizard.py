@@ -61,10 +61,9 @@ def run_world_wizard() -> None:
 
     s = load_user_settings()
     style = _pick("Art style:", list(STYLE_PACKS.keys()), default=s.default_style_pack)
-    # User selection (not currently used)
-    _pick("Story preset:", list(PRESETS.keys()), default=s.default_preset)
+    preset = _pick("Story preset:", list(PRESETS.keys()), default=s.default_preset)
     slug = slugify(title)
-    init_world(title, theme, style, slug)
+    init_world(title, theme, style, slug, preset=preset)
     set_current_world(slug)
     print(f"Created world at worlds/{slug}.\n")
     # Offer first chapter
@@ -75,9 +74,7 @@ def run_world_wizard() -> None:
         return
     cfg, state, dirs = load_world(slug)
     illustrations_enabled = s.image_provider != "none"
-    ch = generate_chapter(
-        dirs["base"], cfg, state, make_scene_image=illustrations_enabled
-    )
+    ch = generate_chapter(dirs["base"], cfg, state)
     save_world(slug, cfg, state, dirs)
     if illustrations_enabled and (ch.image_prompt or ch.scene_prompt):
         image_model = resolve_image_model(cfg, s)
