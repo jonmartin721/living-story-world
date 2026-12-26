@@ -24,7 +24,7 @@ class WorldCreateRequest(BaseModel):
     style_pack: Optional[str] = Field(default=None, max_length=100)
     maturity_level: Optional[str] = Field(default=None, max_length=20)
     preset: Optional[str] = Field(default=None, max_length=50)
-    enable_choices: bool = Field(default=False)
+    enable_choices: bool = Field(default=True)
     slug: Optional[str] = Field(None, max_length=100)
     memory: Optional[str] = Field(
         None, max_length=10000, description="Persistent world memory"

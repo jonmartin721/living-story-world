@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-26
+
 Local models can now write and illustrate a whole story, so this version is built around them. With local models, your stories and pictures stay on your own machines. Hosted services are optional.
 
 ### Added
@@ -26,7 +28,7 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Each new chapter is written with the latest chapters in full, plus summaries and passages from older ones
 - Chapters are written as plain prose first. The summary, choices and character updates are read from the finished chapter
 - Chapters use plainer language with more dialogue, and the main character no longer has the same name in most worlds
-- Continuing a story waits for you to pick a choice
+- New worlds offer choices at the end of each chapter unless you turn them off, and the next chapter waits for you to pick one
 - Worlds follow the model in Settings unless you give them their own, and a world's own model is only used with providers that offer it
 - The app stays on the provider you chose. It used to switch to another one with a saved key when a request failed
 
@@ -40,7 +42,7 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Errors show the cause, such as a rejected key or a model server that isn't running
 - The `--preset` and `--focus` options of the `chapter` command work
 - Other websites can't change your settings while the app is running
-- The desktop app starts when its output is sent to a file
+- The desktop app starts when its output is sent to a file, and has its own icon
 
 ## [1.0.2] - 2025-11-13
 

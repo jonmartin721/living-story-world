@@ -16,7 +16,7 @@ const defaults: WorldInput = {
   style_pack: "storybook-ink",
   maturity_level: "general",
   preset: "cozy-adventure",
-  enable_choices: false,
+  enable_choices: true,
   memory: "",
   authors_note: "",
   world_instructions: "",
@@ -61,7 +61,9 @@ function initialValue({
     style_pack: source.style_pack,
     maturity_level: source.maturity_level,
     preset: source.preset,
-    enable_choices: "enable_choices" in source ? source.enable_choices : false,
+    enable_choices: "enable_choices" in source
+        ? source.enable_choices
+        : defaults.enable_choices,
     memory: source.memory ?? "",
     authors_note: "authors_note" in source ? (source.authors_note ?? "") : "",
     world_instructions:

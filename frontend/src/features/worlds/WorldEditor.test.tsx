@@ -32,7 +32,7 @@ it("submits the generated world and preserves edited memory", () => {
       theme: "A flooded city",
       style_pack: "noir-sketch",
       memory: "The gates open only at dawn.",
-      enable_choices: true,
+      enable_choices: false,
     }),
   );
 });
