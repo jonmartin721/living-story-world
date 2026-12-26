@@ -175,10 +175,10 @@ class TestRequiredPackages:
         import requests
         assert requests is not None
 
-    def test_httpx_available(self):
-        """Test httpx is available."""
-        import httpx
-        assert httpx is not None
+    def test_httpx2_available(self):
+        """Test httpx2 is available."""
+        import httpx2
+        assert httpx2 is not None
 
     def test_openai_available(self):
         """Test OpenAI SDK is available."""

@@ -3,7 +3,7 @@
 import json
 from unittest.mock import Mock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from living_storyworld.exceptions import (
@@ -172,8 +172,8 @@ class TestOpenAIErrorHandling:
         """Test OpenAI rate limit error."""
         from openai import RateLimitError as OpenAIRateLimit
 
-        response = httpx.Response(
-            429, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+        response = httpx2.Response(
+            429, request=httpx2.Request("POST", "https://api.openai.com/v1/chat/completions")
         )
         error = OpenAIRateLimit("Rate limit exceeded", response=response, body=None)
         converted = handle_api_error(error, "OpenAI")
@@ -185,8 +185,8 @@ class TestOpenAIErrorHandling:
         """Test OpenAI authentication error."""
         from openai import AuthenticationError as OpenAIAuthError
 
-        response = httpx.Response(
-            401, request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+        response = httpx2.Response(
+            401, request=httpx2.Request("POST", "https://api.openai.com/v1/chat/completions")
         )
         error = OpenAIAuthError("Invalid API key", response=response, body=None)
         converted = handle_api_error(error, "OpenAI")
@@ -207,7 +207,7 @@ class TestOpenAIErrorHandling:
     def test_openai_compatible_errors_keep_the_reason(self, status, message, expected):
         from openai import APIStatusError
 
-        response = httpx.Response(status, request=httpx.Request("POST", "https://example.com/v1"))
+        response = httpx2.Response(status, request=httpx2.Request("POST", "https://example.com/v1"))
         error = APIStatusError("Error", response=response, body={"message": message})
         assert expected in handle_api_error(error, "OpenRouter").user_message
 
@@ -299,12 +299,12 @@ class TestErrorMessageFormatting:
 
 
 def test_errors_sent_during_a_streamed_reply_keep_their_reason():
-    import httpx
+    import httpx2
     import openai
 
     error = openai.APIError(
         "The upstream model ran out of memory",
-        httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+        httpx2.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
         body={"message": "The upstream model ran out of memory"},
     )
     assert describe_error(handle_api_error(error, "OpenRouter"), "").startswith(

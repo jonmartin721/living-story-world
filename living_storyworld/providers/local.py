@@ -233,7 +233,7 @@ class LocalProvider(OpenAICompatibleProvider):
         return self._contexts[model]
 
     def explain(self, error):
-        import httpx
+        import httpx2
         import openai
 
         if isinstance(error, LivingStoryworldError):
@@ -241,12 +241,12 @@ class LocalProvider(OpenAICompatibleProvider):
         if isinstance(error, requests.JSONDecodeError):
             return LivingStoryworldError(f"There is no model server at {self.base_url}")
         # Checked first: openai counts a timeout as a connection error.
-        if isinstance(error, (openai.APITimeoutError, httpx.ReadTimeout, requests.ReadTimeout)):
+        if isinstance(error, (openai.APITimeoutError, httpx2.ReadTimeout, requests.ReadTimeout)):
             return LivingStoryworldError(
                 f"{self.provider_name} took too long to answer",
                 help_text="Try a smaller model or a shorter chapter",
             )
-        if isinstance(error, (openai.APIConnectionError, httpx.TransportError, requests.ConnectionError)):
+        if isinstance(error, (openai.APIConnectionError, httpx2.TransportError, requests.ConnectionError)):
             return LivingStoryworldError(
                 f"{self.provider_name} is not answering at {self.base_url}",
                 help_text="Start it, then check the connection in Settings",

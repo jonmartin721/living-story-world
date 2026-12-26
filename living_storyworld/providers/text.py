@@ -217,7 +217,9 @@ class GeminiProvider(TextProvider):
             response_json_schema=schema,
         )
         reply, usage = "", None
-        with genai.Client(api_key=self.api_key, http_options=types.HttpOptions(timeout=120_000)) as client:
+        # The library's own default, v1, has no preview models and no "latest" names.
+        options = types.HttpOptions(api_version="v1beta", timeout=120_000)
+        with genai.Client(api_key=self.api_key, http_options=options) as client:
             if on_text is None:
                 response = client.models.generate_content(model=model_name, contents=contents, config=config)
                 reply, usage = response.text or "", response.usage_metadata
