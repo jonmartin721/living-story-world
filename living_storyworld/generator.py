@@ -360,5 +360,6 @@ def serialize_chapter_response(
         "text_model_used": chapter.text_model_used,
         "image_model_used": chapter.image_model_used,
         "scene": scene,
+        "has_previous_scene": bool(chapter.previous_scene),
         "ai_summary": chapter.ai_summary,
     }

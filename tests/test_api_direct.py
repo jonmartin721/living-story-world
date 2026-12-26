@@ -313,7 +313,7 @@ class TestWorldsAPI:
         ) as mock_load, patch(
             "living_storyworld.api.worlds.get_current_world", return_value="test-world"
         ):
-            mock_load.return_value = (sample_world_config, sample_world_state, {})
+            mock_load.return_value = (sample_world_config, sample_world_state, {"base": worlds_dir / "test-world"})
             worlds = await list_worlds()
 
             assert len(worlds) == 1
@@ -332,7 +332,7 @@ class TestWorldsAPI:
             ]
         )
         with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch(
-            "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {})
+            "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {"base": tmp_path / "test-world"})
         ), patch("living_storyworld.api.worlds.get_current_world", return_value=None):
             assert (await list_worlds())[0].cover == "/worlds/test-world/media/scenes/two.png"
 
@@ -365,7 +365,7 @@ class TestWorldsAPI:
             "living_storyworld.api.worlds.init_world", return_value="test-world"
         ) as mock_init, patch(
             "living_storyworld.api.worlds.load_world",
-            return_value=(mock_config, mock_state, {}),
+            return_value=(mock_config, mock_state, {"base": tmp_path}),
         ):
             request = WorldCreateRequest(title="Test World", theme="A test world")
             response = await create_world(request)

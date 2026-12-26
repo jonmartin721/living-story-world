@@ -51,3 +51,19 @@ async def create_portrait(
         await in_thread(save_world, slug, cfg, state, dirs)
         await in_thread(delete_unused_portraits, dirs["base"], state)
         return person.to_dict()
+
+
+@router.put("/{character_id:path}/portrait/previous")
+async def use_previous_portrait(
+    character_id: str, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+) -> dict:
+    """Swap a portrait with the one before it."""
+    slug, _ = world_info
+    with world_operation(slug):
+        cfg, state, dirs = await load_world_async(slug)
+        person = state.characters.get(character_id)
+        if person is None or not person.previous_portrait:
+            raise HTTPException(status_code=404, detail="There is no earlier portrait.")
+        person.portrait, person.previous_portrait = person.previous_portrait, person.portrait
+        save_world(slug, cfg, state, dirs)
+        return person.to_dict()

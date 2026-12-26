@@ -18,6 +18,7 @@ from ..image import delete_unused_portraits
 from ..memory import keep_appearances
 from ..models import Chapter, WorldState
 from ..narration import delete_unused_narration
+from ..pictures import delete_small_copies
 from ..storage import WORLDS_DIR, validate_slug
 from ..versions import use_version
 from ..world import load_world, save_world
@@ -319,6 +320,7 @@ def _delete_chapter_assets(base_dir: Path, chapter: Chapter) -> None:
         (base_dir / "chapters" / version.filename).unlink(missing_ok=True)
 
     # Most images are in revisions/<id>/, one folder per generated image.
+    delete_small_copies(base_dir, f"scene-{chapter.number:04d}-*")
     scenes_dir = base_dir / "media" / "scenes"
     for scene_file in list(scenes_dir.rglob(f"scene-{chapter.number:04d}-*.png")):
         scene_file.unlink()

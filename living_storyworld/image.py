@@ -13,6 +13,7 @@ from .config import SCENE_FRAMING, STYLE_PACKS
 from .exceptions import GenerationStopped, handle_api_error
 from .memory import people_in, with_looks
 from .models import Character, WorldState
+from .pictures import delete_small_copies
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
@@ -83,7 +84,7 @@ def draw_portrait(
     # Not after their id: in older worlds that can be anything the model wrote.
     name = f"{uuid.uuid4().hex}.png"
     _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", stop=stop)
-    person.portrait = name
+    person.previous_portrait, person.portrait = person.portrait, name
 
 
 def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
@@ -94,9 +95,11 @@ def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
         for version in chapter.other_versions
         for person_id, person in WorldState.from_dict(version.after).characters.items()
     }
-    used = {person.portrait for person in {**everyone, **state.characters}.values()}
+    people = {**everyone, **state.characters}.values()
+    used = {name for person in people for name in (person.portrait, person.previous_portrait)}
     for path in (base_dir / "media" / "portraits").glob("*.png"):
         if path.name not in used:
+            delete_small_copies(base_dir, path.stem)
             try:
                 path.unlink()
             except OSError:

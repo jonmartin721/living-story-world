@@ -1,0 +1,46 @@
+"""Where the reader is in a world."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from .models import WorldState
+from .storage import read_json, write_json
+
+WORDS_PER_MINUTE = 230
+
+
+@dataclass
+class Reading:
+    chapter: int
+    place: float  # How much of the chapter is read, from 0 to 1
+    at: str  # ISO time
+    latest: int  # The latest chapter there was at that time
+
+
+def load_reading(base_dir: Path) -> Optional[Reading]:
+    try:
+        return Reading(**read_json(base_dir / "reading.json"))
+    except TypeError:
+        return None
+
+
+def save_reading(base_dir: Path, state: WorldState, chapter: int, place: float) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    latest = state.chapters[-1].number if state.chapters else 0
+    write_json(base_dir / "reading.json", asdict(Reading(chapter, place, now, latest)))
+
+
+def words_in(base_dir: Path, filename: str) -> int:
+    try:
+        return len((base_dir / "chapters" / filename).read_text("utf-8").split())
+    except (OSError, UnicodeDecodeError):
+        return 0
+
+
+def minutes(words: float) -> int:
+    return math.ceil(words / WORDS_PER_MINUTE)

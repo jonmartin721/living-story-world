@@ -13,6 +13,7 @@ class Character:
     description: Optional[str] = None
     looks: Optional[str] = None  # For illustrations: age, build, hair, face and clothes
     portrait: Optional[str] = None  # File in media/portraits
+    previous_portrait: Optional[str] = None
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints
@@ -97,6 +98,7 @@ class Chapter:
     image_model_used: Optional[str] = None  # Model used for image generation
     entity_context: Optional[dict] = None  # Entity state immediately before generation
     scene_filename: Optional[str] = None  # None: legacy lookup; empty: no published image
+    previous_scene: Optional[str] = None  # File of the picture before the latest "new picture"
     version: int = 1
     other_versions: List["ChapterVersion"] = field(default_factory=list)  # By version
 

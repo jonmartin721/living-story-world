@@ -147,7 +147,9 @@ def keep_appearances(earlier: WorldState, now: WorldState) -> None:
     """Give the people of an earlier or rewritten state the looks and portraits they have now."""
     for person_id, person in earlier.characters.items():
         if latest := now.characters.get(person_id):
-            person.looks, person.portrait = latest.looks or person.looks, latest.portrait or person.portrait
+            person.looks = latest.looks or person.looks
+            if latest.portrait:
+                person.portrait, person.previous_portrait = latest.portrait, latest.previous_portrait
 
 
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:

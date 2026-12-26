@@ -118,15 +118,20 @@ class TestIllustrate:
         assert not service.requests[-1]["references"] and "image 1" not in service.requests[-1]["prompt"]
 
 
-def test_only_portraits_in_use_stay_on_disk(tmp_path, service):
+def test_only_the_last_two_portraits_stay_on_disk(tmp_path, service):
     state = WorldState(characters=people("Bryn"))
     bryn = state.characters["bryn"]
-    draw_portrait(tmp_path, "workflow", "gouache", bryn)
-    first = bryn.portrait
-    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    small = tmp_path / "media/small"
+    small.mkdir(parents=True)
+    drawn = []
+    for _ in range(3):
+        draw_portrait(tmp_path, "workflow", "gouache", bryn)
+        drawn.append(bryn.portrait)
+        (small / bryn.portrait.replace(".png", ".jpg")).write_bytes(b"small")
     delete_unused_portraits(tmp_path, state)
-    assert first != bryn.portrait
-    assert [path.name for path in (tmp_path / "media/portraits").iterdir()] == [bryn.portrait]
+    assert [bryn.previous_portrait, bryn.portrait] == drawn[1:]
+    assert {path.name for path in (tmp_path / "media/portraits").iterdir()} == set(drawn[1:])
+    assert {path.stem for path in small.iterdir()} == {name.removesuffix(".png") for name in drawn[1:]}
 
 
 class TestChapters:
@@ -193,7 +198,7 @@ class TestChapters:
         assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", bryn.portrait)
         assert characters["olin"].looks == "a person with a Olin badge"
         assert sorted(path.name for path in (base / "media/portraits").iterdir()) == sorted(
-            person.portrait for person in characters.values()
+            [bryn.previous_portrait, *(person.portrait for person in characters.values())]
         )
 
     @pytest.mark.asyncio
@@ -213,11 +218,11 @@ class TestChapters:
         characters = load_world(cfg.slug)[1].characters
         assert set(characters) == {"bryn", "tove"}
         assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", redrawn["portrait"])
-        assert on_disk() == sorted([olin, *(person.portrait for person in characters.values())])
+        assert on_disk() == sorted([olin, redrawn["previous_portrait"], *(person.portrait for person in characters.values())])
 
         assert client.delete(f"/api/worlds/{cfg.slug}/chapters/2").status_code == 200
         assert load_world(cfg.slug)[1].characters["bryn"].portrait == redrawn["portrait"]
-        assert on_disk() == [redrawn["portrait"]]
+        assert on_disk() == sorted([redrawn["previous_portrait"], redrawn["portrait"]])
 
 
 class TestPortraitApi:
@@ -237,6 +242,13 @@ class TestPortraitApi:
         assert first["looks"] == "a tall person with a Bryn badge" and second["looks"] == "a short person"
         assert "a short person" in service.requests[-1]["prompt"]
         assert load_world("harbor")[1].characters["bryn"].portrait == second["portrait"]
+
+    def test_the_reader_can_go_back_to_the_portrait_before(self, draw, service):
+        first, second = draw("bryn").json()["portrait"], draw("bryn").json()["portrait"]
+        previous = "/api/worlds/harbor/characters/bryn/portrait/previous"
+        assert TestClient(app).put(previous).json()["portrait"] == first
+        assert TestClient(app).put(previous).json()["portrait"] == second
+        assert TestClient(app).put(previous.replace("bryn", "tove")).status_code == 404
 
     def test_says_what_is_missing(self, draw, service):
         assert draw("nobody").status_code == 404
