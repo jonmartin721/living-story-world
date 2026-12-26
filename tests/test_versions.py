@@ -83,6 +83,16 @@ class TestVersions:
         assert load_world(slug)[1].characters["bryn"].looks == "a red coat"
 
     @pytest.mark.asyncio
+    async def test_deleting_the_chapter_after_going_back_undoes_all_of_it(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, "First.", notes("Bryn"))
+        await write(slug, "Second.", notes("Bryn", "Olin"), choice_id="choice-1")
+        await write(slug, "Third.", notes("Bryn", "Tove"), rewrite=2)
+        client.put(f"/api/worlds/{slug}/chapters/2/version", json={"version": 1})
+        assert client.delete(f"/api/worlds/{slug}/chapters/2").status_code == 200
+        assert set(load_world(slug)[1].characters) == {"bryn"}
+
+    @pytest.mark.asyncio
     async def test_only_versions_of_the_latest_chapter_can_be_used(self, client, stored_world):
         slug = stored_world[0].slug
         await write(slug)
@@ -133,6 +143,32 @@ class TestWhatHappensNext:
         first, second, _ = client.get(f"/api/worlds/{slug}").json()["chapters"]
         assert (first["selected_choice_id"], first["own_choice"]) == ("choice-2", None)
         assert (second["selected_choice_id"], second["own_choice"]) == (None, "Olin comes back.")
+
+    @pytest.mark.asyncio
+    async def test_an_earlier_answer_is_gone_with_the_chapter_it_led_to(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug)
+        for answer in ({"own_choice": "Olin comes back."}, {"choice_id": "choice-2"}):
+            await write(slug, **answer)
+            assert client.delete(f"/api/worlds/{slug}/chapters/2").status_code == 200
+            final, _ = await write(slug)
+            assert final["error"] == "Choose what happens next before continuing the story."
+        cfg, state, dirs = load_world(slug)
+        cfg.enable_choices = False
+        save_world(slug, cfg, state, dirs)
+        await write(slug)
+        assert load_world(slug)[1].chapters[0].chosen is None
+
+    @pytest.mark.asyncio
+    async def test_only_the_latest_chapter_can_be_answered(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, after=0)
+        for after, error in ((0, "Chapter 1 is already written."), (2, "Chapter 2 is no longer there.")):
+            final, asked = await write(slug, choice_id="choice-1", after=after)
+            assert (final["stage"], final["error"], asked) == ("error", error, None)
+        assert load_world(slug)[1].chapters[0].chosen is None
+        final, _ = await write(slug, choice_id="choice-1", after=1)
+        assert final["chapter"]["number"] == 2
 
     @pytest.mark.asyncio
     async def test_a_choice_counts_only_once_its_chapter_is_saved(self, client, stored_world):

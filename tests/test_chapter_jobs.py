@@ -168,7 +168,7 @@ async def test_failed_illustration_keeps_the_chapter_and_says_why(stored_world, 
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
     final = _drain_queue(queue)[-1]
     assert final["stage"] == "complete"
-    assert final["chapter"]["warning"] == f"The chapter is saved, but its illustration failed. {reason}"
+    assert final["chapter"]["warning"] == f"Chapter 1 is saved, but its picture failed. {reason}"
     saved = load_world(cfg.slug)[1].chapters
     assert [chapter.title for chapter in saved] == ["New"]
     assert (base / "chapters" / saved[0].filename).read_text(encoding="utf-8") == "# New\nNew story"
@@ -223,7 +223,7 @@ async def test_a_chapter_is_saved_when_its_notes_are_not_complete(stored_world, 
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
     final = _drain_queue(queue)[-1]
-    assert final["chapter"]["warning"] == f"The chapter is saved, but {warning}"
+    assert final["chapter"]["warning"] == f"Chapter 1 is saved, but {warning}"
     assert load_world(cfg.slug)[1].chapters[-1].title == "New"
 
 

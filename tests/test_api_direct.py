@@ -25,7 +25,6 @@ from living_storyworld.api.chapters import (
 )
 from living_storyworld.api.dependencies import (
     get_validated_world_slug,
-    get_world_data,
     load_world_async,
 )
 from living_storyworld.api.generate import (
@@ -49,7 +48,6 @@ from living_storyworld.api.worlds import (
     delete_world,
     get_world,
     list_worlds,
-    set_current,
     update_world,
 )
 from living_storyworld.models import Chapter, Choice, WorldConfig, WorldState
@@ -101,26 +99,6 @@ class TestAPIDependencies:
             assert state == sample_world_state
             assert dirs == mock_dirs
             mock_load.assert_called_once_with("test-world")
-
-    @pytest.mark.asyncio
-    async def test_get_world_data_success(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """get_world_data validates and loads world."""
-        worlds_dir = tmp_path / "worlds"
-        worlds_dir.mkdir()
-        (worlds_dir / "test-world").mkdir()
-        mock_dirs = {"base": worlds_dir / "test-world"}
-
-        with patch("living_storyworld.api.dependencies.WORLDS_DIR", worlds_dir), patch(
-            "living_storyworld.api.dependencies.load_world"
-        ) as mock_load:
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-            slug, cfg, state, dirs = await get_world_data("test-world")
-
-            assert slug == "test-world"
-            assert cfg == sample_world_config
-            assert state == sample_world_state
 
 
 # ============================================================================
@@ -310,15 +288,12 @@ class TestWorldsAPI:
 
         with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
             "living_storyworld.api.worlds.load_world"
-        ) as mock_load, patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="test-world"
-        ):
+        ) as mock_load:
             mock_load.return_value = (sample_world_config, sample_world_state, {"base": worlds_dir / "test-world"})
             worlds = await list_worlds()
 
             assert len(worlds) == 1
             assert worlds[0].slug == "test-world"
-            assert worlds[0].is_current is True
 
     @pytest.mark.asyncio
     async def test_the_cover_is_the_latest_illustration(self, tmp_path, sample_world_config):
@@ -333,7 +308,7 @@ class TestWorldsAPI:
         )
         with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch(
             "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {"base": tmp_path / "test-world"})
-        ), patch("living_storyworld.api.worlds.get_current_world", return_value=None):
+        ):
             assert (await list_worlds())[0].cover == "/worlds/test-world/media/scenes/two.png"
 
     @pytest.mark.asyncio
@@ -345,7 +320,7 @@ class TestWorldsAPI:
 
         with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
             "living_storyworld.api.worlds.load_world", side_effect=Exception("Load failed")
-        ), patch("living_storyworld.api.worlds.get_current_world", return_value=None):
+        ):
             worlds = await list_worlds()
             assert worlds == []
 
@@ -417,32 +392,16 @@ class TestWorldsAPI:
         sample_world_state.chapters = [chapter]
 
         with patch("living_storyworld.api.worlds.load_world") as mock_load, patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="test-world"
-        ), patch("living_storyworld.storage.read_json", return_value=[]):
+            "living_storyworld.storage.read_json", return_value=[]
+        ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
             world_info = ("test-world", world_dir)
             response = await get_world(world_info)
 
             assert response["config"]["slug"] == "test-world"
-            assert response["is_current"] is True
             assert len(response["chapters"]) == 1
             assert len(response["chapters"][0]["choices"]) == 1
-
-    @pytest.mark.asyncio
-    async def test_set_current_world(self, tmp_path):
-        """set_current updates current world."""
-        world_dir = tmp_path / "test-world"
-        world_dir.mkdir()
-
-        with patch(
-            "living_storyworld.api.worlds.set_current_world"
-        ) as mock_set_current:
-            world_info = ("test-world", world_dir)
-            response = await set_current(world_info)
-
-            assert "Current world set to test-world" in response["message"]
-            mock_set_current.assert_called_once_with("test-world")
 
     @pytest.mark.asyncio
     async def test_update_world_config(
@@ -474,14 +433,16 @@ class TestWorldsAPI:
         world_dir.mkdir()
         (world_dir / "test.txt").write_text("test")
 
-        with patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="other-world"
-        ):
+        current_file = tmp_path / "current.txt"
+        current_file.write_text("other-world")
+
+        with patch("living_storyworld.storage.CURRENT_FILE", current_file):
             world_info = ("test-world", world_dir)
             response = await delete_world(world_info)
 
             assert "deleted" in response["message"]
             assert not world_dir.exists()
+            assert current_file.read_text() == "other-world"
 
     @pytest.mark.asyncio
     async def test_delete_current_world(self, tmp_path):
@@ -490,9 +451,7 @@ class TestWorldsAPI:
         world_dir.mkdir()
         current_file = tmp_path / "current.txt"
 
-        with patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="test-world"
-        ), patch("living_storyworld.storage.CURRENT_FILE", current_file):
+        with patch("living_storyworld.storage.CURRENT_FILE", current_file):
             current_file.write_text("test-world")
 
             world_info = ("test-world", world_dir)

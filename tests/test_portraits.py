@@ -15,7 +15,7 @@ from living_storyworld.config import SCENE_FRAMING, STYLE_PACKS
 from living_storyworld.exceptions import LivingStoryworldError, describe_error
 from living_storyworld.generator import GeneratedChapterDraft
 from living_storyworld.image import MAX_REFERENCES, delete_unused_portraits, draw_portrait, illustrate
-from living_storyworld.models import Chapter, ChapterNotes, Character, WorldState
+from living_storyworld.models import Chapter, ChapterNotes, ChapterVersion, Character, WorldState
 from living_storyworld.providers.image import ImageGenerationResult
 from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider
 from living_storyworld.settings import UserSettings
@@ -132,6 +132,10 @@ class TestIllustrate:
         ("a man in his forties in dark trousers", "a man in his forties"),
         ("a woman with a scar, dark trousers with a pen in the pocket", "a woman with a scar"),
         ("Boots, skirt", "Boots, skirt"),
+        ("salt and pepper beard, and a wool cap", "salt and pepper beard, and a wool cap"),
+        ("boot-black hair, a long blue coat over muddy boots", "boot-black hair, a long blue coat"),
+        ("a red scarf, a white shirt tucked into a skirt and a straw hat", "a red scarf, a white shirt, a straw hat"),
+        ("brown boots and a red scarf", "a red scarf"),
     ],
 )
 def test_portraits_leave_out_clothes_below_the_waist(tmp_path, service, looks, drawn):
@@ -248,6 +252,19 @@ class TestChapters:
         assert on_disk() == sorted([redrawn["previous_portrait"], redrawn["portrait"]])
 
 
+def test_portraits_that_only_another_version_shows_stay_on_disk(tmp_path):
+    folder = tmp_path / "media/portraits"
+    folder.mkdir(parents=True)
+    for name in ("first.png", "third.png", "nobody.png"):
+        (folder / name).write_bytes(b"image")
+    chapter = Chapter(number=1, title="One", filename="3.md", version=3)
+    for number, everyone in ((1, people("Bryn", portrait="first.png")), (2, {})):
+        old = Chapter(number=1, title="One", filename=f"{number}.md", version=number)
+        chapter.other_versions.append(ChapterVersion(old, WorldState(characters=everyone).entities()))
+    delete_unused_portraits(tmp_path, WorldState(characters=people("Bryn", portrait="third.png"), chapters=[chapter]))
+    assert sorted(path.name for path in folder.iterdir()) == ["first.png", "third.png"]
+
+
 class TestPortraitApi:
     @pytest.fixture
     def draw(self, stored_world, service, monkeypatch):
@@ -273,11 +290,21 @@ class TestPortraitApi:
         assert TestClient(app).put(previous).json()["portrait"] == second
         assert TestClient(app).put(previous.replace("bryn", "tove")).status_code == 404
 
+    def test_the_looks_go_back_with_the_portrait(self, draw, service):
+        draw("bryn")
+        draw("bryn", looks="a short person")
+        previous = "/api/worlds/harbor/characters/bryn/portrait/previous"
+        for looks in ("a tall person with a Bryn badge", "a short person"):
+            assert TestClient(app).put(previous).json()["looks"] == looks
+        # A portrait redrawn from the same looks
+        draw("bryn")
+        assert TestClient(app).put(previous).json()["looks"] == "a short person"
+
     def test_says_what_is_missing(self, draw, service):
         assert draw("nobody").status_code == 404
         assert draw("tove").json()["detail"] == "Describe what they look like first."
         service.settings.image_provider = "none"
-        assert "illustration service" in draw("bryn").json()["detail"]
+        assert "service for pictures" in draw("bryn").json()["detail"]
 
     @pytest.mark.parametrize("person", ["npc:mara", "../../mara", "mara/vell", "mara#1", 'the "mara"?'])
     def test_ids_from_older_worlds_can_be_anything(self, draw, service, stored_world, person):

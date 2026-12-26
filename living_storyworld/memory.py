@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Sequence
 
+from .chapter_text import without_comments
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
 from .prompts import section
 from .storage import slugify
@@ -50,6 +51,12 @@ def _new_id(entries: dict, name: str) -> str:
     while entry_id in entries:
         entry_id, number = f"{base}-{number}", number + 1
     return entry_id
+
+
+def people_of(chapter: Chapter, state: WorldState) -> list[Character]:
+    """Who is in a chapter. Its notes may leave out a title or a surname."""
+    people = (_known(state.characters, name, partial=True) for name in chapter.characters_in_scene)
+    return [person for person in people if person]
 
 
 def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> None:
@@ -150,6 +157,7 @@ def keep_appearances(earlier: WorldState, now: WorldState) -> None:
             person.looks = latest.looks or person.looks
             if latest.portrait:
                 person.portrait, person.previous_portrait = latest.portrait, latest.previous_portrait
+                person.previous_looks = latest.previous_looks
 
 
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:
@@ -261,11 +269,6 @@ def without_title(markdown: str, title: str) -> str:
 def without_number(heading: str) -> str:
     """The title in a heading such as "Chapter 3: The Fog"."""
     return re.sub(r"^chapter\s+\w+\s*[:.—–-]\s*", "", heading, flags=re.IGNORECASE).strip()
-
-
-def without_comments(markdown: str) -> str:
-    """Older chapters start with their notes in an HTML comment."""
-    return re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL)
 
 
 def _ending(text: str, limit: int) -> str:

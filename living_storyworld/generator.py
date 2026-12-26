@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
+from .chapter_text import without_comments
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import cuts_previous_chapter, remember, story_so_far, without_comments, without_number
+from .memory import cuts_previous_chapter, remember, story_so_far, without_number
 from .models import (
     Chapter,
     ChapterNotes,
@@ -361,5 +362,4 @@ def serialize_chapter_response(
         "image_model_used": chapter.image_model_used,
         "scene": scene,
         "has_previous_scene": bool(chapter.previous_scene),
-        "ai_summary": chapter.ai_summary,
     }

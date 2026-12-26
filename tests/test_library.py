@@ -9,7 +9,8 @@ from living_storyworld.api.chapter_progress import ChapterProgress
 from living_storyworld.api.world_operations import active_world_operations
 from living_storyworld.models import Chapter, Character, Location
 from living_storyworld.palette import mood_palette
-from living_storyworld.pictures import trim_paper
+from living_storyworld.pictures import small_copy, trim_paper
+from living_storyworld.providers.image import ImageGenerationResult
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
 
@@ -33,6 +34,22 @@ def world(stored_world, monkeypatch):
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+def test_a_chapters_people_have_their_full_names(client, world):
+    cfg, state, dirs = load_world("harbor")
+    state.characters = {key: Character(id=key, name=name) for key, name in (("ines", "Captain Ines"), ("bo", "Bo"))}
+    state.chapters[0].characters_in_scene = ["Ines", "Bo", "A gull"]
+    save_world("harbor", cfg, state, dirs)
+    assert client.get("/api/worlds/harbor").json()["chapters"][0]["characters_in_scene"] == ["Captain Ines", "Bo"]
+
+
+def test_reading_a_deleted_world_does_not_bring_its_folder_back(client, world):
+    assert client.delete("/api/worlds/harbor").status_code == 200
+    with pytest.raises(RuntimeError):
+        load_world("harbor")
+    assert not world.exists()
+    assert client.post("/api/worlds", json={"title": "Harbor", "theme": "Boats"}).status_code == 200
 
 
 class TestReading:
@@ -79,6 +96,11 @@ class TestReading:
             (world / "reading.json").write_text(damaged)
             assert client.get("/api/worlds").json()[0]["last_read"] is None
 
+    def test_notes_hidden_in_older_chapters_take_no_time_to_read(self, client, world):
+        (world / "chapters/1.md").write_text(f"# One\n\n<!-- {'note ' * 900} -->\n\n{'word ' * 460}", encoding="utf-8")
+        assert client.get("/api/worlds").json()[0]["resume"]["minutes"] == 2
+        assert client.get("/api/worlds/harbor").json()["chapters"][0]["words"] == 460
+
     def test_worlds_being_written_are_marked(self, client, world):
         assert not client.get("/api/worlds").json()[0]["writing"]
         chapters.active_jobs["job"] = ChapterProgress("harbor", "job")
@@ -93,7 +115,8 @@ class TestPictures:
             ((20, 10, 180, 90), (160, 80)),  # Paper on all sides
             ((20, 10, 200, 100), (200, 100)),  # A corner without
             ((0, 40, 200, 100), (200, 100)),  # A bright sky
-            ((90, 45, 110, 55), (160, 80)),  # More than a tenth stays
+            ((30, 5, 170, 95), (200, 100)),  # Snow that goes on at the left and right
+            ((10, 20, 190, 80), (200, 100)),  # Or above and below
         ],
     )
     def test_blank_paper_around_a_picture_is_cut_off(self, tmp_path, blank, size):
@@ -102,6 +125,28 @@ class TestPictures:
         picture.save(tmp_path / "scene.png")
         trim_paper(tmp_path / "scene.png")
         assert Image.open(tmp_path / "scene.png").size == size
+
+    def test_a_picture_that_is_in_use_only_costs_its_colors_once(self, client, world, monkeypatch):
+        def colors():
+            return client.get("/api/worlds").json()[0]["colors"]
+
+        cfg, state, dirs = load_world("harbor")
+        Image.new("RGB", (1344, 768), "#b03010").save(world / "media/scenes/scene-0002-b.png")
+        state.chapters[1].scene_filename = "scene-0002-b.png"
+        save_world("harbor", cfg, state, dirs)
+        found = {}
+        for name, refused in (("neither", ("0001", "0002")), ("blue", ("0002",)), ("both", ())):
+            with monkeypatch.context() as patched:
+
+                def busy(base, picture, refused=refused):
+                    if picture.name[6:10] in refused:
+                        raise PermissionError("in use")
+                    return small_copy(base, picture)
+
+                patched.setattr("living_storyworld.pictures.small_copy", busy)
+                found[name] = colors()
+        assert found["neither"] == mood_palette("cozy-adventure").to_dict()
+        assert found["both"] == colors() and found["both"] not in (found["neither"], found["blue"])
 
     def test_colors_come_from_the_pictures_or_the_mood(self, client, world):
         from_picture = client.get("/api/worlds/harbor").json()["colors"]
@@ -120,7 +165,8 @@ class TestPictures:
         assert response.headers["content-type"] == "image/jpeg" and "immutable" in response.headers["cache-control"]
         with Image.open(world / "media/small/scene-0001-a.jpg") as small:
             assert small.size == (640, 366)
-        for missing in ("scenes/gone.png", "../world.json", "..%2Fconfig.json", "index.json"):
+        Image.new("RGB", (8, 8)).save(world / "elsewhere.png")
+        for missing in ("scenes/gone.png", "..%2Felsewhere.png", "scenes/..%2F..%2Felsewhere.png", "index.json"):
             assert client.get(f"/api/worlds/harbor/images/small/{missing}").status_code == 404
 
     def test_deleting_a_chapter_deletes_its_small_copy(self, client, world):
@@ -131,9 +177,11 @@ class TestPictures:
         client.delete("/api/worlds/harbor/chapters/1")
         assert not list((world / "media/small").iterdir())
 
-    def test_the_reader_can_go_back_to_the_picture_before(self, client, world, monkeypatch):
-        from living_storyworld.providers.image import ImageGenerationResult
-
+    @pytest.mark.parametrize("scene_filename", ["scene-0001-a.png", None])  # Worlds from before 2.0 have none
+    def test_the_reader_can_go_back_to_the_picture_before(self, client, world, monkeypatch, scene_filename):
+        cfg, state, dirs = load_world("harbor")
+        state.chapters[0].scene_filename, state.chapters[0].image_model_used = scene_filename, "old model"
+        save_world("harbor", cfg, state, dirs)
         new = world / "media/scenes/revisions/x/scene-0001-b.png"
         result = ImageGenerationResult(new, "comfyui", "workflow", 0.0)
         monkeypatch.setattr("living_storyworld.api.images.illustrate", lambda *args: result)
@@ -142,8 +190,10 @@ class TestPictures:
         drawn = client.post("/api/worlds/harbor/images", json={"chapter": 1, "prompt": "Harbor"}).json()["scene"]
         assert drawn.endswith("revisions/x/scene-0001-b.png")
         assert client.get("/api/worlds/harbor").json()["chapters"][0]["has_previous_scene"]
-        assert client.put(previous).json()["scene"].endswith("scenes/scene-0001-a.png")
-        assert client.put(previous).json()["scene"] == drawn
+        for scene, model in (("/worlds/harbor/media/scenes/scene-0001-a.png", "old model"), (drawn, "workflow")):
+            assert client.put(previous).json()["scene"] == scene
+            chapter = client.get("/api/worlds/harbor").json()["chapters"][0]
+            assert (chapter["scene"], chapter["image_model_used"]) == (scene, model)
 
 
 class TestSearch:
@@ -180,6 +230,32 @@ class TestSearch:
         assert len(hit["passage"]) < 140 and hit["passage"][0] != " "
 
     def test_names_come_before_passages(self, search):
+        assert [hit["kind"] for hit in search("bryn")] == ["person", "text"]
+
+    def test_searches_the_text_as_the_reader_shows_it(self, search, world):
+        text = "<!-- Bryn is a spy -->\n# The Mat\n\nShe *never* said it\u2019s hers.\n\n---\n\n**Nobody** asked."
+        (world / "chapters/2.md").write_text(text, encoding="utf-8")
+        for query, passage in (
+            ("she never said", "She never said it\u2019s hers. Nobody asked."),
+            ("it's hers", "She never said it\u2019s hers. Nobody asked."),
+            ("spy", None),
+            ("the mat", None),
+            ("---", None),
+        ):
+            assert [hit["passage"] for hit in search(query)] == ([passage] if passage else []), query
+
+    def test_a_person_comes_with_the_first_chapter_they_are_in(self, search):
+        assert search("vell")[0]["chapter"] is None
+        cfg, state, dirs = load_world("harbor")
+        state.chapters[1].characters_in_scene = ["Bryn"]
+        save_world("harbor", cfg, state, dirs)
+        assert search("vell")[0]["chapter"] == 2
+
+    def test_skips_what_cannot_be_read(self, search, world):
+        (world / "chapters/1.md").unlink()
+        broken = world.parent / "broken"
+        broken.mkdir()
+        (broken / "config.json").write_text("{")
         assert [hit["kind"] for hit in search("bryn")] == ["person", "text"]
 
     def test_finds_nothing(self, search):

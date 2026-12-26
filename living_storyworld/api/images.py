@@ -59,6 +59,7 @@ async def use_previous_image(
         if chapter is None or not chapter.previous_scene:
             raise HTTPException(status_code=404, detail="This chapter has no earlier picture.")
         chapter.scene_filename, chapter.previous_scene = chapter.previous_scene, chapter.scene_filename
+        chapter.image_model_used, chapter.previous_image_model = chapter.previous_image_model, chapter.image_model_used
         save_world(slug, cfg, state, dirs)
     return {"scene": f"/worlds/{slug}/media/scenes/{chapter.scene_filename}", "chapter": chapter_num}
 
@@ -123,7 +124,7 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
         if ch.number == chapter_num:
             replaced = scene_file(dirs["base"], slug, ch)
             ch.previous_scene = replaced.relative_to(dirs["base"] / "media" / "scenes").as_posix() if replaced else None
-            ch.image_model_used = result.model
+            ch.previous_image_model, ch.image_model_used = ch.image_model_used, result.model
             ch.scene_filename = scene_filename
     save_world(slug, cfg, state, dirs)
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 from typing import List, Optional
 
@@ -9,10 +10,11 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from ..generator import find_chapter_scene_path, model_providers, serialize_chapter_response
+from ..memory import people_of
 from ..pictures import world_palette
 from ..reading import load_reading, minutes, resume, save_reading, words_in
 from ..settings import load_user_settings
-from ..storage import WORLDS_DIR, get_current_world, set_current_world
+from ..storage import WORLDS_DIR, forget_current_world, when_free
 from ..world import init_world, load_world
 from .chapters import active_jobs
 from .dependencies import get_validated_world_slug
@@ -84,9 +86,7 @@ class WorldResponse(BaseModel):
     maturity_level: str
     preset: str
     enable_choices: bool
-    tick: int
     chapter_count: int
-    is_current: bool
     cover: Optional[str] = None
     colors: dict
     last_read: Optional[str] = None
@@ -98,7 +98,7 @@ class WorldResponse(BaseModel):
     world_instructions: Optional[str] = None
 
 
-def _summarize(slug: str, current: Optional[str]) -> WorldResponse:
+def _summarize(slug: str) -> WorldResponse:
     cfg, state, dirs = load_world(slug)
     scenes = (find_chapter_scene_path(dirs["base"], slug, chapter) for chapter in reversed(state.chapters))
     reading = load_reading(dirs["base"])
@@ -109,9 +109,7 @@ def _summarize(slug: str, current: Optional[str]) -> WorldResponse:
         here = Resume(chapter=chapter.number, title=chapter.title, minutes=minutes(words * (1 - place[1])))
     return WorldResponse(
         **{name: value for name, value in cfg.to_dict().items() if name in WorldResponse.model_fields},
-        tick=state.tick,
         chapter_count=len(state.chapters),
-        is_current=slug == current,
         cover=next(filter(None, scenes), None),
         colors=world_palette(dirs["base"], cfg, state).to_dict(),
         last_read=reading.at if reading else None,
@@ -122,11 +120,10 @@ def _summarize(slug: str, current: Optional[str]) -> WorldResponse:
 
 
 def _summarize_all() -> list[WorldResponse]:
-    current = get_current_world()
     worlds = []
     for folder in WORLDS_DIR.glob("*/"):
         try:
-            worlds.append(_summarize(folder.name, current))
+            worlds.append(_summarize(folder.name))
         except Exception:
             logger.warning("Skipped %s, which can't be read", folder.name, exc_info=True)
     # The world read last comes first.
@@ -192,7 +189,7 @@ async def create_world(request: WorldCreateRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
-    return _summarize(slug, slug)
+    return _summarize(slug)
 
 
 @router.get("/{slug}", response_model=dict)
@@ -207,6 +204,7 @@ def _describe(slug: str) -> dict:
     chapters = [
         {
             **serialize_chapter_response(slug, chapter, scene=find_chapter_scene_path(dirs["base"], slug, chapter)),
+            "characters_in_scene": [person.name for person in people_of(chapter, state)],
             "words": words_in(dirs["base"], chapter.filename),
         }
         for chapter in state.chapters
@@ -230,7 +228,6 @@ def _describe(slug: str) -> dict:
             "world_instructions": getattr(cfg, "world_instructions", None),
         },
         "state": {
-            "tick": state.tick,
             "next_chapter": state.next_chapter,
             "characters": {
                 key: character.to_dict() for key, character in state.characters.items()
@@ -242,7 +239,6 @@ def _describe(slug: str) -> dict:
         "chapters": chapters,
         "colors": world_palette(dirs["base"], cfg, state).to_dict(),
         "reading": {"chapter": place[0], "place": place[1]} if place else None,
-        "is_current": slug == get_current_world(),
     }
 
 
@@ -256,14 +252,6 @@ def set_reading(request: ReadingRequest, world_info: tuple[str, Path] = Depends(
     """Remember where the reader is."""
     _, state, dirs = load_world(world_info[0])
     save_reading(dirs["base"], state, request.chapter, request.place)
-
-
-@router.put("/{slug}/current")
-async def set_current(world_info: tuple[str, Path] = Depends(get_validated_world_slug)):
-    """Set the current world"""
-    slug, world_path = world_info
-    set_current_world(slug)
-    return {"message": f"Current world set to {slug}"}
 
 
 @router.put("/{slug}")
@@ -334,15 +322,7 @@ async def delete_world(
     slug, world_path = world_info
     check_world_idle(slug)
 
-    import shutil
+    await run_in_threadpool(when_free, lambda: shutil.rmtree(world_path))
 
-    shutil.rmtree(world_path)
-
-    # If this was the current world, unset it
-    if get_current_world() == slug:
-        from ..storage import CURRENT_FILE
-
-        if CURRENT_FILE.exists():
-            CURRENT_FILE.unlink()
-
+    forget_current_world(slug)
     return {"message": f"World {slug} deleted"}

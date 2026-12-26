@@ -22,7 +22,7 @@ from .generator import (
 )
 from .image import delete_unused_portraits, illustrate
 from .memory import keep_appearances
-from .models import Chapter, ChapterNotes, WorldState
+from .models import ChapterNotes, WorldState
 from .narration import delete_unused_narration
 from .prompts import Revision, target_words
 from .settings import load_user_settings
@@ -70,6 +70,7 @@ async def run_chapter_job(
         settings = await in_thread(load_user_settings)
 
         replaced, latest, revision = None, state, None
+        previous = state.chapters[-1] if state.chapters else None
         if chapter_num is not None:
             replaced = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
             if replaced is None:
@@ -96,9 +97,15 @@ async def run_chapter_job(
             if request.change:
                 current = await in_thread(read_text, dirs["base"] / "chapters" / replaced.filename)
                 revision = Revision(current, request.change)
-        elif state.chapters:
-            previous = state.chapters[-1]
-            _choose(previous, request.choice_id, request.own_choice)
+        elif request.after is not None and request.after != (previous.number if previous else 0):
+            written = previous and previous.number > request.after
+            reason = f"{request.after + 1} is already written" if written else f"{request.after} is no longer there"
+            await queue.put({"stage": "error", "error": f"Chapter {reason}."})
+            return
+        elif previous:
+            previous.own_choice = request.own_choice or None
+            offered = {choice.id for choice in previous.choices}
+            previous.selected_choice_id = request.choice_id if request.choice_id in offered else None
             if cfg.enable_choices and previous.choices and not previous.chosen:
                 await queue.put(
                     {
@@ -149,7 +156,7 @@ async def run_chapter_job(
         if cfg.enable_choices and not notes.choices:
             missing.append("choices")
         if missing:
-            warnings.append(f"The chapter is saved, but it has no {' or '.join(missing)}. {reason}".strip())
+            warnings.append(f"Chapter {number} is saved, but it has no {' or '.join(missing)}. {reason}".strip())
 
         # Publish a new file, then atomically switch world.json to it. The previous version
         # remains readable if saving fails, and the reader can go back to it after success.
@@ -168,11 +175,11 @@ async def run_chapter_job(
         await in_thread(save_world, slug, cfg, state, dirs)
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
-            subject = "the illustration"
+            subject = "the picture"
 
             def on_portrait(name: Optional[str]) -> None:
                 nonlocal subject
-                subject = name or "the illustration"
+                subject = name or "the picture"
 
             def drawing_progress(seconds: int) -> dict:
                 return {"stage": "image", "percent": 92, "message": f"Drawing {subject}... {seconds}s"}
@@ -201,7 +208,7 @@ async def run_chapter_job(
             except Exception as exc:
                 logger.exception("Illustration failed for %s", job_id)
                 reason = describe_error(exc, "Something went wrong while drawing it.")
-                warnings.append(f"The chapter is saved, but its illustration failed. {reason}")
+                warnings.append(f"Chapter {number} is saved, but its picture failed. {reason}")
         if replaced:
             await in_thread(delete_unused_portraits, dirs["base"], state)
             await in_thread(delete_unused_narration, dirs["base"], state)
@@ -222,13 +229,6 @@ async def run_chapter_job(
                 "job_id": job_id,
             }
         )
-
-
-def _choose(chapter: Chapter, choice_id: Optional[str], own_choice: Optional[str]) -> None:
-    if own_choice:
-        chapter.own_choice, chapter.selected_choice_id = own_choice, None
-    elif choice_id in {choice.id for choice in chapter.choices}:
-        chapter.own_choice, chapter.selected_choice_id = None, choice_id
 
 
 def _model_call(function, *args, **kwargs) -> asyncio.Future:

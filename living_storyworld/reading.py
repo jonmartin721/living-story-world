@@ -8,8 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from .chapter_text import paragraphs
 from .models import WorldState
-from .storage import read_json, write_json
+from .storage import read_json, read_text, write_json
 
 WORDS_PER_MINUTE = 230
 # From here on, a chapter counts as read.
@@ -52,9 +53,10 @@ def save_reading(base_dir: Path, state: WorldState, chapter: int, place: float) 
 
 def words_in(base_dir: Path, filename: str) -> int:
     try:
-        return len((base_dir / "chapters" / filename).read_text("utf-8").split())
+        text = read_text(base_dir / "chapters" / filename)
     except (OSError, UnicodeDecodeError):
         return 0
+    return sum(len(paragraph.split()) for paragraph in paragraphs(text))
 
 
 def minutes(words: float) -> int:

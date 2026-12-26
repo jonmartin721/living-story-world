@@ -1,8 +1,9 @@
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from living_storyworld.storage import read_json, slugify, validate_slug, write_json
+from living_storyworld.storage import read_json, read_text, slugify, validate_slug, world_dirs, write_json
 
 
 class TestSlugify:
@@ -119,6 +120,32 @@ def test_atomic_save_retains_previous_json_on_replace_failure(tmp_path):
             write_json(path, {"chapter": 2})
     assert read_json(path) == {"chapter": 1}
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_waits_for_a_file_that_is_open_elsewhere(tmp_path):
+    path = tmp_path / "world.json"
+    refusals = [PermissionError("in use")] * 3
+    with patch("living_storyworld.storage.time.sleep") as sleep:
+        with patch("living_storyworld.storage.os.replace", side_effect=[*refusals, None]) as busy:
+            write_json(path, {"chapter": 1})
+        assert busy.call_count == 4 and sleep.call_count == 3
+        write_json(path, {"chapter": 2})
+        with patch.object(Path, "read_text", autospec=True, side_effect=[*refusals, '{"chapter": 2}']):
+            assert read_json(path) == {"chapter": 2}
+        with patch("living_storyworld.storage.os.replace", side_effect=PermissionError("read only")):
+            with pytest.raises(PermissionError):
+                write_json(path, {"chapter": 3})
+    assert read_text(path) == '{\n  "chapter": 2\n}'
+
+
+def test_a_name_is_free_again_when_only_empty_folders_are_left(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    (tmp_path / "harbor" / "media" / "items").mkdir(parents=True)
+    dirs = world_dirs("harbor", create_new=True)
+    assert dirs["chapters"].is_dir()
+    write_json(dirs["base"] / "config.json", {})
+    with pytest.raises(FileExistsError):
+        world_dirs("harbor", create_new=True)
 
 
 def test_atomic_save_retains_previous_json_on_serialization_failure(tmp_path):

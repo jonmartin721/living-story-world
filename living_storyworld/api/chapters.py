@@ -19,7 +19,7 @@ from ..memory import keep_appearances
 from ..models import Chapter, WorldState
 from ..narration import delete_unused_narration
 from ..pictures import delete_small_copies
-from ..storage import WORLDS_DIR, validate_slug
+from ..storage import WORLDS_DIR, delete_file, validate_slug
 from ..versions import use_version
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
@@ -45,6 +45,9 @@ class ChapterOptions(BaseModel):
 
 
 class ChapterGenerateRequest(ChapterOptions):
+    after: Optional[int] = Field(
+        default=None, ge=0, description="The chapter it follows, 0 for none. Anything but the latest one is refused"
+    )
     choice_id: Optional[str] = Field(default=None, description="ID of the choice made at the end of the previous chapter")
     own_choice: Optional[str] = Field(default=None, max_length=2000, description="What happens next, instead of a choice")
 
@@ -317,12 +320,12 @@ async def _delete_chapter(slug: str, chapter_num: int):
 
 def _delete_chapter_assets(base_dir: Path, chapter: Chapter) -> None:
     for version in (chapter, *(other.chapter for other in chapter.other_versions)):
-        (base_dir / "chapters" / version.filename).unlink(missing_ok=True)
+        delete_file(base_dir / "chapters" / version.filename)
 
     # Most images are in revisions/<id>/, one folder per generated image.
     delete_small_copies(base_dir, f"scene-{chapter.number:04d}-*")
     scenes_dir = base_dir / "media" / "scenes"
     for scene_file in list(scenes_dir.rglob(f"scene-{chapter.number:04d}-*.png")):
-        scene_file.unlink()
-        if scene_file.parent.parent.name == "revisions":
+        delete_file(scene_file)
+        if scene_file.parent.parent.name == "revisions" and not scene_file.exists():
             scene_file.parent.rmdir()

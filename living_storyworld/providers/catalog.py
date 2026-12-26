@@ -116,13 +116,13 @@ OLD_TEXT_DEFAULTS = {
 
 IMAGE_PROVIDERS: dict[str, dict[str, Any]] = {
     "none": dict(
-        name="No illustrations",
+        name="No pictures",
         url="",
         models=[
             model(
                 "",
                 "Text only",
-                "No image service, account, or charge. Illustrations can be enabled later.",
+                "No image service, account, or charge. Pictures can be turned on later.",
             ),
         ],
     ),

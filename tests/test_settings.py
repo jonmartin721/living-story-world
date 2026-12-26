@@ -1,5 +1,7 @@
 """Tests for settings management."""
 import json
+import os
+from unittest.mock import patch
 
 import pytest
 
@@ -162,6 +164,17 @@ class TestSaveUserSettings:
 
         loaded_data = json.loads(config_path.read_text())
         assert loaded_data["text_provider"] == "new"
+
+    def test_a_failed_save_keeps_the_settings_from_before(self, tmp_path, monkeypatch):
+        config_path = tmp_path / "config.json"
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        save_user_settings(UserSettings(default_preset="noir-mystery"))
+        with patch("living_storyworld.storage.os.replace", side_effect=OSError("disk full")):
+            with pytest.raises(OSError):
+                save_user_settings(UserSettings())
+        assert load_user_settings().default_preset == "noir-mystery"
+        if os.name == "posix":
+            assert config_path.stat().st_mode & 0o777 == 0o600
 
     def test_save_creates_directory(self, tmp_path, monkeypatch):
         """Test saving creates parent directory if needed."""

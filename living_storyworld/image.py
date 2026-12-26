@@ -19,7 +19,7 @@ from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
 from .settings import get_api_key_for_provider, load_user_settings
-from .storage import write_json
+from .storage import delete_file, write_json
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ MAX_REFERENCES = 4
 
 BELOW_THE_WAIST = re.compile(
     r"\b(trousers|pants|jeans|slacks|leggings|tights|breeches|shorts|skirt|kilt|socks|stockings"
-    r"|boots?|shoes?|sandals|sneakers|trainers|slippers|heels)\b",
+    r"|boots?|shoes?|sandals|sneakers|trainers|slippers|heels)\b(?!-)",
     re.IGNORECASE,
 )
 
@@ -80,14 +80,19 @@ def _portrait_path(base_dir: Path, name: str) -> Path:
 
 def _looks_above_the_waist(looks: str) -> str:
     """Leave out trousers and shoes, which make a model draw all of a person and not only their face."""
-    parts = []
-    for part in re.split(r",\s*(?:and\s+)?|\s+and\s+", looks):
-        while BELOW_THE_WAIST.search(part):
-            before = re.match(r"(.*)\b(?:wearing|in|with)\b", part)
-            part = before[1] if before else ""
-        if part.strip():
-            parts.append(part.strip())
-    return ", ".join(parts) or looks
+    # Every other piece is what joins the ones around it.
+    first, *rest = re.split(r"(,\s*(?:and\s+)?|\s+and\s+)", looks)
+    kept, cut = "", False
+    for joint, part in [("", first), *zip(rest[::2], rest[1::2])]:
+        above = part
+        while BELOW_THE_WAIST.search(above):
+            before = re.match(r"(.*)\s(?:wearing|in|with|over|under|tucked into)\s", above)
+            above = before[1] if before else ""
+        if above:
+            kept += (", " if cut and kept else joint if kept else "") + above
+            cut = False
+        cut = cut or above != part
+    return kept or looks
 
 
 def draw_portrait(
@@ -107,22 +112,18 @@ def draw_portrait(
 
 
 def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
-    # People who are only in another version of a chapter keep their portraits.
-    everyone = {
-        person_id: person
-        for chapter in state.chapters
-        for version in chapter.other_versions
-        for person_id, person in WorldState.from_dict(version.after).characters.items()
+    # Someone may look different in another version of a chapter, or only be in that one.
+    versions = [version for chapter in state.chapters for version in chapter.other_versions]
+    used = {
+        name
+        for world in (state, *(WorldState.from_dict(version.after) for version in versions))
+        for person in world.characters.values()
+        for name in (person.portrait, person.previous_portrait)
     }
-    people = {**everyone, **state.characters}.values()
-    used = {name for person in people for name in (person.portrait, person.previous_portrait)}
     for path in (base_dir / "media" / "portraits").glob("*.png"):
         if path.name not in used:
             delete_small_copies(base_dir, path.stem)
-            try:
-                path.unlink()
-            except OSError:
-                logger.debug("%s is in use, so it stays until the next time", path.name)
+            delete_file(path)
 
 
 def illustrate(

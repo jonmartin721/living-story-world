@@ -10,6 +10,7 @@ from typing import Optional
 from dotenv import load_dotenv
 
 from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS
+from .storage import read_text, write_json
 
 # Load environment variables from .env file if present
 load_dotenv()
@@ -71,7 +72,7 @@ def load_user_settings() -> UserSettings:
     """
     try:
         if CONFIG_PATH.exists():
-            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(read_text(CONFIG_PATH))
             # Filter out unknown fields to support forward compatibility
             valid_fields = {f.name for f in UserSettings.__dataclass_fields__.values()}
             filtered_data = {k: v for k, v in data.items() if k in valid_fields}
@@ -98,24 +99,9 @@ def _up_to_date(s: UserSettings) -> UserSettings:
 def save_user_settings(s: UserSettings) -> None:
     """Save user settings to config file.
 
-    SECURITY WARNING: API keys stored in plain text. Attempts to set
-    file permissions to 0o600 (user read/write only) but logs warning if fails.
+    API keys are stored in plain text. On macOS and Linux only the user can read the file.
     """
-    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-
-    try:
-        # Using 0o600 for security but this doesn't work great on Windows
-        # TODO: investigate better cross-platform solution
-        if not CONFIG_PATH.exists():
-            CONFIG_PATH.touch(mode=0o600)
-        CONFIG_PATH.chmod(0o600)
-    except Exception as e:
-        logging.warning(
-            f"Failed to set restrictive permissions (0o600) on {CONFIG_PATH}: {e}. "
-            "API keys may be readable by other users on this system!"
-        )
-
-    CONFIG_PATH.write_text(json.dumps(asdict(s), indent=2), encoding="utf-8")
+    write_json(CONFIG_PATH, asdict(s))
 
 
 def get_api_key_for_provider(
