@@ -4,10 +4,11 @@ import os
 from typing import Optional
 
 import requests
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field, field_validator
 
-from ..exceptions import LivingStoryworldError
+from ..exceptions import LivingStoryworldError, describe_error
+from ..narration import read_sample
 from ..providers.catalog import (
     IMAGE_PROVIDERS,
     REVIEWED_ON,
@@ -392,6 +393,14 @@ def check_speech(request: LocalConnectionRequest) -> SpeechServer:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LivingStoryworldError as exc:
         raise HTTPException(status_code=400, detail=f"{exc.user_message}.") from exc
+
+
+@router.get("/speech/sample", response_class=Response)
+def get_voice_sample(voice: str = Query("", max_length=200)) -> Response:
+    try:
+        return Response(read_sample(load_user_settings(), voice), media_type="audio/mpeg")
+    except LivingStoryworldError as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
 
 
 class LocalServersResponse(BaseModel):

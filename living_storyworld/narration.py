@@ -24,6 +24,8 @@ ABBREVIATIONS = ("mr", "mrs", "ms", "dr", "st", "prof", "capt", "lt", "sgt", "re
 WORD = re.compile(r"\w+(?:['\u2019-]\w+)*")
 SENTENCE_END = re.compile(r"""[.!?\u2026]+["'\u201d\u2019)\]]*\s+(?=[^a-z\s])""")
 
+SAMPLE = '"The kettle is still warm," she said. Somebody had been here, and not long ago.'
+
 # A speech server reads one text at a time.
 _speaking = Lock()
 
@@ -109,6 +111,12 @@ def choose_voice(settings: UserSettings) -> str:
         return settings.speech_voice
     voices = SpeechProvider(settings.speech_base_url, timeout=8).read_server().voices
     return voices[0].id if voices else ""
+
+
+def read_sample(settings: UserSettings, voice: str) -> bytes:
+    """A short recording in one voice."""
+    with _speaking:
+        return SpeechProvider(settings.speech_base_url).speak(SAMPLE, voice or choose_voice(settings)).audio
 
 
 def narration_dir(base_dir: Path, filename: str) -> Path:
