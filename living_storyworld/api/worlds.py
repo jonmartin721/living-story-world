@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ..generator import find_chapter_scene_path, model_providers, serialize_chapter_response
 from ..pictures import world_palette
-from ..reading import load_reading, minutes, save_reading, words_in
+from ..reading import load_reading, minutes, resume, save_reading, words_in
 from ..settings import load_user_settings
 from ..storage import WORLDS_DIR, get_current_world, set_current_world
 from ..world import init_world, load_world
@@ -102,14 +102,11 @@ def _summarize(slug: str, current: Optional[str]) -> WorldResponse:
     cfg, state, dirs = load_world(slug)
     scenes = (find_chapter_scene_path(dirs["base"], slug, chapter) for chapter in reversed(state.chapters))
     reading = load_reading(dirs["base"])
-    resume = None
-    if state.chapters:
-        # After the end of the latest chapter, there is only its choice left to make.
-        opened = reading and next((chapter for chapter in state.chapters if chapter.number == reading.chapter), None)
-        chapter = opened or state.chapters[0]
-        left = 1 - reading.place if reading and opened else 1
+    here = None
+    if place := resume(dirs["base"], state):
+        chapter = next(chapter for chapter in state.chapters if chapter.number == place[0])
         words = words_in(dirs["base"], chapter.filename)
-        resume = Resume(chapter=chapter.number, title=chapter.title, minutes=minutes(words * left))
+        here = Resume(chapter=chapter.number, title=chapter.title, minutes=minutes(words * (1 - place[1])))
     return WorldResponse(
         **{name: value for name, value in cfg.to_dict().items() if name in WorldResponse.model_fields},
         tick=state.tick,
@@ -118,7 +115,7 @@ def _summarize(slug: str, current: Optional[str]) -> WorldResponse:
         cover=next(filter(None, scenes), None),
         colors=world_palette(dirs["base"], cfg, state).to_dict(),
         last_read=reading.at if reading else None,
-        resume=resume,
+        resume=here,
         new_chapter=bool(reading and state.chapters and state.chapters[-1].number > reading.latest),
         writing=active_world_operations.get(slug) in active_jobs,
     )
@@ -206,7 +203,7 @@ async def get_world(world_info: tuple[str, Path] = Depends(get_validated_world_s
 
 def _describe(slug: str) -> dict:
     cfg, state, dirs = load_world(slug)
-    reading = load_reading(dirs["base"])
+    place = resume(dirs["base"], state)
     chapters = [
         {
             **serialize_chapter_response(slug, chapter, scene=find_chapter_scene_path(dirs["base"], slug, chapter)),
@@ -244,7 +241,7 @@ def _describe(slug: str) -> dict:
         },
         "chapters": chapters,
         "colors": world_palette(dirs["base"], cfg, state).to_dict(),
-        "reading": {"chapter": reading.chapter, "place": reading.place} if reading else None,
+        "reading": {"chapter": place[0], "place": place[1]} if place else None,
         "is_current": slug == get_current_world(),
     }
 

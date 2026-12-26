@@ -7,7 +7,7 @@ from PIL import Image
 from living_storyworld.api import chapters
 from living_storyworld.api.chapter_progress import ChapterProgress
 from living_storyworld.api.world_operations import active_world_operations
-from living_storyworld.models import Chapter
+from living_storyworld.models import Chapter, Character, Location
 from living_storyworld.palette import mood_palette
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
@@ -44,6 +44,14 @@ class TestReading:
         assert client.put("/api/worlds/harbor/reading", json={"chapter": 2, "place": 0.5}).status_code == 204
         assert listed()["resume"] == {"chapter": 2, "title": "Two", "minutes": 3}
         assert client.get("/api/worlds/harbor").json()["reading"] == {"chapter": 2, "place": 0.5}
+
+    def test_a_finished_chapter_leads_to_the_next_one(self, client, world):
+        for place, resume in (
+            ((1, 0.98), {"chapter": 2, "title": "Two", "minutes": 5}),
+            ((2, 1), {"chapter": 2, "title": "Two", "minutes": 0}),
+        ):
+            client.put("/api/worlds/harbor/reading", json={"chapter": place[0], "place": place[1]})
+            assert client.get("/api/worlds").json()[0]["resume"] == resume
 
     def test_a_chapter_written_meanwhile_is_new(self, client, world):
         client.put("/api/worlds/harbor/reading", json={"chapter": 2, "place": 1})
@@ -119,3 +127,43 @@ class TestPictures:
         assert client.get("/api/worlds/harbor").json()["chapters"][0]["has_previous_scene"]
         assert client.put(previous).json()["scene"].endswith("scenes/scene-0001-a.png")
         assert client.put(previous).json()["scene"] == drawn
+
+
+class TestSearch:
+    @pytest.fixture
+    def search(self, client, world):
+        cfg, state, dirs = load_world("harbor")
+        state.characters["bryn"] = Character(id="bryn", name="Bryn Vell", portrait="b.png")
+        state.locations["pier"] = Location(id="pier", name="The Pier")
+        save_world("harbor", cfg, state, dirs)
+        text = "# Two\n\n" + "Rain fell on the roof. " * 10 + "Bryn found the\nbrass key under the mat. " + "It was cold. " * 10
+        (world / "chapters/2.md").write_text(text, encoding="utf-8")
+
+        def found(query):
+            return client.get("/api/search", params={"q": query}).json()
+
+        return found
+
+    def test_finds_every_kind_of_thing_by_name(self, search):
+        scene = "/worlds/harbor/media/scenes/scene-0001-a.png"
+        for query, kind, name, picture in (
+            ("HARB", "world", "Harbor", scene),
+            ("one", "chapter", "One", scene),
+            ("vell", "person", "Bryn Vell", "/worlds/harbor/media/portraits/b.png"),
+            ("pier", "place", "The Pier", None),
+        ):
+            hit = search(query)[0]
+            assert (hit["kind"], hit["name"], hit["picture"]) == (kind, name, picture)
+            assert (hit["slug"], hit["world"]) == ("harbor", "Harbor")
+
+    def test_finds_passages_with_the_words_around_them(self, search):
+        (hit,) = search("the brass  KEY")
+        assert (hit["kind"], hit["chapter"], hit["name"]) == ("text", 2, "Two")
+        assert "Bryn found the brass key under the mat." in hit["passage"]
+        assert len(hit["passage"]) < 140 and hit["passage"][0] != " "
+
+    def test_names_come_before_passages(self, search):
+        assert [hit["kind"] for hit in search("bryn")] == ["person", "text"]
+
+    def test_finds_nothing(self, search):
+        assert search("dragon") == [] and search("  ") == []

@@ -1,6 +1,8 @@
 """Tests for settings management."""
 import json
 
+import pytest
+
 from living_storyworld.settings import (
     UserSettings,
     get_api_key_for_provider,
@@ -117,6 +119,13 @@ class TestLoadUserSettings:
         assert (settings.text_provider, settings.default_text_model) == ("ollama", "")
         assert (settings.image_provider, settings.default_image_model) == ("none", "")
         assert settings.default_preset == "noir-mystery"
+
+    @pytest.mark.parametrize("saved, now", [("Georgia", "literata"), ("sans-serif", "figtree"), ("georgia", "georgia")])
+    def test_fonts_from_before_the_new_look(self, tmp_path, monkeypatch, saved, now):
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps({"reader_font_family": saved}))
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        assert load_user_settings().reader_font_family == now
 
 
 class TestSaveUserSettings:

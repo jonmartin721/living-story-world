@@ -24,6 +24,9 @@ def _config_dir() -> Path:
 CONFIG_PATH = _config_dir() / "config.json"
 
 
+READER_FONTS = {"literata", "georgia", "figtree"}
+
+
 @dataclass
 class UserSettings:
     text_provider: str = "ollama"
@@ -56,8 +59,9 @@ class UserSettings:
     default_maturity_level: str = "general"
 
     # Reader preferences
-    reader_font_family: str = "Georgia"  # serif, sans-serif, or Georgia
+    reader_font_family: str = "literata"  # literata, georgia or figtree
     reader_font_size: str = "medium"  # small, medium, large, xl
+    reader_colors: str = "pictures"  # pictures, dark or light
 
 
 def load_user_settings() -> UserSettings:
@@ -71,7 +75,7 @@ def load_user_settings() -> UserSettings:
             # Filter out unknown fields to support forward compatibility
             valid_fields = {f.name for f in UserSettings.__dataclass_fields__.values()}
             filtered_data = {k: v for k, v in data.items() if k in valid_fields}
-            return _without_removed_services(UserSettings(**filtered_data))
+            return _up_to_date(UserSettings(**filtered_data))
     except json.JSONDecodeError as e:
         logging.warning(f"Failed to parse settings file {CONFIG_PATH}: {e}")
     except Exception as e:
@@ -80,12 +84,14 @@ def load_user_settings() -> UserSettings:
     return UserSettings()
 
 
-def _without_removed_services(s: UserSettings) -> UserSettings:
-    """Go back to the defaults if the file names a service the app no longer has."""
+def _up_to_date(s: UserSettings) -> UserSettings:
+    """Go back to the defaults if the file names a service or a font the app no longer has."""
     if s.text_provider not in TEXT_PROVIDERS:
         s.text_provider, s.default_text_model = UserSettings.text_provider, ""
     if s.image_provider not in IMAGE_PROVIDERS:
         s.image_provider, s.default_image_model = UserSettings.image_provider, ""
+    if s.reader_font_family not in READER_FONTS:
+        s.reader_font_family = "figtree" if s.reader_font_family == "sans-serif" else UserSettings.reader_font_family
     return s
 
 

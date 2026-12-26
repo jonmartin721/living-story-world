@@ -18,7 +18,7 @@ from ..providers.discovery import SERVERS, find_servers, is_comfyui
 from ..providers.local import LocalServer, validate_local_url
 from ..providers.local_image import find_klein, missing_klein, validate_workflow
 from ..providers.speech import SpeechProvider, SpeechServer
-from ..settings import UserSettings, load_user_settings, save_user_settings
+from ..settings import READER_FONTS, UserSettings, load_user_settings, save_user_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -139,6 +139,7 @@ class SettingsResponse(BaseModel):
     # Reader preferences
     reader_font_family: str
     reader_font_size: str
+    reader_colors: str
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -172,6 +173,7 @@ class SettingsUpdateRequest(BaseModel):
     # Reader preferences
     reader_font_family: Optional[str] = Field(None, max_length=50)
     reader_font_size: Optional[str] = Field(None, max_length=20)
+    reader_colors: Optional[str] = Field(None, max_length=20)
 
     @field_validator("local_context_tokens")
     @classmethod
@@ -211,6 +213,7 @@ async def get_settings():
         default_image_model=settings.default_image_model,
         reader_font_family=settings.reader_font_family,
         reader_font_size=settings.reader_font_size,
+        reader_colors=settings.reader_colors,
     )
 
 
@@ -272,8 +275,9 @@ async def update_settings(request: SettingsUpdateRequest):
             setattr(request, f"default_{kind}_model", default_model(selected, kind))
     for field, allowed in (
         ("local_reasoning_effort", {"default", "none", "low", "medium", "high"}),
-        ("reader_font_family", {"Georgia", "serif", "sans-serif", "monospace"}),
+        ("reader_font_family", READER_FONTS),
         ("reader_font_size", {"small", "medium", "large", "xl"}),
+        ("reader_colors", {"pictures", "dark", "light"}),
     ):
         value = getattr(request, field)
         if value is not None and value not in allowed:
@@ -333,6 +337,9 @@ async def update_settings(request: SettingsUpdateRequest):
 
     if request.reader_font_size is not None:
         settings.reader_font_size = request.reader_font_size
+
+    if request.reader_colors is not None:
+        settings.reader_colors = request.reader_colors
 
     save_user_settings(settings)
 

@@ -12,6 +12,8 @@ from .models import WorldState
 from .storage import read_json, write_json
 
 WORDS_PER_MINUTE = 230
+# From here on, a chapter counts as read.
+FINISHED = 0.97
 
 
 @dataclass
@@ -27,6 +29,19 @@ def load_reading(base_dir: Path) -> Optional[Reading]:
         return Reading(**read_json(base_dir / "reading.json"))
     except TypeError:
         return None
+
+
+def resume(base_dir: Path, state: WorldState) -> Optional[tuple[int, float]]:
+    """The chapter to continue with and the place in it."""
+    if not state.chapters:
+        return None
+    numbers = [chapter.number for chapter in state.chapters]
+    reading = load_reading(base_dir)
+    if reading is None or reading.chapter not in numbers:
+        return numbers[0], 0.0
+    if reading.place >= FINISHED and reading.chapter != numbers[-1]:
+        return numbers[numbers.index(reading.chapter) + 1], 0.0
+    return reading.chapter, reading.place
 
 
 def save_reading(base_dir: Path, state: WorldState, chapter: int, place: float) -> None:
