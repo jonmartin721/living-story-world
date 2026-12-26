@@ -118,6 +118,29 @@ class TestIllustrate:
         assert not service.requests[-1]["references"] and "image 1" not in service.requests[-1]["prompt"]
 
 
+@pytest.mark.parametrize(
+    "looks, drawn",
+    [
+        (
+            "a boy of thirteen with light brown hair, wearing a faded blue shirt, dark trousers, and canvas shoes",
+            "a boy of thirteen with light brown hair, wearing a faded blue shirt",
+        ),
+        (
+            "a tall man with a lined face, and worn brown work trousers and a dark green jacket",
+            "a tall man with a lined face, a dark green jacket",
+        ),
+        ("a man in his forties in dark trousers", "a man in his forties"),
+        ("a woman with a scar, dark trousers with a pen in the pocket", "a woman with a scar"),
+        ("Boots, skirt", "Boots, skirt"),
+    ],
+)
+def test_portraits_leave_out_clothes_below_the_waist(tmp_path, service, looks, drawn):
+    bryn = Character(id="bryn", name="Bryn", looks=looks)
+    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    assert f"filling the frame. {drawn}, facing the viewer." in service.requests[0]["prompt"]
+    assert bryn.looks == looks
+
+
 def test_only_the_last_two_portraits_stay_on_disk(tmp_path, service):
     state = WorldState(characters=people("Bryn"))
     bryn = state.characters["bryn"]

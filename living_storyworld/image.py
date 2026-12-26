@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import tempfile
 import threading
@@ -24,6 +25,12 @@ logger = logging.getLogger(__name__)
 
 # FLUX.2 klein takes no more pictures than this.
 MAX_REFERENCES = 4
+
+BELOW_THE_WAIST = re.compile(
+    r"\b(trousers|pants|jeans|slacks|leggings|tights|breeches|shorts|skirt|kilt|socks|stockings"
+    r"|boots?|shoes?|sandals|sneakers|trainers|slippers|heels)\b",
+    re.IGNORECASE,
+)
 
 
 def _provider(settings) -> ImageProvider:
@@ -71,12 +78,24 @@ def _portrait_path(base_dir: Path, name: str) -> Path:
     return base_dir / "media" / "portraits" / name
 
 
+def _looks_above_the_waist(looks: str) -> str:
+    """Leave out trousers and shoes, which make a model draw all of a person and not only their face."""
+    parts = []
+    for part in re.split(r",\s*(?:and\s+)?|\s+and\s+", looks):
+        while BELOW_THE_WAIST.search(part):
+            before = re.match(r"(.*)\b(?:wearing|in|with)\b", part)
+            part = before[1] if before else ""
+        if part.strip():
+            parts.append(part.strip())
+    return ", ".join(parts) or looks
+
+
 def draw_portrait(
     base_dir: Path, image_model: str, style_pack: str, person: Character, stop: Optional[threading.Event] = None
 ) -> None:
     """Draw a person from their looks and make it their portrait."""
     style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
-    looks = (person.looks or "").strip().rstrip(".")
+    looks = _looks_above_the_waist((person.looks or "").strip().rstrip("."))
     prompt = (
         f"{style} Close-up portrait, head and shoulders filling the frame. {looks}, facing the viewer. "
         "Plain light background."
