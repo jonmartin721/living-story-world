@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The desktop app remembers the chapter length and whether to draw pictures after you close it
 - Picking a choice in a tab that's out of date no longer continues from the wrong chapter
 - On Windows, saving no longer fails when another program has the file open for a moment
+- The log no longer shows an error when the app looks for a server and there isn't one
 
 ## [2.2.0] - 2026-12-26
 

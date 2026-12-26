@@ -529,6 +529,12 @@ def test_servers_on_their_usual_ports_are_found(model_server, pages, usual_ports
     }
 
 
+def test_finding_no_server_is_not_an_error(usual_ports, caplog):
+    usual_ports()
+    assert discovery.find_servers(UserSettings(**OFF)) == ([], [], [])
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
+
+
 def test_a_server_is_listed_once_and_under_the_saved_address(model_server, usual_ports):
     port = int(model_server[0].split(":")[2].removesuffix("/v1"))
     usual_ports(local=(port,))

@@ -110,6 +110,7 @@ jobs:
         shell: bash
         run: |
           mkdir smoke && cd smoke
+          trap 'cat app.log' EXIT
           START=""
           if [ "${{ matrix.platform }}" = linux ]; then START="xvfb-run -a"; fi
           PYTHONUNBUFFERED=1 $START "../dist/${{ matrix.asset_name }}" > app.log 2>&1 &
@@ -118,7 +119,6 @@ jobs:
             sleep 1
           done
           sleep 10
-          cat app.log
           curl -fs http://127.0.0.1:8001/ | grep -q "Living Storyworld"
           curl -fs http://127.0.0.1:8001/api/settings > /dev/null
           # A cover needs the title font.
