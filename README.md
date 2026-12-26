@@ -120,7 +120,11 @@ The app never switches to a hosted service by itself. If you choose one, your st
 
 ## Quick start
 
-**1. Start a model server.** If you don't have one, install [Ollama](https://ollama.com/download) and download a model that fits your graphics card. Larger models are better at keeping names and plots straight.
+**1. Start a model server.** If you don't have one, install [Ollama](https://ollama.com/download) and download a model that fits your graphics card. The model matters more for the writing than anything else here. With 24 GB of video memory, try [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5:30b), which wrote the best chapters in testing and has an Apache 2.0 license:
+
+```bash
+ollama pull muse-glimmer-1.5
+```
 
 **2. Start the app.** Download it for [Windows](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-windows-x64.exe), [macOS](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-macos-arm64) (Apple silicon) or [Linux](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-linux-x64), put it in its own folder and start it there. Your worlds are saved next to it.
 
@@ -175,7 +179,7 @@ The app then opens in your browser at `http://localhost:8001`.
 
 </details>
 
-**3. Choose your model.** In **Settings**, click **Use** next to your server, choose a model and save.
+**3. Choose your model.** In **Settings**, click **Use** next to your server, choose a model and save. For Muse Glimmer, also set **Reasoning** to **Low**, or it takes about four times as long.
 
 <p align="center">
   <picture>

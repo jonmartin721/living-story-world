@@ -16,7 +16,7 @@ You write these, and every chapter gets them:
 - **Memory:** world lore, background and key facts
 - **Author's note:** style guidance, placed after the story so far
 - **World instructions:** rules for this world only
-- **Story type:** guidance for the genre
+- **Story type:** what kind of things happen in this genre
 
 The app adds as much of the story as fits the model's context size, in this order:
 
@@ -29,7 +29,11 @@ The search for related chapters and passages runs on your computer and doesn't n
 
 ## Writing a chapter
 
-Every chapter takes two requests. The first asks for prose only, so the model can concentrate on the story and the reader can follow along. The second reads the finished chapter and takes notes as JSON:
+Every chapter takes three requests:
+
+1. **A plan.** Five lines the reader doesn't see: what the main character wants, who is in the way, what happens, what the reader learns and what changes. Without it, models tend to hint at events instead of letting them happen
+2. **The chapter.** Prose only, so the model can concentrate on the story and the reader can follow along. The instructions include a short sample passage, because models follow an example better than a list of rules
+3. **The notes.** The model reads the finished chapter and fills in this JSON:
 
 ```json
 {

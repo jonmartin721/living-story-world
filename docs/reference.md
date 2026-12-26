@@ -14,7 +14,7 @@
 
 **Context size** is how much text the model can read at once. The app uses it to decide how much of the story to send. **Automatic** follows what the server reports, up to 32,768 tokens, and uses 8,192 for Ollama and for servers that don't report a size. You can choose more if your video memory allows it. Below 8,192 tokens the model forgets earlier parts of the story, and Settings warns you about it.
 
-**Reasoning** is off by default because chapters are written faster without it. Choose **Use server default** if your server doesn't support that setting.
+**Reasoning** is off by default because chapters are written faster without it. Some models think anyway, and Muse Glimmer 1.5 is one of them. Choose **Low** for it: in testing with llama.cpp, a chapter and its notes took about 25 seconds instead of 107. Choose **Use server default** if your server doesn't support that setting.
 
 **Other computers and ports** work too. Choose **Local OpenAI-compatible server** and enter the address, such as `http://192.168.1.20:1234/v1`.
 
@@ -53,20 +53,20 @@ Worlds use the model chosen in Settings. To give one world its own model, open *
 
 ## Story types
 
-- `cozy-adventure` - Character-driven stories with gentle stakes (think Stardew Valley)
-- `epic-fantasy` - High fantasy with kingdoms, magic, and large-scale conflicts
-- `solarpunk-explorer` - Hopeful eco-futurism and community building
-- `whimsical-fairy-tale` - Modern fairy tales with charm and moral elements
-- `noir-mystery` - Urban crime stories with cynical detectives
-- `gothic-horror` - Atmospheric horror with family secrets and dread
-- `cosmic-horror` - Existential stories about incomprehensible forces (Lovecraftian)
-- `cyberpunk-noir` - Near-future tech noir with corporate intrigue
-- `slice-of-life` - Everyday moments and character relationships
-- `historical-intrigue` - Period stories with political maneuvering
-- `post-apocalyptic` - Survival and rebuilding after societal collapse
-- `space-opera` - Grand interstellar adventures
+- `cozy-adventure` - Small dangers, good company and something to eat
+- `noir-mystery` - Someone is lying, someone needs money
+- `epic-fantasy` - Kings, armies and old magic, seen from the ground
+- `solarpunk-explorer` - People who build, repair and argue about it
+- `gothic-horror` - An old house, a family and what one of them knows
+- `space-opera` - Crews, debts and politics among the stars
+- `slice-of-life` - Work, friends, family and what they don't say
+- `cosmic-horror` - Sensible people measure something that can't be true
+- `cyberpunk-noir` - Rented lives, worn tech and a job that pays too well
+- `whimsical-fairy-tale` - Odd rules, talking animals and binding promises
+- `post-apocalyptic` - Life goes on, years after everything fell apart
+- `historical-intrigue` - Letters, debts and marriages decide who has power
 
-Each one changes the model's temperature and its writing instructions.
+Each one tells the model what kind of things happen in the story.
 
 ## Command line
 
@@ -118,7 +118,7 @@ Some basic protections are in place:
 
 - Only one change per world runs at a time, and only within one running app. Don't run two copies, or the command line and the app, on the same world
 - Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
-- Chapter length is a target. In testing, a 31B local model wrote about 1.6 times the chosen length and a 4B one about three quarters of it
+- Chapter length is a target. In testing, Muse Glimmer 1.5 30B wrote between 0.8 and 1.4 times the chosen length
 - ComfyUI and AI Horde pictures time out after five minutes
 - The narrator reads everyone in the same voice
 - There's no overview of the choices you could have made
