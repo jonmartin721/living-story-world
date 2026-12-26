@@ -1970,3 +1970,58 @@ body:has(main.listening) .toast-shelf {
     animation-duration: 4s;
   }
 }
+
+.export {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 32px;
+  align-items: start;
+}
+.export__cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px var(--scrim);
+}
+.export__formats {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.export__formats legend {
+  font-size: 0.875rem;
+  font-weight: 500;
+  padding: 0;
+  margin-bottom: 12px;
+}
+.export__formats label {
+  grid-template-columns: 17px 1fr;
+  align-items: center;
+  cursor: pointer;
+}
+.export__formats input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+}
+.export .button {
+  justify-self: start;
+  text-decoration: none;
+}
+@media (max-width: 520px) {
+  .export {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .export__cover {
+    width: 150px;
+    margin-inline: auto;
+  }
+  .export .button {
+    justify-self: stretch;
+  }
+}
