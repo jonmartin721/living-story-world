@@ -23,6 +23,14 @@ it("finds sentences across formatting and line breaks", () => {
   );
 });
 
+it("finds words with straight or curly quotes", () => {
+  const body = document.createElement("div");
+  body.innerHTML = "<p>\u201cI don\u2019t know,\u201d she said.</p>";
+  expect(findPassage(body, "\"I don't know")?.toString()).toBe(
+    "\u201cI don\u2019t know",
+  );
+});
+
 it("finds words in upper or lower case and across formatting", () => {
   const body = document.createElement("div");
   body.innerHTML = "<p>The tin <em>of\nBiscuits</em> was open.</p>";

@@ -67,6 +67,16 @@ it("marks the words in what it found", async () => {
   );
 });
 
+it("marks words with curly quotes", async () => {
+  vi.mocked(api.search).mockResolvedValue([hit("The Miller\u2019s Wife")]);
+  show();
+  type("miller's");
+  expect(await screen.findByText("Miller\u2019s")).toHaveProperty(
+    "tagName",
+    "MARK",
+  );
+});
+
 it("doesn't let a slow answer replace a newer one", async () => {
   vi.useFakeTimers();
   try {

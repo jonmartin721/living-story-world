@@ -1,3 +1,5 @@
+import { findWords } from "../search/findWords";
+
 /** The text on the page, with the place of each of its characters. */
 function readPage(body: Node) {
   let text = "";
@@ -35,11 +37,11 @@ export function findSentences(body: Node, sentences: string[]) {
   });
 }
 
-/** Finds the first passage with these words, in upper or lower case. */
+/** Finds the first passage with these words. */
 export function findPassage(body: Node, wanted: string) {
   const { text, rangeOf } = readPage(body);
   const words = wanted.trim().replace(/\s+/g, " ");
-  const start = text.toLowerCase().indexOf(words.toLowerCase());
+  const start = findWords(text, words);
   return words && start >= 0 ? rangeOf(start, words.length) : undefined;
 }
 

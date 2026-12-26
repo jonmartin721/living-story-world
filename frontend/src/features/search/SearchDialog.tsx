@@ -4,6 +4,7 @@ import { api } from "../../api/client";
 import type { SearchHit, WorldSummary } from "../../api/types";
 import { Modal } from "../../components/Dialog";
 import { smallPicture } from "../../shared/pictures";
+import { findWords } from "./findWords";
 
 const icons = {
   world: BookOpen,
@@ -166,7 +167,7 @@ export function SearchDialog({
 
 /** Text with the words that were searched for marked. */
 function Found({ text, words }: { text: string; words: string }) {
-  const start = words ? text.toLowerCase().indexOf(words.toLowerCase()) : -1;
+  const start = words ? findWords(text, words) : -1;
   if (start < 0) return text;
   const end = start + words.length;
   return (
