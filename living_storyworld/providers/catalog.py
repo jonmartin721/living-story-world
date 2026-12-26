@@ -13,7 +13,7 @@ def model(id, name, note, input_price=None, output_price=None):
 
 TEXT_PROVIDERS: dict[str, dict[str, Any]] = {
     "ollama": dict(
-        name="Ollama · local",
+        name="Ollama",
         url="https://docs.ollama.com/quickstart",
         models=[
             model(
@@ -127,7 +127,7 @@ IMAGE_PROVIDERS: dict[str, dict[str, Any]] = {
         ],
     ),
     "comfyui": dict(
-        name="ComfyUI · local",
+        name="ComfyUI",
         billing="local",
         url="https://docs.comfy.org",
         models=[
@@ -157,7 +157,7 @@ IMAGE_PROVIDERS: dict[str, dict[str, Any]] = {
             model(
                 "gpt-image-1-mini",
                 "GPT Image Mini",
-                "Low quality · about $0.006 per landscape image, plus prompt tokens",
+                "Low quality, about $0.006 per landscape image, plus prompt tokens",
             ),
         ],
     ),
