@@ -102,7 +102,7 @@ describe("opening a world", () => {
     await screen.findByText("Text 2 of Harbor.");
     const place = () =>
       (vi.mocked(window.scrollTo).mock.lastCall![0] as ScrollToOptions).top;
-    expect(place()).not.toBe(0);
+    await waitFor(() => expect(place()).not.toBe(0));
     click("link", "Chapter 1");
     await screen.findByText("Text 1 of Harbor.");
     click("link", "Chapter 2");
