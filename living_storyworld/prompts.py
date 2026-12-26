@@ -170,10 +170,10 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
         "with colors and without comparisons, and make up what the chapter does not say. Use the clothes they wear on a normal day. Leave looks empty for people "
         "who are only mentioned. status says where they are and what is true for them when the chapter ends.",
         "locations: each place where a scene happens, with a one-sentence description.",
-        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Only write what the eye can "
-        "see, without comparisons. Use people's names, say what they are doing, and include the light and the "
-        "setting, in words that make sense without the story, such as \"the control room of a spaceship\" for a ship's "
-        "bridge. Their looks are added later. Pick a moment that works without readable writing in it.",
+        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Refer to everyone in the notes by "
+        "name and say what they are doing. Their looks are added later. Include the setting and the light. Only write "
+        "what the eye can see, without comparisons, and be exact about places: \"the control room of a spaceship\", not "
+        "\"the bridge\". Pick a moment that works without readable writing in it.",
     ]
     if cfg.enable_choices:
         fields.append(
