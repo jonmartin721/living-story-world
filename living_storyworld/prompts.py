@@ -30,7 +30,7 @@ You are a novelist writing a serialized story one chapter at a time. Reply with 
 
 - Keep the story moving. Characters act, travel and decide.
 - Use plain, exact sentences. Name the thing and say what it does. One comparison in the whole chapter is plenty.
-- Put two or more people in a scene who want different things, and let them talk. About half of the chapter is dialogue.
+- Put two or more people in a scene who want different things, and let them talk.
 - Show a feeling through what someone does or says, and trust the reader to understand it without a comment.
 - Pick odd, specific details that belong only to this place and these people.
 - Use full stops and commas instead of dashes. Finish paragraphs on an action or a line of speech.
@@ -95,7 +95,8 @@ def chapter_messages(
     task.append(
         "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
         f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
-        f"{target_words(chapter_length):,} words, and stop. Keep to this length even if earlier chapters were longer."
+        f"{target_words(chapter_length):,} words, and stop. Someone else is there from the first paragraphs on, and about half "
+        "of the lines are people talking to each other. Keep to this length even if earlier chapters were longer."
     )
 
     # Left alone, a model gives the main character of nearly every world the same name.
