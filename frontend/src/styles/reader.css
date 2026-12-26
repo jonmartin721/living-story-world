@@ -346,16 +346,22 @@
   right: 24px;
   width: 340px;
   max-height: calc(100dvh - 98px);
-  padding: 8px 12px 14px 20px;
+  padding: 0 12px 14px 20px;
   overflow: auto;
   border-radius: 20px;
-  background: color-mix(in srgb, var(--raised) 96%, transparent);
+  background: var(--raised);
 }
 
 .people header {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin: 0 -12px 0 -20px;
+  padding: 8px 12px 4px 20px;
+  background: var(--raised);
 }
 
 .people h2 {
@@ -685,9 +691,8 @@
     z-index: 21;
     width: auto;
     max-height: 72dvh;
-    padding: 12px 14px 24px 20px;
+    padding-bottom: 24px;
     border-radius: 20px 20px 0 0;
-    background: var(--raised);
     box-shadow: 0 -10px 50px #0007;
   }
 }
