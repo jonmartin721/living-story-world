@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from ..config import STYLE_PACKS
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/generate", tags=["generate"])
@@ -47,21 +49,11 @@ def _generate_random_world() -> dict:
             "post-apocalyptic",
             "historical-intrigue",
         ]
-        style_packs = [
-            "storybook-ink",
-            "watercolor-dream",
-            "pixel-rpg",
-            "comic-book",
-            "noir-sketch",
-            "art-nouveau",
-            "oil-painting",
-            "lowpoly-iso",
-        ]
         maturity_levels = ["general", "teen", "mature", "explicit"]
 
         # Randomly select preset, style, and maturity level
         selected_preset = random.choice(presets)
-        selected_style = random.choice(style_packs)
+        selected_style = random.choice(list(STYLE_PACKS))
         # Weighted random for maturity - favor general/teen
         selected_maturity = random.choices(
             maturity_levels, weights=[50, 35, 12, 3], k=1  # Heavily favor general/teen

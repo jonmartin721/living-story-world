@@ -1,11 +1,15 @@
 export const styles = [
   "storybook-ink",
   "watercolor-dream",
-  "pixel-rpg",
+  "gouache",
+  "oil-painting",
+  "art-nouveau",
+  "linocut",
   "comic-book",
   "noir-sketch",
-  "art-nouveau",
-  "oil-painting",
+  "anime",
+  "cinematic",
+  "pixel-rpg",
   "lowpoly-iso",
 ];
 export const presets = [

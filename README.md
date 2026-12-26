@@ -107,7 +107,7 @@ You can change the latest chapter's choice until you generate the next chapter. 
 
 - **Persistent Memory** - Each new chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now
 - **Multi-Provider Support** - Use Ollama or a local OpenAI-compatible server, or choose a hosted text and image provider in Settings
-- **Visual Styles** - 8 illustration styles from storybook ink to pixel art to oil paintings
+- **Visual Styles** - 12 illustration styles, from storybook ink and oil painting to pixel art and film stills
 - **Genre Presets** - 12 narrative presets tuned for different story types (fantasy, mystery, sci-fi, horror, etc.)
 - **Live Writing** - Read a chapter while it is written and stop it at any point, with status polling to recover from a dropped connection
 - **Choice System** - Choose the next chapter's direction, with changes allowed while it is still the latest chapter

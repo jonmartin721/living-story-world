@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from living_storyworld.config import STYLE_PACKS
 from living_storyworld.exceptions import LivingStoryworldError
 from living_storyworld.image import (
     _append_media_index,
@@ -118,9 +119,8 @@ class TestGenerateSceneImage:
             mock_provider.generate.assert_called_once()
             mock_append.assert_called_once()
 
-            # Verify prompt includes style
-            call_args = mock_provider.generate.call_args
-            assert "storybook-ink" in call_args[1]["prompt"] or "storybook" in str(call_args)
+            prompt = mock_provider.generate.call_args.kwargs["prompt"]
+            assert prompt == f"{STYLE_PACKS['storybook-ink']} A castle"
 
     def test_bypass_cache(self, tmp_path):
         """Test bypassing cache with bypass_cache=True."""

@@ -75,9 +75,7 @@ def generate_scene_result(
         Generated image path and the provider/model that actually produced it.
     """
     style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
-    # Emphasize style by putting it at beginning AND wrapping the prompt
-    # Explicitly prevent text generation - models sometimes render text instead of scenes
-    full_prompt = f"{style} | {prompt}. Style: {style}. IMPORTANT: Generate a visual scene illustration only, no text, no words, no letters, no signs, no writing of any kind."
+    full_prompt = f"{style} {prompt}"
 
     import random
     import time

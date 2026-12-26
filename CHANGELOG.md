@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Context size for local models. It follows the server unless you choose one, and the app warns you when it is too small to remember the story
 - Lore shows where each character is now
 - Characters look the same from one illustration to the next. The app notes their age, build, face and clothes when they first appear and adds them to every picture they are in
+- Gouache, linocut, anime and cinematic illustration styles
 - "Pick for me" when you don't want to choose what happens next
 
 ### Changed
@@ -32,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A failed illustration no longer loses the finished chapter
+- Illustrations no longer come with garbled captions and titles, and each style looks like itself
 - Errors show the cause, such as a rejected key or a model server that isn't running
 - The `--preset` and `--focus` options of the `chapter` command work
 - Other websites can't change your settings while the app is running
