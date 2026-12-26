@@ -10,6 +10,8 @@ import type {
   WorldInput,
   WorldSummary,
 } from "./api/types";
+import { NarrationBar } from "./features/narration/NarrationBar";
+import { Narrator } from "./features/narration/narrator";
 import { ProgressCard } from "./components/ProgressCard";
 import { Workspace } from "./components/Workspace";
 import { Inspector } from "./components/Inspector";
@@ -112,6 +114,10 @@ export function App() {
   const [generationErrors, setGenerationErrors] = useState<
     Record<string, string>
   >({});
+  const [listening, setListening] = useState<{
+    chapter: string;
+    narrator: Narrator;
+  } | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [loadError, setLoadError] = useState("");
   const { toasts, pushToast, dismissToast } = useToastQueue();
@@ -372,6 +378,24 @@ export function App() {
     }
   }
 
+  async function handleVoiceChange(voice: string) {
+    try {
+      await handleReadingChange({ speech_voice: voice });
+      narrator?.changeVoice();
+    } catch (error) {
+      pushToast((error as Error).message, "error");
+    }
+  }
+
+  function handleListen(slug: string, chapterNumber: number) {
+    const next = new Narrator({
+      getParts: async () => (await api.getNarration(slug, chapterNumber)).parts,
+      speak: (part) => api.speak(slug, chapterNumber, part),
+    });
+    setListening({ chapter: readerChapter, narrator: next });
+    void next.open();
+  }
+
   async function handleClearKeys() {
     setBusy(true);
     try {
@@ -547,6 +571,25 @@ export function App() {
         )
       : null;
   const showDraft = !!draft && (followDraft || !selectedChapter);
+  // A rewritten chapter has another file.
+  const readerChapter = showDraft
+    ? "draft"
+    : `${selectedSlug}/${selectedChapter?.filename}`;
+  const narrator =
+    listening?.chapter === readerChapter ? listening.narrator : null;
+  useEffect(() => {
+    if (!narrator) return;
+    return () => {
+      narrator.close();
+      setListening((current) =>
+        current?.narrator === narrator ? null : current,
+      );
+    };
+  }, [narrator]);
+  const away = settingsOpen || libraryOpen || !!editorState;
+  useEffect(() => {
+    if (away) narrator?.pause();
+  }, [away, narrator]);
   const progressTitle = writingElsewhere
     ? `Writing in ${worldTitle(activeJob.slug)}`
     : (activeJob?.label ?? "Writing the next chapter");
@@ -835,7 +878,11 @@ export function App() {
           {worldDetails}
         </aside>
 
-        <main id="story" tabIndex={-1}>
+        <main
+          id="story"
+          tabIndex={-1}
+          className={narrator ? "listening" : undefined}
+        >
           <ChapterReader
             chapter={showDraft ? draft : selectedChapter}
             live={showDraft}
@@ -852,7 +899,27 @@ export function App() {
             }
             choicesDisabled={writing}
             historical={historical && !showDraft}
-            headerActions={showDraft ? undefined : chapterActions}
+            headerActions={
+              showDraft ? undefined : (
+                <>
+                  {selectedChapter && !narrator && (
+                    <button
+                      type="button"
+                      className="listen-button"
+                      onClick={() =>
+                        handleListen(selectedSlug!, selectedChapter.number)
+                      }
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M8 5l11 7-11 7z" />
+                      </svg>
+                      Listen
+                    </button>
+                  )}
+                  {chapterActions}
+                </>
+              )
+            }
             onSelectChoice={(choiceId) => void handleSelectChoice(choiceId)}
             footer={
               <>
@@ -1019,6 +1086,16 @@ export function App() {
               </>
             }
           />
+          {narrator && settings && selectedChapter && (
+            <NarrationBar
+              narrator={narrator}
+              title={selectedChapter.title}
+              settings={settings}
+              onVoice={(voice) => void handleVoiceChange(voice)}
+              onSettings={() => setSettingsOpen(true)}
+              onClose={() => setListening(null)}
+            />
+          )}
         </main>
         <aside className="lore-rail">
           <button

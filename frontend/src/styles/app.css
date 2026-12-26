@@ -1799,3 +1799,174 @@ textarea {
 .running-servers li > :last-child {
   flex-shrink: 0;
 }
+.listen-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 13px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: none;
+  color: var(--accent);
+  font: 500 0.8rem var(--sans);
+}
+.listen-button:hover {
+  background: var(--selected);
+}
+.listen-button svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+main.listening {
+  display: flex;
+  flex-direction: column;
+}
+main.listening .reader {
+  width: 100%;
+}
+main.listening .progress-card,
+body:has(main.listening) .toast-shelf {
+  bottom: 88px;
+}
+.narration {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  margin-top: auto;
+  padding: 0 28px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+.narration__button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text);
+}
+.narration__button:hover {
+  background: var(--selected);
+}
+.narration__button svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+.narration .narration__play {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.narration__play--waiting::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid transparent;
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: narration-wait 1s linear infinite;
+}
+@keyframes narration-wait {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.narration__time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.narration__error {
+  flex: 1;
+  margin: 8px 0;
+  color: var(--danger);
+}
+.narration input[type="range"] {
+  appearance: none;
+  flex: 1;
+  min-width: 40px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  --track: linear-gradient(
+    to right,
+    var(--accent) var(--played),
+    var(--line) var(--played)
+  );
+}
+.narration input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.narration input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--track);
+}
+.narration input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.narration input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.narration select {
+  width: auto;
+  max-width: 130px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: 500 0.85rem var(--sans);
+}
+::highlight(narration) {
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+@media (max-width: 800px) {
+  main.listening {
+    min-height: calc(100vh - 60px);
+  }
+  main.listening ~ .lore-rail {
+    bottom: 88px;
+  }
+  main.listening .progress-card {
+    bottom: 144px;
+  }
+  .narration {
+    gap: 8px;
+    padding: 0 14px;
+  }
+  .narration__wide {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .narration__play--waiting::after {
+    animation-duration: 4s;
+  }
+}

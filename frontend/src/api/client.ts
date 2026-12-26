@@ -3,11 +3,14 @@ import type {
   Character,
   LocalServer,
   LocalServers,
+  NarrationPart,
   ProviderCatalog,
   GenerationRequest,
   RandomWorldResponse,
   SettingsResponse,
   SettingsUpdateRequest,
+  SpeechServer,
+  SpokenPart,
   WorldDetail,
   WorldInput,
   WorldSummary,
@@ -87,6 +90,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ provider, base_url }),
     }),
+  checkSpeech: (base_url: string) =>
+    request<SpeechServer>("/api/settings/speech", {
+      method: "POST",
+      body: JSON.stringify({ provider: "speech", base_url }),
+    }),
   getLocalServers: () => request<LocalServers>("/api/settings/local-servers"),
   updateSettings: (input: SettingsUpdateRequest) =>
     request<{ message: string }>("/api/settings", {
@@ -101,6 +109,15 @@ export const api = {
   getChapterContent: (slug: string, chapterNumber: number) =>
     request<{ content: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/content`,
+    ),
+  getNarration: (slug: string, chapterNumber: number) =>
+    request<{ parts: NarrationPart[] }>(
+      `/api/worlds/${slug}/chapters/${chapterNumber}/narration`,
+    ),
+  speak: (slug: string, chapterNumber: number, part: number) =>
+    request<SpokenPart>(
+      `/api/worlds/${slug}/chapters/${chapterNumber}/narration/${part}`,
+      { method: "POST" },
     ),
   getCurrentChapterJob: (slug: string) =>
     request<ChapterJobStatus | null>(

@@ -14,6 +14,7 @@ vi.mock("../../api/client", () => ({
     getProviders: vi.fn(),
     checkLocalModels: vi.fn(),
     getLocalServers: vi.fn(),
+    checkSpeech: vi.fn(),
   },
 }));
 const settings: SettingsResponse = {
@@ -25,12 +26,18 @@ const settings: SettingsResponse = {
   default_preset: "cozy-adventure",
   reader_font_family: "Georgia",
   reader_font_size: "medium",
+  speech_base_url: "http://127.0.0.1:8880/v1",
+  speech_voice: "",
   has_openai_key: false,
   has_openrouter_key: false,
   has_gemini_key: true,
 };
 beforeEach(() => {
-  vi.mocked(api.getLocalServers).mockResolvedValue({ text: [], comfyui: [] });
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [],
+    comfyui: [],
+    speech: [],
+  });
   vi.mocked(api.getProviders).mockResolvedValue({
     text: {
       gemini: {
@@ -206,6 +213,7 @@ it("switches to a running server and warns about its small context", async () =>
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [llamaCpp],
     comfyui: [],
+    speech: [],
   });
   const onSave = open({
     local_base_url: "http://127.0.0.1:1234/v1",
@@ -250,6 +258,7 @@ it("only mentions missing servers to someone who writes with one", async () => {
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [llamaCpp],
     comfyui: [],
+    speech: [],
   });
   fireEvent.click(screen.getByRole("button", { name: "Look again" }));
   expect(
@@ -283,6 +292,7 @@ it("offers a running ComfyUI for illustrations", async () => {
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [],
     comfyui: ["http://127.0.0.1:8188"],
+    speech: [],
   });
   const onSave = open({ comfyui_base_url: "http://127.0.0.1:8188" });
   fireEvent.click(
@@ -337,6 +347,7 @@ it("stops listing a server that no longer answers", async () => {
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [llamaCpp],
     comfyui: [],
+    speech: [],
   });
   vi.mocked(api.checkLocalModels).mockRejectedValue(new Error("Not answering"));
   open(onLlamaCpp);
@@ -351,6 +362,7 @@ it("ignores a check that finishes after moving to another section", async () => 
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [llamaCpp],
     comfyui: [],
+    speech: [],
   });
   vi.mocked(api.checkLocalModels).mockReturnValue(
     new Promise((resolve) => (answer = resolve)),
@@ -369,6 +381,7 @@ it("warns about the only model of a server even when another name is saved", asy
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [llamaCpp],
     comfyui: [],
+    speech: [],
   });
   open({ ...onLlamaCpp, default_text_model: "last-weeks-model" });
   expect(await screen.findByText(/forgets earlier parts/)).toBeInTheDocument();
@@ -378,6 +391,7 @@ it("sends the model along with a new provider even when its name stays the same"
   vi.mocked(api.getLocalServers).mockResolvedValue({
     text: [{ ...llamaCpp, provider: "ollama", name: "Ollama" }],
     comfyui: [],
+    speech: [],
   });
   const onSave = open({ ...onLlamaCpp, ollama_base_url: llamaCpp.base_url });
   fireEvent.click(await screen.findByRole("button", { name: /Use Ollama/ }));
@@ -387,5 +401,63 @@ it("sends the model along with a new provider even when its name stays the same"
       text_provider: "ollama",
       default_text_model: "story-model",
     }),
+  );
+});
+
+const kokoro = {
+  name: "Kokoro",
+  base_url: "http://127.0.0.1:8880/v1",
+  voices: [
+    { id: "af_heart", name: "Heart", group: "American women" },
+    { id: "bm_george", name: "George", group: "British men" },
+  ],
+};
+
+it("offers the voices of a running speech server", async () => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [],
+    comfyui: [],
+    speech: [kokoro],
+  });
+  const onSave = open({ speech_base_url: kokoro.base_url });
+  const voice = await screen.findByRole("combobox", { name: "Voice" });
+  expect(voice).toHaveValue("af_heart");
+  expect(
+    screen.queryByRole("link", { name: "How to get Kokoro" }),
+  ).not.toBeInTheDocument();
+  fireEvent.change(voice, { target: { value: "bm_george" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({ speech_voice: "bm_george" }),
+  );
+});
+
+it("checks a speech server on another computer", async () => {
+  vi.mocked(api.checkSpeech).mockRejectedValueOnce(new Error("Not answering"));
+  const onSave = open({ speech_base_url: kokoro.base_url });
+  expect(
+    await screen.findByRole("link", { name: "How to get Kokoro" }),
+  ).toBeInTheDocument();
+  const address = screen.getByRole("textbox", {
+    name: "Speech server address",
+  });
+  const check = screen.getByRole("button", { name: "Check speech connection" });
+  fireEvent.change(address, { target: { value: "192.168.1.20:8880" } });
+  fireEvent.click(check);
+  expect(await screen.findByText("Not answering")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("combobox", { name: "Voice" }),
+  ).not.toBeInTheDocument();
+
+  const other = { ...kokoro, base_url: "http://192.168.1.20:8880/v1" };
+  vi.mocked(api.checkSpeech).mockResolvedValueOnce(other);
+  fireEvent.click(check);
+  expect(
+    await screen.findByRole("combobox", { name: "Voice" }),
+  ).toBeInTheDocument();
+  expect(address).toHaveValue(other.base_url);
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({ speech_base_url: other.base_url }),
   );
 });

@@ -104,6 +104,8 @@ export type SettingsResponse = {
   has_gemini_key: boolean;
   has_local_key?: boolean;
   has_horde_key?: boolean;
+  speech_base_url: string;
+  speech_voice: string;
   comfyui_base_url?: string;
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
@@ -128,6 +130,8 @@ export type SettingsUpdateRequest = {
   gemini_api_key?: string;
   local_api_key?: string;
   horde_api_key?: string;
+  speech_base_url?: string;
+  speech_voice?: string;
   comfyui_base_url?: string;
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
@@ -174,7 +178,20 @@ export type LocalServer = {
     loaded: boolean;
   }[];
 };
-export type LocalServers = { text: LocalServer[]; comfyui: string[] };
+export type Voice = { id: string; name: string; group: string };
+export type SpeechServer = { name: string; base_url: string; voices: Voice[] };
+export type LocalServers = {
+  text: LocalServer[];
+  comfyui: string[];
+  speech: SpeechServer[];
+};
+
+export type NarrationPart = { paragraph: number; sentences: string[] };
+export type SpokenPart = {
+  audio: string;
+  /** The second each sentence starts at. Null when the server does not say. */
+  starts: number[] | null;
+};
 
 export type RandomWorldResponse = {
   title: string;

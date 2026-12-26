@@ -1,6 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { App } from "./App";
 import { api } from "./api/client";
+import { FakeAudio } from "./features/narration/fakeAudio";
 import { useEventStream } from "./hooks/useEventStream";
 
 vi.mock("./api/client", () => ({
@@ -15,7 +23,12 @@ vi.mock("./api/client", () => ({
     getCurrentChapterJob: vi.fn().mockResolvedValue(null),
     listWorlds: vi.fn(),
     getSettings: vi.fn(),
-    getLocalServers: vi.fn().mockResolvedValue({ text: [], comfyui: [] }),
+    getLocalServers: vi
+      .fn()
+      .mockResolvedValue({ text: [], comfyui: [], speech: [] }),
+    checkSpeech: vi.fn(),
+    getNarration: vi.fn(),
+    speak: vi.fn(),
     updateSettings: vi.fn(),
     getWorld: vi.fn(),
     getChapterContent: vi.fn(),
@@ -477,4 +490,84 @@ it("blocks other work while a portrait is drawn and reports a failure after Lore
   await act(async () => fail(new Error("ComfyUI is not answering")));
   expect(screen.getByText("ComfyUI is not answering")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled();
+});
+
+describe("listening to a chapter", () => {
+  const speech = {
+    name: "Kokoro",
+    base_url: "http://127.0.0.1:8880/v1",
+    voices: [
+      { id: "af_heart", name: "Heart", group: "American women" },
+      { id: "bm_george", name: "George", group: "British men" },
+    ],
+  };
+  beforeEach(() => {
+    vi.stubGlobal("Audio", FakeAudio);
+    vi.mocked(api.checkSpeech).mockResolvedValue(speech);
+    vi.mocked(api.getNarration).mockResolvedValue({
+      parts: [{ paragraph: 0, sentences: ["Only the Harbor story."] }],
+    });
+    vi.mocked(api.speak).mockResolvedValue({ audio: "1.mp3", starts: [0] });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("plays until another world is opened", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
+    expect(
+      await screen.findByRole("button", { name: "Pause" }),
+    ).toBeInTheDocument();
+    expect(api.speak).toHaveBeenCalledWith("Harbor", 1, 0);
+    expect(
+      screen.queryByRole("button", { name: "Listen" }),
+    ).not.toBeInTheDocument();
+    const audio = FakeAudio.latest;
+    fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
+    expect(audio.paused).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Harbor.*1 chapter/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    expect(audio.paused).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Forest.*1 chapter/ }));
+    expect(
+      await screen.findByRole("button", { name: "Listen" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Narration" }),
+    ).not.toBeInTheDocument();
+    await waitFor(() => expect(audio.src).toBe(""));
+  });
+
+  it("saves another voice and reads on with it", async () => {
+    vi.mocked(api.updateSettings).mockResolvedValue({ message: "Saved" });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Voice" }), {
+      target: { value: "bm_george" },
+    });
+    await waitFor(() => expect(api.speak).toHaveBeenCalledTimes(2));
+    expect(api.updateSettings).toHaveBeenCalledWith({
+      speech_voice: "bm_george",
+    });
+    expect(screen.getByRole("combobox", { name: "Voice" })).toHaveValue(
+      "bm_george",
+    );
+  });
+
+  it("says why it cannot play and leads to Settings", async () => {
+    vi.mocked(api.speak).mockRejectedValue(
+      new Error("No speech server is answering."),
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
+    const bar = await screen.findByRole("region", { name: "Narration" });
+    expect(await within(bar).findByRole("alert")).toHaveTextContent(
+      "No speech server is answering.",
+    );
+    fireEvent.click(within(bar).getByRole("button", { name: "Settings" }));
+    expect(
+      await screen.findByRole("heading", { name: "Settings" }),
+    ).toBeInTheDocument();
+  });
 });
