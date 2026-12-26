@@ -9,6 +9,7 @@ from living_storyworld.api.chapter_progress import ChapterProgress
 from living_storyworld.api.world_operations import active_world_operations
 from living_storyworld.models import Chapter, Character, Location
 from living_storyworld.palette import mood_palette
+from living_storyworld.pictures import trim_paper
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
 
@@ -86,6 +87,22 @@ class TestReading:
 
 
 class TestPictures:
+    @pytest.mark.parametrize(
+        "blank, size",
+        [
+            ((20, 10, 180, 90), (160, 80)),  # Paper on all sides
+            ((20, 10, 200, 100), (200, 100)),  # A corner without
+            ((0, 40, 200, 100), (200, 100)),  # A bright sky
+            ((90, 45, 110, 55), (160, 80)),  # More than a tenth stays
+        ],
+    )
+    def test_blank_paper_around_a_picture_is_cut_off(self, tmp_path, blank, size):
+        picture = Image.new("RGB", (200, 100), (250, 248, 240))
+        picture.paste((40, 60, 90), blank)
+        picture.save(tmp_path / "scene.png")
+        trim_paper(tmp_path / "scene.png")
+        assert Image.open(tmp_path / "scene.png").size == size
+
     def test_colors_come_from_the_pictures_or_the_mood(self, client, world):
         from_picture = client.get("/api/worlds/harbor").json()["colors"]
         assert from_picture == client.get("/api/worlds").json()[0]["colors"]

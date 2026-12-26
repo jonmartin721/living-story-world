@@ -19,6 +19,34 @@ from .storage import write_bytes
 logger = logging.getLogger(__name__)
 
 SMALL = 640
+# Paper is at least this bright, from 0 to 255.
+PAPER = 210
+
+
+def trim_paper(picture: Path) -> None:
+    """Cut off the blank paper that some art styles leave around a picture."""
+    with Image.open(picture) as opened:
+        image = opened.convert("RGB")
+    gray = image.convert("L")
+    width, height = gray.size
+    sides = ((0, 0, width, 1), (0, height - 1, width, height), (0, 0, 1, height), (width - 1, 0, width, height))
+    border = sorted(b"".join(gray.crop(side).tobytes() for side in sides))
+    paper = border[len(border) // 2]
+    if paper < PAPER:
+        return
+    blank = gray.point([255 if abs(level - paper) < 20 else 0 for level in range(256)])
+
+    def margin(line: bytes) -> int:
+        """Up to where more than half of each row or column is blank, but no more than a tenth."""
+        most = len(line) // 10
+        return next((index for index, share in enumerate(line[:most]) if share < 128), most)
+
+    columns = blank.resize((width, 1), Image.Resampling.BOX).tobytes()
+    rows = blank.resize((1, height), Image.Resampling.BOX).tobytes()
+    left, right, top, bottom = margin(columns), margin(columns[::-1]), margin(rows), margin(rows[::-1])
+    # A bright sky or a white floor only touches some of the sides.
+    if min(left, right, top, bottom) > 0:
+        image.crop((left, top, width - right, height - bottom)).save(picture)
 
 
 def small_copy(base_dir: Path, picture: Path) -> Path:

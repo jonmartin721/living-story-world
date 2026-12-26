@@ -14,7 +14,7 @@ from .config import SCENE_FRAMING, STYLE_PACKS
 from .exceptions import GenerationStopped, handle_api_error
 from .memory import people_in, with_looks
 from .models import Character, WorldState
-from .pictures import delete_small_copies
+from .pictures import delete_small_copies, trim_paper
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
@@ -169,6 +169,10 @@ def illustrate(
         [_portrait_path(base_dir, person.portrait or "") for person in pictured],
         stop,
     )
+    try:
+        trim_paper(out)
+    except (OSError, ValueError, SyntaxError) as exc:
+        logger.warning("Kept the edges of %s: %s", out.name, exc)
     _append_media_index(
         base_dir,
         {
