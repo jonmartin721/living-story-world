@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api/client";
 import type {
   ChapterOptions,
@@ -24,7 +24,7 @@ import { ExportDialog } from "./features/worlds/ExportDialog";
 import { WorldEditor } from "./features/worlds/WorldEditor";
 import { useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
-import { go, goBack, useRoute } from "./hooks/useRoute";
+import { go, goBack, topOfPage, useRoute } from "./hooks/useRoute";
 import { useToastQueue } from "./hooks/useToastQueue";
 import { useWorld } from "./hooks/useWorld";
 import { applyColors } from "./shared/colors";
@@ -38,6 +38,15 @@ const usualOptions: ChapterOptions = {
 
 /** Something other than a chapter that is being made for a world. */
 type Task = { slug: string; label: string; person?: string };
+
+/** Gives a page the focus when what had it is gone. */
+function focusHeading() {
+  if (document.activeElement !== document.body) return;
+  const heading = document.querySelector("h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
 
 export function App() {
   const route = useRoute();
@@ -55,7 +64,10 @@ export function App() {
         (value) => !!value && typeof value === "object" && "no_images" in value,
       ) ?? usualOptions,
   );
-  const [task, setTask] = useState<Task | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const task = tasks.find((item) => item.slug === slug);
+  // Whether a chapter from before this page was opened has been looked for.
+  const [looked, setLooked] = useState(false);
   const [people, setPeople] = useState<{ wanted?: string } | null>(null);
   const [searching, setSearching] = useState(false);
   const [exporting, setExporting] = useState<WorldDetail | null>(null);
@@ -89,6 +101,7 @@ export function App() {
 
   const writer = useWriter({
     options,
+    waiting: !looked || !!tasks.length,
     onSaved: async (saved, chapter) => {
       if (saved === slug) await reload(chapter);
       await loadWorlds().catch(fail);
@@ -108,18 +121,35 @@ export function App() {
         },
       });
     },
+    onFailed: async (failed) => {
+      // The chapter may have been written somewhere else.
+      if (failed === slug) await reload(number);
+    },
   });
-  const { current } = writer;
+  const { current, failure } = writer;
+  const outdated =
+    failure?.request?.kind === "next" &&
+    world?.config.slug === failure.slug &&
+    world.state.next_chapter !== failure.request.number;
 
   // A chapter may be on its way from before this page was opened.
-  const found = worlds?.find((item) => item.writing)?.slug;
   useEffect(() => {
-    if (found && !current) writer.attach(found).catch(fail);
+    if (!worlds) return;
+    const writing = worlds.filter((item) => item.writing);
+    const found = writing.find((item) => item.slug === slug) ?? writing[0];
+    if (!found || current) {
+      setLooked(true);
+      return;
+    }
+    void writer
+      .attach(found.slug)
+      .catch(fail)
+      .finally(() => setLooked(true));
   }, [worlds]);
 
   // Follow a new chapter from the end of the one before it, or from the start of the world.
   const begun =
-    current && !current.saved && "kind" in current && current.kind
+    current?.request && !current.saved
       ? `${current.slug}/${current.number}`
       : "";
   useEffect(() => {
@@ -133,30 +163,57 @@ export function App() {
 
   // Without a chapter that is there, go on where reading stopped or to the latest one.
   const draft = world && draftOf(world, writer);
-  const missing =
+  const live = !!draft && draft.number === number;
+  const unknown =
     route.page === "read" &&
     !!world &&
-    !(number !== undefined && draft?.number === number) &&
+    !live &&
     !world.chapters.some((item) => item.number === number);
+  const missing = unknown && looked;
   useEffect(() => {
     if (!missing || !slug) return;
     const last = world.chapters[world.chapters.length - 1];
     const chapter =
-      number === undefined ? world.reading?.chapter : last?.number;
+      number === undefined
+        ? (world.reading?.chapter ?? draft?.number)
+        : last?.number;
     if (number !== undefined) setEndOf(chapter);
     if (chapter !== number)
       go({ page: "read", slug, chapter }, { replace: true });
-  }, [missing]);
+  }, [missing, draft?.number]);
   useEffect(() => {
     if (endOf !== undefined && number !== endOf && !missing)
       setEndOf(undefined);
   }, [number]);
 
+  // Leaves room at the end of the page for what the dock covers.
+  const dock = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const observer = new ResizeObserver(([{ contentRect }]) =>
+      document.documentElement.style.setProperty(
+        "--dock",
+        `${contentRect.height}px`,
+      ),
+    );
+    observer.observe(dock.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  // The reader looks after its own place.
+  useLayoutEffect(() => {
+    if (route.page !== "read")
+      window.scrollTo({ top: topOfPage(), behavior: "instant" });
+  }, [route.page]);
+  useEffect(focusHeading, [route.page, slug, number, !!world]);
+  useEffect(() => {
+    if (live) focusHeading();
+  }, [live]);
+
   const chapter = world?.chapters.find((item) => item.number === number);
   const narration = useNarration(
-    route.page !== "read" || !world || missing
+    route.page !== "read" || !world || unknown
       ? null
-      : draft?.number === number
+      : live
         ? "draft"
         : `${slug}/${chapter?.filename}`,
   );
@@ -209,7 +266,7 @@ export function App() {
 
   /** Resolves to whether it worked. */
   const perform = async (work: Task, run: () => Promise<unknown>) => {
-    setTask(work);
+    setTasks((all) => [...all, work]);
     try {
       await run();
       return true;
@@ -217,7 +274,7 @@ export function App() {
       fail(error);
       return false;
     } finally {
-      setTask(null);
+      setTasks((all) => all.filter((item) => item !== work));
     }
   };
   const changePerson = (
@@ -227,15 +284,16 @@ export function App() {
   ) =>
     perform({ slug: slug!, label, person }, async () => {
       const changed = await run();
-      setWorld(
-        (open) =>
-          open && {
-            ...open,
-            state: {
-              ...open.state,
-              characters: { ...open.state.characters, [changed.id]: changed },
-            },
-          },
+      setWorld((open) =>
+        open && open.config.slug === slug
+          ? {
+              ...open,
+              state: {
+                ...open.state,
+                characters: { ...open.state.characters, [changed.id]: changed },
+              },
+            }
+          : open,
       );
     });
   const changeChapter = (
@@ -270,13 +328,21 @@ export function App() {
 
   const openHit = (hit: SearchHit, wanted: string) => {
     setSearching(false);
-    if (hit.kind === "person" || hit.kind === "place")
-      setPeople({ wanted: hit.name });
+    const { kind, name } = hit;
+    let chapter = hit.chapter ?? undefined;
+    if (kind === "person" || kind === "place") {
+      setPeople({ wanted: name });
+      // The page stays where it is, unless they only appear later.
+      const here = hit.slug === slug ? number : undefined;
+      const reading =
+        here ?? worlds?.find((item) => item.slug === hit.slug)?.resume?.chapter;
+      if (!chapter || (reading && reading >= chapter)) chapter = here;
+    }
     go({
       page: "read",
       slug: hit.slug,
-      chapter: hit.chapter ?? undefined,
-      find: hit.kind === "text" ? wanted : undefined,
+      chapter,
+      find: kind === "text" ? wanted : undefined,
     });
   };
   const openExport = async (wanted: string) => {
@@ -340,7 +406,12 @@ export function App() {
             await loadWorlds();
             go({ page: "read", slug: created.slug }, { replace: true });
             if (write)
-              writer.start({ kind: "next", slug: created.slug, number: 1 });
+              writer.start({
+                kind: "next",
+                slug: created.slug,
+                number: 1,
+                after: 0,
+              });
           }}
           onClose={goBack}
         />
@@ -370,13 +441,15 @@ export function App() {
           settings={settings}
           onSubmit={async (input) => {
             await api.updateWorld(slug!, input);
-            await loadWorlds();
+            await Promise.all([loadWorlds(), reload()]);
             goBack();
           }}
           onClose={goBack}
         />
       );
-    if (missing && (number !== undefined || world.reading)) return null;
+    // It is about to open another chapter.
+    if (unknown && (number !== undefined || world.reading || draft || !looked))
+      return null;
     return (
       <Reader
         key={slug}
@@ -389,8 +462,8 @@ export function App() {
         settings={settings}
         writer={writer}
         options={options}
-        busy={task?.slug === slug}
-        drawing={task?.slug === slug && task?.label ? task?.person : undefined}
+        busy={!!task}
+        drawing={task?.label ? task.person : undefined}
         people={people}
         listening={listening}
         actions={actions}
@@ -411,12 +484,17 @@ export function App() {
   return (
     <>
       {page()}
-      <div className="dock">
+      <p className="visually-hidden" role="status">
+        {current && !writer.saved && "Writing the chapter"}
+        {writer.saved && "The chapter is ready"}
+      </p>
+      <div ref={dock} className="dock">
         <WritingBar
           writer={writer}
           titleOf={titleOf}
           shown={route.page === "read" ? { slug: slug!, number } : undefined}
-          drawing={task?.label}
+          outdated={outdated}
+          drawing={task?.label ? task : tasks.find(({ label }) => label)}
           onError={(message) => pushToast(message, { tone: "error" })}
         />
         {narrator && settings && chapter && route.page === "read" && (

@@ -27,7 +27,8 @@ export function ServiceFields({
   settings: SettingsResponse;
   /** The day the prices were looked up. */
   reviewedOn: string;
-  onChange: (provider: string, model: string) => void;
+  /** Resolves to whether it could be saved. */
+  onChange: (provider: string, model: string) => Promise<boolean>;
   onSave: SaveSettings;
 }) {
   const id = useId();
@@ -47,7 +48,7 @@ export function ServiceFields({
           onChange={(event) => {
             setOther(false);
             const next = event.target.value;
-            onChange(next, options[next].models[0]?.id ?? "");
+            void onChange(next, options[next].models[0]?.id ?? "");
           }}
         >
           {!service && <option value={provider}>{provider || "Choose"}</option>}
@@ -76,7 +77,7 @@ export function ServiceFields({
             onChange={(event) => {
               const next = event.target.value;
               setOther(next === "other");
-              if (next !== "other") onChange(provider, next);
+              if (next !== "other") void onChange(provider, next);
             }}
           >
             {service.models.map((item) => (

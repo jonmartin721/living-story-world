@@ -36,9 +36,16 @@ let askBeforeLeaving: ((leave: () => void) => void) | null = null;
 const listeners = new Set<() => void>();
 
 const publish = () => listeners.forEach((listener) => listener());
-/** How many pages of the app are behind this one. */
-const depth = () =>
-  (window.history.state as { depth?: number } | null)?.depth ?? 0;
+type Entry = {
+  /** How many pages of the app are behind this one. */
+  depth?: number;
+  /** How far it was scrolled when another page was opened from it. */
+  top?: number;
+};
+const entry = () => (window.history.state ?? {}) as Entry;
+const depth = () => entry().depth ?? 0;
+/** Where to show the page: at the top, or where it was before going back to it. */
+export const topOfPage = () => entry().top ?? 0;
 
 /** ask is called instead of leaving the page. It gets what leaving would have done. */
 export function holdPage(ask: ((leave: () => void) => void) | null) {
@@ -65,7 +72,10 @@ export function go(route: Route, { replace = false } = {}) {
   }
   current = address;
   if (replace) window.history.replaceState({ depth: depth() }, "", address);
-  else window.history.pushState({ depth: depth() + 1 }, "", address);
+  else {
+    window.history.replaceState({ ...entry(), top: window.scrollY }, "");
+    window.history.pushState({ depth: depth() + 1 }, "", address);
+  }
   publish();
 }
 

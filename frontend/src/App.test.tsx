@@ -130,6 +130,52 @@ describe("opening a world", () => {
     expect(await screen.findByText("Text 1 of Harbor.")).toBeInTheDocument();
   });
 
+  it("leaves selecting text with the arrow keys to the browser", async () => {
+    await open("Harbor");
+    fireEvent.keyDown(document.body, { key: "ArrowRight", shiftKey: true });
+    expect(window.location.hash).toBe("#/worlds/Harbor/1");
+  });
+
+  it("opens other pages at the top", async () => {
+    await open("Harbor");
+    vi.mocked(window.scrollTo).mockClear();
+    click("link", "Library");
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveFocus();
+    expect(window.scrollTo).toHaveBeenCalledWith(
+      expect.objectContaining({ top: 0 }),
+    );
+  });
+
+  it("goes back to the same place in the library", async () => {
+    render(<App />);
+    const link = await screen.findByRole("link", { name: "Forest" });
+    const scrolled = vi.spyOn(window, "scrollY", "get").mockReturnValue(700);
+    fireEvent.click(link);
+    scrolled.mockRestore();
+    await screen.findByText("Text 1 of Forest.");
+    act(() => window.history.back());
+    await screen.findByRole("heading", { name: "Harbor", level: 1 });
+    expect(window.scrollTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ top: 700 }),
+    );
+  });
+
+  it("ignores the late answer for a world that was left", async () => {
+    let answer = () => {};
+    vi.mocked(api.getWorld).mockImplementation((slug) =>
+      slug === "Harbor"
+        ? new Promise((resolve) => (answer = () => resolve(details.Harbor)))
+        : Promise.resolve(details[slug]),
+    );
+    go({ page: "read", slug: "Harbor" });
+    render(<App />);
+    await waitFor(() => expect(api.getWorld).toHaveBeenCalled());
+    act(() => go({ page: "read", slug: "Forest" }));
+    await screen.findByText("Text 1 of Forest.");
+    await act(async () => answer());
+    expect(screen.getByText("Text 1 of Forest.")).toBeInTheDocument();
+  });
+
   it("leaves the arrow keys to a field", async () => {
     await open("Harbor", 2);
     fireEvent.keyDown(
@@ -149,7 +195,7 @@ describe("opening a world", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenCalledWith(
         "Harbor",
-        expect.objectContaining({ choice_id: undefined }),
+        expect.objectContaining({ after: 0, choice_id: undefined }),
       ),
     );
   });
@@ -248,6 +294,15 @@ describe("writing", () => {
   };
   const finish = (next: ChapterSummary & { warning?: string }) =>
     act(async () => FakeStream.latest.emit("complete", next));
+  /** A chapter from before the page was opened. */
+  const running = (number: number, stage: "text" | "image") => ({
+    job_id: "earlier",
+    status: "running" as const,
+    progress: { stage, percent: 20, message: "80 words", number },
+    text: "",
+    chapter: null,
+    error: null,
+  });
   const start = async () => {
     details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
     await open("Harbor", 2);
@@ -258,12 +313,18 @@ describe("writing", () => {
   it("starts with the picked choice and follows the new chapter", async () => {
     await start();
     expect(api.startChapterGeneration).toHaveBeenCalledWith("Harbor", {
+      after: 2,
       no_images: false,
       chapter_length: "medium",
       choice_id: "run",
       own_choice: undefined,
     });
     expect(window.location.hash).toBe("#/worlds/Harbor/3");
+    expect(window.scrollTo).toHaveBeenLastCalledWith(
+      expect.objectContaining({ top: 0 }),
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    expect(screen.getByText("Writing the chapter")).toHaveRole("status");
     progress("text", "4 words");
     write("# Chapter 3: The Lantern\n\nBryn climbed the pier.");
     expect(
@@ -320,12 +381,106 @@ describe("writing", () => {
     expect(api.startChapterGeneration).toHaveBeenCalledTimes(2);
   });
 
+  it("can take a waiting choice back", async () => {
+    await start();
+    store("Harbor", chapter(3, { choices }));
+    progress("image", "Drawing the scene");
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    click("button", "Don't write it");
+    await finish(chapter(3, { choices }));
+    expect(screen.getByRole("button", { name: "Stay" })).toBeEnabled();
+    expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a waiting choice when the page is loaded again", async () => {
+    const request = { kind: "next", slug: "Harbor", number: 3, after: 2 };
+    sessionStorage.setItem("storyworld.queue", JSON.stringify(request));
+    worlds = [summary("Harbor", { writing: true }), summary("Forest")];
+    vi.mocked(api.getCurrentChapterJob).mockResolvedValue(running(2, "image"));
+    go({ page: "read", slug: "Harbor", chapter: 2 });
+    render(<App />);
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    progress("image", "Drawing the scene", 2);
+    await screen.findByText("Text 2 of Harbor.");
+    expect(screen.getByText("Next chapter is waiting")).toBeInTheDocument();
+    expect(api.startChapterGeneration).not.toHaveBeenCalled();
+    await finish(chapter(2));
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenCalledWith(
+        "Harbor",
+        expect.objectContaining({ after: 2 }),
+      ),
+    );
+    expect(sessionStorage.getItem("storyworld.queue")).toBe("null");
+  });
+
+  it("doesn't offer the choices of a chapter that has its answer", async () => {
+    await start();
+    write("# The Lantern\n\nBryn climbed.");
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    await screen.findByText("Text 2 of Harbor.");
+    expect(screen.queryByRole("button", { name: "Stay" })).toBeNull();
+    expect(screen.getByText("Run")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(screen.queryByText("Next chapter is waiting")).toBeNull();
+  });
+
+  it("catches up when the next chapter was written elsewhere", async () => {
+    await start();
+    store("Harbor", chapter(3, { choices }));
+    act(() =>
+      FakeStream.latest.emit("error", { error: "Chapter 3 is already written." }),
+    );
+    expect(await screen.findByText("Text 3 of Harbor.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("already written");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Stay" })).toBeEnabled();
+  });
+
+  it("waits with a choice until a picture is drawn", async () => {
+    saved.image_provider = "comfyui";
+    details.Harbor.chapters = [
+      chapter(1),
+      chapter(2, { choices, image_prompt: "The pier" }),
+    ];
+    let drawn = () => {};
+    vi.mocked(api.regenerateImage).mockReturnValue(
+      new Promise((resolve) => {
+        drawn = () => resolve({ scene: "", chapter: 2 });
+      }),
+    );
+    await open("Harbor", 2);
+    click("button", "More for this chapter");
+    click("button", "Draw a picture");
+    expect(api.regenerateImage).toHaveBeenCalledWith("Harbor", 2);
+    click("button", "Stay");
+    expect(screen.getByText("Next chapter is waiting")).toBeInTheDocument();
+    expect(api.startChapterGeneration).not.toHaveBeenCalled();
+    await act(async () => drawn());
+    await waitFor(() => expect(api.startChapterGeneration).toHaveBeenCalled());
+  });
+
+  it("keeps a warning while the next chapter is written", async () => {
+    await start();
+    const next = chapter(3, { choices });
+    store("Harbor", next);
+    progress("image", "Drawing the scene");
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    await finish({ ...next, warning: "Its picture failed." });
+    await waitFor(() => expect(FakeStream.all).toHaveLength(2));
+    expect(screen.getByRole("group", { name: "Writing" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Its picture failed.");
+    click("button", "Dismiss");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps the warning of a chapter that was saved", async () => {
     await start();
     const next = chapter(3, { title: "The Lantern" });
     store("Harbor", next);
     await finish({ ...next, warning: "Its picture failed." });
     expect(screen.getByText("Text 3 of Harbor.")).toBeInTheDocument();
+    expect(screen.getByText("The chapter is ready")).toHaveRole("status");
     expect(screen.getByRole("alert")).toHaveTextContent("Its picture failed.");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
@@ -352,6 +507,18 @@ describe("writing", () => {
     expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", true);
   });
 
+  it("keeps a finished text while its notes are taken", async () => {
+    await start();
+    write("# The Lantern\n\nBryn climbed.");
+    progress("post-processing", "Updating summary and characters");
+    click("button", "Stop");
+    click("button", "Keep it");
+    expect(api.stopChapterJob).not.toHaveBeenCalled();
+    click("button", "Stop");
+    click("button", "Discard");
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", false);
+  });
+
   it("reports on every page and leads to the finished chapter", async () => {
     await start();
     progress("text", "200 words");
@@ -372,7 +539,9 @@ describe("writing", () => {
     click("link", "Library");
     fireEvent.click(await screen.findByRole("link", { name: "Forest" }));
     await screen.findByText("Text 1 of Forest.");
-    act(() => FakeStream.latest.emit("error", { error: "The server stopped" }));
+    await act(async () =>
+      FakeStream.latest.emit("error", { error: "The server stopped" }),
+    );
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Harbor: The server stopped",
     );
@@ -390,14 +559,7 @@ describe("writing", () => {
 
   it("follows a chapter that was already being written", async () => {
     worlds = [summary("Harbor", { writing: true }), summary("Forest")];
-    vi.mocked(api.getCurrentChapterJob).mockResolvedValue({
-      job_id: "earlier",
-      status: "running",
-      progress: { stage: "text", percent: 20, message: "80 words", number: 3 },
-      text: "",
-      chapter: null,
-      error: null,
-    });
+    vi.mocked(api.getCurrentChapterJob).mockResolvedValue(running(3, "text"));
     render(<App />);
     await waitFor(() =>
       expect(FakeStream.latest?.url).toBe(
@@ -408,6 +570,48 @@ describe("writing", () => {
     expect(screen.getByRole("button", { name: "Delete world" })).toBeDisabled();
   });
 
+  it("shows the chapter being written when the page is loaded again", async () => {
+    worlds = [summary("Forest"), summary("Harbor", { writing: true })];
+    vi.mocked(api.getCurrentChapterJob).mockResolvedValue(running(3, "text"));
+    go({ page: "read", slug: "Harbor", chapter: 3 });
+    render(<App />);
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    write("# The Lantern\n\nBryn climbed.");
+    expect(screen.getByText("Bryn climbed.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/worlds/Harbor/3");
+  });
+
+  it("shows the first chapter while it is being written", async () => {
+    worlds = [summary("Harbor", { writing: true, chapter_count: 0 })];
+    details.Harbor = detail("Harbor", { chapters: [], reading: null });
+    vi.mocked(api.getCurrentChapterJob).mockResolvedValue(running(1, "text"));
+    go({ page: "read", slug: "Harbor" });
+    render(<App />);
+    await waitFor(() =>
+      expect(window.location.hash).toBe("#/worlds/Harbor/1"),
+    );
+    write("# Low Tide\n\nThe bell rang.");
+    expect(screen.getByText("The bell rang.")).toBeInTheDocument();
+    expect(screen.queryByText("Write the first chapter")).toBeNull();
+  });
+
+  it("closes the field for a rewrite and gives the focus back", async () => {
+    await open("Harbor", 2);
+    const button = screen.getByRole("button", { name: "Rewrite" });
+    for (const close of [
+      () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }),
+      () => click("button", "Cancel"),
+    ]) {
+      fireEvent.click(button);
+      expect(
+        screen.getByRole("textbox", { name: "What should change?" }),
+      ).toHaveFocus();
+      close();
+      expect(screen.queryByRole("textbox", { name: /change/ })).toBeNull();
+      expect(button).toHaveFocus();
+    }
+  });
+
   it("rewrites the latest chapter with what should change", async () => {
     vi.mocked(api.rerollChapter).mockResolvedValue({ job_id: "again" });
     await open("Harbor", 2);
@@ -416,6 +620,7 @@ describe("writing", () => {
       screen.getByRole("textbox", { name: "What should change?" }),
       { target: { value: "More rain" } },
     );
+    vi.mocked(window.scrollTo).mockClear();
     fireEvent.click(screen.getAllByRole("button", { name: "Rewrite" })[1]);
     await waitFor(() =>
       expect(api.rerollChapter).toHaveBeenCalledWith("Harbor", 2, {
@@ -424,6 +629,10 @@ describe("writing", () => {
         change: "More rain",
       }),
     );
+    expect(window.scrollTo).toHaveBeenCalledWith(
+      expect.objectContaining({ top: 0 }),
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
     write("# Chapter 2\n\nIt poured.");
     expect(screen.getByText("It poured.")).toBeInTheDocument();
     expect(screen.queryByText("Text 2 of Harbor.")).toBeNull();
@@ -465,6 +674,53 @@ it("shows another version of a chapter", async () => {
   expect(await screen.findByText("It was dry.")).toBeInTheDocument();
   expect(api.chooseVersion).toHaveBeenCalledWith("Harbor", 2, 1);
   expect(screen.getByText("Version 1 of 2")).toBeInTheDocument();
+  await act(async () => click("button", "Later version"));
+  expect(api.chooseVersion).toHaveBeenLastCalledWith("Harbor", 2, 2);
+});
+
+it("goes back to the picture before", async () => {
+  details.Harbor.chapters = [chapter(1, { has_previous_scene: true })];
+  vi.mocked(api.usePreviousImage).mockImplementation(async () => {
+    details.Harbor = {
+      ...details.Harbor,
+      chapters: [chapter(1, { has_previous_scene: true, scene: "/old.png" })],
+    };
+    return { scene: "/old.png", chapter: 1 };
+  });
+  await open("Harbor");
+  click("button", "More for this chapter");
+  click("button", "Previous picture");
+  expect(
+    await screen.findByRole("button", { name: "Illustration for Chapter 1" }),
+  ).toBeInTheDocument();
+  expect(api.usePreviousImage).toHaveBeenCalledWith("Harbor", 1);
+});
+
+it("shows what was changed about a world", async () => {
+  vi.mocked(api.updateWorld).mockImplementation(async (slug, input) => {
+    const config = { ...details[slug].config, ...input } as WorldDetail["config"];
+    details[slug] = { ...details[slug], config };
+    return { message: "", config };
+  });
+  await open("Harbor");
+  const edit = async (name: string, value: string) => {
+    click("button", /chapters and more/);
+    click("link", "Edit world");
+    fireEvent.change(await screen.findByRole("textbox", { name }), {
+      target: { value },
+    });
+    click("button", "Save");
+    await screen.findByText("Text 1 of Harbor.");
+  };
+  await edit("Title", "The Old Harbor");
+  expect(
+    screen.getByRole("button", { name: "The Old Harbor: chapters and more" }),
+  ).toBeInTheDocument();
+  await edit("Premise", "Boats.");
+  expect(api.updateWorld).toHaveBeenLastCalledWith(
+    "Harbor",
+    expect.objectContaining({ title: "The Old Harbor", theme: "Boats." }),
+  );
 });
 
 it("only deletes a chapter after asking", async () => {
@@ -511,6 +767,75 @@ it("reports a portrait that failed and lets the writing go on", async () => {
     "a tall person",
   );
   expect(screen.getByRole("button", { name: "Rewrite" })).toBeEnabled();
+});
+
+it("puts a portrait into its own world", async () => {
+  saved.image_provider = "comfyui";
+  const person = { id: "bryn", name: "Bryn", looks: "a tall person" };
+  const finish: Record<string, () => Promise<void>> = {};
+  vi.mocked(api.drawPortrait).mockImplementation(
+    (slug) =>
+      new Promise((resolve) => {
+        finish[slug] = async () =>
+          resolve({ ...person, portrait: `${slug}.png` });
+      }),
+  );
+  const draw = async (slug: string) => {
+    await screen.findByText(`Text 1 of ${slug}.`);
+    click("button", "Draw portrait of Bryn");
+    click("button", "Draw");
+  };
+  for (const slug of ["Harbor", "Forest"])
+    details[slug].state.characters = { bryn: person };
+  await open("Harbor");
+  click("button", "People");
+  await draw("Harbor");
+  act(() => go({ page: "read", slug: "Forest", chapter: 1 }));
+  await draw("Forest");
+  await act(() => finish.Harbor());
+  expect(screen.queryByRole("button", { name: "Portrait of Bryn" })).toBeNull();
+  expect(screen.getByText("Drawing Bryn")).toBeInTheDocument();
+  await act(() => finish.Forest());
+  expect(
+    screen.getByRole("button", { name: "Portrait of Bryn" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Drawing Bryn")).toBeNull();
+});
+
+it("goes back to the portrait before", async () => {
+  saved.image_provider = "comfyui";
+  const person = { id: "bryn", name: "Bryn", portrait: "2.png" };
+  details.Harbor.state.characters = {
+    bryn: { ...person, previous_portrait: "1.png" },
+  };
+  vi.mocked(api.usePreviousPortrait).mockResolvedValue({
+    ...person,
+    portrait: "1.png",
+  });
+  await open("Harbor");
+  click("button", "People");
+  await act(async () => click("button", "Previous portrait of Bryn"));
+  expect(api.usePreviousPortrait).toHaveBeenCalledWith("Harbor", "bryn");
+  expect(
+    screen
+      .getByRole("button", { name: "Portrait of Bryn" })
+      .querySelector("img")!.src,
+  ).toContain("1.png");
+});
+
+it("gives the focus back to the menu a dialog was opened from", async () => {
+  vi.mocked(api.checkExport).mockResolvedValue(undefined);
+  await open("Harbor", 2);
+  for (const [menu, item] of [
+    ["Harbor: chapters and more", "Export"],
+    ["More for this chapter", "Delete chapter"],
+  ]) {
+    click("button", menu);
+    await act(async () => click("button", item));
+    fireEvent(screen.getByRole("dialog"), new Event("cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: menu })).toHaveFocus();
+  }
 });
 
 describe("the library", () => {
@@ -573,6 +898,25 @@ describe("searching", () => {
     expect(window.location.hash).toBe("#/worlds/Forest/2?find=2%20of");
   });
 
+  it.each([
+    [1, 2, 2],
+    [2, 1, 2],
+    [1, null, 1],
+  ])(
+    "from chapter %s, shows a person who appears in chapter %s at chapter %s",
+    async (from, chapter, shown) => {
+      const hit = { slug: "Harbor", world: "Harbor", name: "Bryn", chapter };
+      vi.mocked(api.search).mockResolvedValue([{ kind: "person", ...hit }]);
+      await open("Harbor", from);
+      await search("bryn");
+      fireEvent.click(await screen.findByRole("option", { name: /Bryn/ }));
+      expect(
+        await screen.findByRole("complementary", { name: "People" }),
+      ).toBeInTheDocument();
+      expect(window.location.hash).toBe(`#/worlds/Harbor/${shown}`);
+    },
+  );
+
   it("asks before it leaves a half-filled form", async () => {
     vi.mocked(api.search).mockResolvedValue([]);
     go({ page: "new" });
@@ -580,6 +924,9 @@ describe("searching", () => {
     fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
       target: { value: "The Ferry" },
     });
+    // Closing the page asks too.
+    const closing = new Event("beforeunload", { cancelable: true });
+    expect(fireEvent(window, closing)).toBe(false);
     await search("");
     fireEvent.click(screen.getByRole("option", { name: /Forest/ }));
     const question = screen.getByRole("dialog", {
@@ -606,7 +953,7 @@ describe("a new world", () => {
       details.Ferry = detail("Ferry", {
         chapters: [],
         reading: null,
-        state: { tick: 0, next_chapter: 1, characters: {}, locations: {} },
+        state: { next_chapter: 1, characters: {}, locations: {} },
       });
       return { ...worlds[0], title: input.title };
     });

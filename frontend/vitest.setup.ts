@@ -24,4 +24,9 @@ HTMLDialogElement.prototype.close = function () {
 };
 
 // jsdom has no layout.
+globalThis.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 Range.prototype.getBoundingClientRect = () => new DOMRect();

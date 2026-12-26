@@ -60,8 +60,14 @@ export function useReadingPlace({
     let sent = -1;
     const send = () => {
       if (place === sent) return;
-      sent = place;
-      saving = api.saveReading(slug, number, place).catch(() => {});
+      const now = place;
+      sent = now;
+      // One after another, so that an older place never arrives last.
+      saving = saving
+        .then(() => api.saveReading(slug, number, now))
+        .catch(() => {
+          if (sent === now) sent = -1;
+        });
     };
     send();
     let timer: ReturnType<typeof setTimeout>;

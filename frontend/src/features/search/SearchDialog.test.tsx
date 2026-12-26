@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { api } from "../../api/client";
 import type { SearchHit } from "../../api/types";
 import { summary } from "../../testing/samples";
@@ -79,6 +85,30 @@ it("doesn't let a slow answer replace a newer one", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("waits for the answer when Enter is pressed before it", async () => {
+  vi.mocked(api.search).mockResolvedValueOnce([hit("Beach")]);
+  const onOpen = show();
+  type("be");
+  await screen.findByText("ach");
+  vi.mocked(api.search).mockResolvedValueOnce([hit("Bell Rock")]);
+  type("bell");
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(onOpen).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: "Bell Rock" }),
+      "bell",
+    ),
+  );
+  // What is still there from before can be clicked.
+  type("bells");
+  fireEvent.click(screen.getByRole("option"));
+  expect(onOpen).toHaveBeenLastCalledWith(
+    expect.objectContaining({ name: "Bell Rock" }),
+    "bell",
+  );
 });
 
 it("says when there is nothing, and when it couldn't look", async () => {

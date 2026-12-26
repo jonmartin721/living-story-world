@@ -31,7 +31,6 @@ export type ChapterSummary = {
   text_model_used?: string | null;
   image_model_used?: string | null;
   scene?: string | null;
-  ai_summary?: string | null;
 };
 
 export type WorldSummary = {
@@ -44,9 +43,7 @@ export type WorldSummary = {
   maturity_level: string;
   preset: string;
   enable_choices: boolean;
-  tick: number;
   chapter_count: number;
-  is_current: boolean;
   cover?: string | null;
   colors: Palette;
   last_read?: string | null;
@@ -89,7 +86,6 @@ export type Character = {
 export type WorldDetail = {
   config: WorldConfig;
   state: {
-    tick: number;
     next_chapter: number;
     characters: Record<string, Character>;
     locations: Record<
@@ -101,7 +97,6 @@ export type WorldDetail = {
   colors: Palette;
   /** The chapter to go on with, and how much of it is read, from 0 to 1. */
   reading: { chapter: number; place: number } | null;
-  is_current: boolean;
 };
 
 export type WorldInput = {
@@ -237,6 +232,7 @@ export type SearchHit = {
   slug: string;
   world: string;
   name: string;
+  /** For a person, the first one they are in. */
   chapter?: number | null;
   picture?: string | null;
   passage?: string | null;
@@ -248,7 +244,6 @@ export type JobProgress = {
     | "text"
     | "post-processing"
     | "image"
-    | "saving"
     | "complete"
     | "error";
   percent: number;

@@ -140,7 +140,11 @@ export const api = {
     ),
   startChapterGeneration: (
     slug: string,
-    input: ChapterOptions & { choice_id?: string; own_choice?: string },
+    input: ChapterOptions & {
+      after: number;
+      choice_id?: string;
+      own_choice?: string;
+    },
   ) =>
     request<{ job_id: string }>(`/api/worlds/${slug}/chapters`, {
       method: "POST",

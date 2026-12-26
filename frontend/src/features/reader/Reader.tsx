@@ -24,7 +24,7 @@ import { isForPage } from "../../shared/keys";
 import { PeoplePanel } from "../people/PeoplePanel";
 import { hasProviderKey } from "../settings/connections";
 import { ChapterOptionsRow } from "../writing/ChapterOptionsRow";
-import type { Writer, WritingRequest } from "../writing/useWriter";
+import type { Writer } from "../writing/useWriter";
 import { WhatNext } from "../writing/WhatNext";
 import { ChapterMenu } from "./ChapterMenu";
 import { ChapterPage } from "./ChapterPage";
@@ -116,7 +116,18 @@ export function Reader({
   const index = chapters.findIndex((item) => item.number === number);
   const chapter = live ? draft : (chapters[index] ?? null);
   const latest = chapters[chapters.length - 1];
-  const isLatest = !live && !!chapter && chapter === latest;
+  // While the next chapter is being written, this one has its answer.
+  const answered = !!draft && !!latest && draft.number > latest.number;
+  const isLatest = !live && !!chapter && chapter === latest && !answered;
+  const request =
+    answered && chapter === latest ? writer.current?.request : undefined;
+  const answer =
+    request?.kind === "next"
+      ? request
+      : {
+          choice_id: chapter?.selected_choice_id,
+          own_choice: chapter?.own_choice,
+        };
   const before = live
     ? chapters.filter((item) => item.number < draft.number).pop()
     : chapters[index - 1];
@@ -141,18 +152,23 @@ export function Reader({
       | { kind: "next"; choice_id?: string; own_choice?: string }
       | { kind: "rewrite"; change?: string },
   ) =>
-    writer.start({
-      ...request,
-      slug,
-      number:
-        request.kind === "rewrite" ? number! : world.state.next_chapter,
-    } as WritingRequest);
+    writer.start(
+      request.kind === "rewrite"
+        ? { ...request, slug, number: number! }
+        : {
+            ...request,
+            slug,
+            number: world.state.next_chapter,
+            after: chapter?.number ?? 0,
+          },
+    );
 
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       if (!isForPage(event)) return;
-      if (event.key === "ArrowLeft") open(before);
-      if (event.key === "ArrowRight") open(after);
+      // With Shift they select text.
+      if (event.key === "ArrowLeft" && !event.shiftKey) open(before);
+      if (event.key === "ArrowRight" && !event.shiftKey) open(after);
       if (event.key === "Escape" && people) closePeople();
     };
     document.addEventListener("keydown", press);
@@ -238,7 +254,11 @@ export function Reader({
             {needsKey}
           </>
         ) : (
-          <Picked chapter={chapter} />
+          <Picked
+            choices={chapter.choices}
+            id={answer.choice_id}
+            own={answer.own_choice}
+          />
         )}
         {!live && (
           <ChapterTools
@@ -371,10 +391,16 @@ export function Reader({
 }
 
 /** What the reader chose at the end of an earlier chapter. */
-function Picked({ chapter }: { chapter: ChapterSummary }) {
-  const choice =
-    chapter.own_choice ??
-    chapter.choices.find(({ id }) => id === chapter.selected_choice_id)?.text;
+function Picked({
+  choices,
+  id,
+  own,
+}: {
+  choices: ChapterSummary["choices"];
+  id?: string | null;
+  own?: string | null;
+}) {
+  const choice = own ?? choices.find((item) => item.id === id)?.text;
   return choice ? (
     <p className="picked">
       <Check />

@@ -6,6 +6,7 @@ import type {
   LocalServers,
   ProviderCatalog,
   SettingsResponse,
+  SettingsUpdateRequest,
   SpeechServer,
 } from "../../api/types";
 import { Confirmation } from "../../components/Dialog";
@@ -72,8 +73,16 @@ export function SettingsPage({
     clearTimeout(hideSaved.current);
     hideSaved.current = setTimeout(() => setSaved(false), 2000);
   };
-  const change: SaveSettings = (value) =>
-    save(value).catch((reason: Error) => setError(reason.message));
+  /** Resolves to whether it worked. */
+  const change = async (value: SettingsUpdateRequest) => {
+    try {
+      await save(value);
+      return true;
+    } catch (reason) {
+      setError((reason as Error).message);
+      return false;
+    }
+  };
 
   const provider = settings.text_provider;
   const local = provider === "ollama" || provider === "local";
@@ -133,7 +142,7 @@ export function SettingsPage({
     ? { local_context_tokens: 0 }
     : {};
   const instructions = useTyped(settings.global_instructions ?? "", (value) =>
-    void change({ global_instructions: value }),
+    change({ global_instructions: value }),
   );
 
   const writingOptions = catalog && {
@@ -309,7 +318,7 @@ export function SettingsPage({
             settings={settings}
             reviewedOn={catalog.reviewed_on}
             onChange={(image_provider, default_image_model) =>
-              void change({ image_provider, default_image_model })
+              change({ image_provider, default_image_model })
             }
             onSave={save}
           />
@@ -352,7 +361,7 @@ export function SettingsPage({
           settings={settings}
           reviewedOn={catalog.reviewed_on}
           onChange={(text_provider, default_text_model) =>
-            void change({
+            change({
               ...(text_provider === provider ? {} : followServer),
               text_provider,
               default_text_model,

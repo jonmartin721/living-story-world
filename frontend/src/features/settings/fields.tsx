@@ -8,27 +8,43 @@ import {
 import type { SettingsUpdateRequest } from "../../api/types";
 import type { Connection } from "./connections";
 
-export type SaveSettings = (change: SettingsUpdateRequest) => Promise<void>;
+export type SaveSettings = (change: SettingsUpdateRequest) => Promise<unknown>;
 
-/** Text that is saved when its field is left. */
-export function useTyped(value: string, onSave: (value: string) => void) {
+/** Text that is saved when its field is left. It stays when onSave resolves to false. */
+export function useTyped(
+  value: string,
+  onSave: (value: string) => Promise<boolean | void>,
+) {
   const [typed, setTyped] = useState(value);
-  useEffect(() => setTyped(value), [value]);
-  const save = () => {
-    if (typed !== value) onSave(typed);
+  const saved = useRef(value);
+  saved.current = value;
+  const saving = useRef<string | null>(null);
+  useEffect(() => {
+    // The old value comes back when saving fails.
+    if (saving.current === null) setTyped(value);
+  }, [value]);
+  const save = async () => {
+    if (typed === value || typed === saving.current) return;
+    saving.current = typed;
+    const worked = await onSave(typed);
+    if (saving.current !== typed) return;
+    saving.current = null;
+    // It can be saved in another form, for example without spaces at the end.
+    if (worked !== false)
+      setTyped((now) => (now === typed ? saved.current : now));
   };
   // The page can be left without leaving the field, with the browser's Back button.
   const latest = useRef(save);
   latest.current = save;
-  useEffect(() => () => latest.current(), []);
+  useEffect(() => () => void latest.current(), []);
   return {
     value: typed,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       setTyped(event.target.value),
-    onBlur: save,
+    onBlur: () => void save(),
     onKeyDown: (event: KeyboardEvent) => {
       if (event.key === "Enter" && event.currentTarget.tagName === "INPUT")
-        save();
+        void save();
     },
   };
 }
@@ -74,7 +90,7 @@ export function AddressField({
     setResult(answer);
     setChecking(false);
   };
-  const typed = useTyped(value, (address) => void tryAddress(address.trim()));
+  const typed = useTyped(value, (address) => tryAddress(address.trim()));
 
   return (
     <div className="field">
@@ -103,7 +119,7 @@ export function AddressField({
     </div>
   );
 }
-type SaveAddress = (address: string) => Promise<void>;
+type SaveAddress = (address: string) => Promise<unknown>;
 
 export function KeyField({
   connection,

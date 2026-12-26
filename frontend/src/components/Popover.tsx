@@ -17,6 +17,11 @@ export function Popover({
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    // What was clicked is gone with the panel.
+    trigger.current!.focus({ preventScroll: true });
+  };
   const isInside = (target: EventTarget | null) =>
     root.current!.contains(target as Node | null);
 
@@ -36,8 +41,7 @@ export function Popover({
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !open) return;
         event.stopPropagation();
-        setOpen(false);
-        trigger.current!.focus();
+        close();
       }}
       onBlur={(event) => {
         if (event.relatedTarget && !isInside(event.relatedTarget))
@@ -56,7 +60,7 @@ export function Popover({
         {button}
       </button>
       {open && (
-        <div className="popover__panel">{children(() => setOpen(false))}</div>
+        <div className="popover__panel">{children(close)}</div>
       )}
     </div>
   );

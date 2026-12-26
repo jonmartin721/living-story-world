@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type {
   LocalServer,
@@ -23,12 +23,16 @@ export function FirstRun({
   const provider = settings.text_provider;
   const local = provider === "local" || provider === "ollama";
   const address = settings[addressKey(provider)] ?? "";
+  const now = useRef(settings);
+  now.current = settings;
 
   const use = (server: LocalServer) =>
     onSettings({
       text_provider: server.provider,
       [addressKey(server.provider)]: server.base_url,
-      default_text_model: server.models[0]?.id ?? "",
+      default_text_model:
+        (server.models.find(({ loaded }) => loaded) ?? server.models[0])?.id ??
+        "",
     });
   const look = () => {
     setLooking(true);
@@ -36,12 +40,22 @@ export function FirstRun({
       .getLocalServers()
       .then(({ text }) => {
         setServers(text);
-        const answers = text.some(
+        const { text_provider, default_text_model, ollama_base_url } =
+          now.current;
+        // A service, a model or another computer may have been chosen already.
+        const chosen =
+          text_provider !== "ollama" ||
+          !!default_text_model ||
+          !/localhost|127\.0\.0\.1/.test(ollama_base_url ?? "");
+        const ready = text.filter(({ models }) => models.length);
+        const answers = ready.some(
           (server) =>
-            server.provider === provider && server.base_url === address,
+            server.provider === "ollama" && server.base_url === ollama_base_url,
         );
-        const ready = text.find(({ models }) => models.length);
-        if (local && !answers && ready) use(ready);
+        const best =
+          ready.find(({ models }) => models.some(({ loaded }) => loaded)) ??
+          ready[0];
+        if (!chosen && !answers && best) use(best);
       })
       .catch(() => setServers([]))
       .finally(() => setLooking(false));

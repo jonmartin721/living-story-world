@@ -1,6 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { api } from "../../api/client";
-import type { LocalServer, SettingsResponse } from "../../api/types";
+import type {
+  LocalServer,
+  LocalServers,
+  SettingsResponse,
+} from "../../api/types";
 import { settings } from "../../testing/samples";
 import { FirstRun } from "./FirstRun";
 
@@ -18,6 +22,12 @@ const llamaCpp: LocalServer = {
       loaded: true,
     },
   ],
+};
+const ollama = {
+  ...llamaCpp,
+  provider: "ollama",
+  name: "Ollama",
+  base_url: settings.ollama_base_url!,
 };
 const running = (...text: LocalServer[]) =>
   vi
@@ -43,14 +53,51 @@ it("takes the server that answers when the one in use doesn't", async () => {
 });
 
 it("changes nothing when the one in use answers", async () => {
-  running(llamaCpp, {
-    ...llamaCpp,
-    provider: "ollama",
-    name: "Ollama",
-    base_url: settings.ollama_base_url!,
-  });
+  running(llamaCpp, ollama);
   const onSettings = show();
   expect(await screen.findByText("In use")).toBeInTheDocument();
+  expect(onSettings).not.toHaveBeenCalled();
+});
+
+it("prefers a server with a loaded model to one without", async () => {
+  const [model] = llamaCpp.models;
+  running(
+    { ...ollama, models: [] },
+    { ...llamaCpp, name: "Idle", models: [{ ...model, loaded: false }] },
+    {
+      ...llamaCpp,
+      name: "LM Studio",
+      base_url: "http://127.0.0.1:1234/v1",
+      models: [{ ...model, id: "other", loaded: false }, model],
+    },
+  );
+  const onSettings = show();
+  await screen.findByText("LM Studio");
+  expect(onSettings).toHaveBeenCalledExactlyOnceWith({
+    text_provider: "local",
+    local_base_url: "http://127.0.0.1:1234/v1",
+    default_text_model: "story-model",
+  });
+});
+
+it.each([
+  ["a hosted service", { text_provider: "gemini" }],
+  ["a model", { default_text_model: "gemma4" }],
+  ["another computer", { ollama_base_url: "http://192.168.1.20:11434" }],
+])("keeps %s that was chosen meanwhile", async (_, changes) => {
+  let answer = (_: LocalServers) => {};
+  vi.mocked(api.getLocalServers).mockReturnValue(
+    new Promise((resolve) => (answer = resolve)),
+  );
+  const onSettings = vi.fn();
+  const { rerender } = render(
+    <FirstRun settings={settings} onSettings={onSettings} />,
+  );
+  rerender(
+    <FirstRun settings={{ ...settings, ...changes }} onSettings={onSettings} />,
+  );
+  await act(async () => answer({ text: [llamaCpp], comfyui: [], speech: [] }));
+  expect(screen.getByText("llama.cpp")).toBeInTheDocument();
   expect(onSettings).not.toHaveBeenCalled();
 });
 

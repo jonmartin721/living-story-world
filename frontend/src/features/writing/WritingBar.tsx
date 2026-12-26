@@ -10,6 +10,7 @@ export function WritingBar({
   writer,
   titleOf,
   shown,
+  outdated,
   drawing,
   onError,
 }: {
@@ -17,14 +18,17 @@ export function WritingBar({
   titleOf: (slug: string) => string;
   /** The chapter on the page. */
   shown?: { slug: string; number?: number };
+  /** What failed is written by now, so there is nothing to try again. */
+  outdated: boolean;
   /** A picture that is drawn on its own, without a chapter. */
-  drawing?: string;
+  drawing?: { slug: string; label: string };
   onError: (message: string) => void;
 }) {
   const { current, stage, failure, queued, stopping } = writer;
   const [asking, setAsking] = useState(false);
   const picture = stage === "image";
-  const words = stage === "text" && !!writer.draft;
+  const unfinished = stage === "text";
+  const words = !!writer.draft && !picture;
   useEffect(() => setAsking(false), [current?.slug, current?.number, picture]);
 
   const stop = (keep: boolean) => {
@@ -32,43 +36,65 @@ export function WritingBar({
     writer.stop(keep).catch((error: Error) => onError(error.message));
   };
 
-  if (failure && !current) {
-    const { slug, message, request } = failure;
-    return (
-      <div className="writing writing--failed" role="alert">
-        <CircleAlert />
-        <p>
-          {slug !== shown?.slug && <b>{titleOf(slug)}: </b>}
-          {message}
-        </p>
-        {request && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => writer.start(request)}
-          >
-            Try again
-          </button>
-        )}
+  const worldOf = (slug: string) =>
+    slug !== shown?.slug && <b>{titleOf(slug)}: </b>;
+  const failed = failure && (
+    <div className="writing writing--failed" role="alert">
+      <CircleAlert />
+      <p>
+        {worldOf(failure.slug)}
+        {failure.message}
+      </p>
+      {!outdated && failure.request && (
+        <button
+          type="button"
+          className="button"
+          onClick={() => writer.start(failure.request!)}
+        >
+          Try again
+        </button>
+      )}
+      {!outdated && (
         <Link className="button button--quiet" to={{ page: "settings" }}>
           Settings
         </Link>
-        <IconButton icon={X} label="Dismiss" onClick={writer.dismiss} />
-      </div>
-    );
-  }
+      )}
+      <IconButton icon={X} label="Dismiss" onClick={writer.dismiss} />
+    </div>
+  );
+  const next = queued && (
+    <>
+      <p className="writing__next">Next chapter is waiting</p>
+      <button
+        type="button"
+        className="button button--quiet"
+        onClick={writer.cancelQueued}
+      >
+        Don't write it
+      </button>
+    </>
+  );
   if (!current)
-    return drawing ? (
-      <div className="writing" role="status">
-        <i className="spinner" />
-        <p>{drawing}</p>
-      </div>
-    ) : null;
+    return (
+      <>
+        {failed}
+        {drawing && (
+          <div className="writing" role="status">
+            <i className="spinner" />
+            <p>
+              {worldOf(drawing.slug)}
+              {drawing.label}
+            </p>
+            {next}
+          </div>
+        )}
+      </>
+    );
 
   const here =
     shown?.slug === current.slug && shown.number === current.number;
   const status = stopping ? "Stopping" : writer.message.replace("...", ",");
-  return (
+  const bar = (
     <div
       className="writing"
       role="group"
@@ -90,18 +116,7 @@ export function WritingBar({
           <span>{status}</span>
         </button>
       )}
-      {queued ? (
-        <>
-          <p className="writing__next">Next chapter is waiting</p>
-          <button
-            type="button"
-            className="button button--quiet"
-            onClick={writer.cancelQueued}
-          >
-            Don't write it
-          </button>
-        </>
-      ) : null}
+      {next}
       {asking ? (
         <span className="writing__ask">
           {words && (
@@ -109,9 +124,10 @@ export function WritingBar({
               type="button"
               className="button"
               autoFocus
-              onClick={() => stop(true)}
+              // A finished text is kept anyway.
+              onClick={() => (unfinished ? stop(true) : setAsking(false))}
             >
-              Keep this much
+              {unfinished ? "Keep this much" : "Keep it"}
             </button>
           )}
           <button
@@ -143,5 +159,11 @@ export function WritingBar({
         )
       )}
     </div>
+  );
+  return (
+    <>
+      {failed}
+      {bar}
+    </>
   );
 }

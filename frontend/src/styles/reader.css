@@ -256,7 +256,7 @@
 
 /* The chapters of the world */
 .chapters {
-  max-width: 100%;
+  flex: 0 1 auto;
 }
 
 .chapters .popover__panel {
@@ -749,6 +749,12 @@
   }
 
   .narration__wide {
+    display: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .narration input + .narration__time {
     display: none;
   }
 }

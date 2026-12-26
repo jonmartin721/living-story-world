@@ -1,5 +1,5 @@
 import { BookOpen, MapPin, Search, TextSearch, User } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { SearchHit, WorldSummary } from "../../api/types";
 import { Modal } from "../../components/Dialog";
@@ -33,14 +33,23 @@ export function SearchDialog({
   onClose: () => void;
 }) {
   const [wanted, setWanted] = useState("");
-  const [found, setFound] = useState<SearchHit[] | null>(null);
+  const [found, setFound] = useState<{
+    words: string;
+    hits: SearchHit[];
+  } | null>(null);
+  // Enter was pressed before there was an answer.
+  const hurry = useRef(false);
   const [error, setError] = useState("");
   const [active, setActive] = useState(0);
   const id = useId();
   const words = wanted.trim();
-  const hits = words ? (found ?? []) : worlds.slice(0, 8).map(asHit);
+  const hits = words ? (found?.hits ?? []) : worlds.slice(0, 8).map(asHit);
+  // What was found before stays until there is an answer for the new words.
+  const shown = words && found ? found.words : words;
+  const open = (hit?: SearchHit) => hit && onOpen(hit, shown);
 
   useEffect(() => {
+    hurry.current = false;
     if (!words) {
       setFound(null);
       return;
@@ -50,9 +59,10 @@ export function SearchDialog({
       try {
         const next = await api.search(words);
         if (old) return;
-        setFound(next);
+        setFound({ words, hits: next });
         setError("");
         setActive(0);
+        if (hurry.current && next.length) onOpen(next[0], words);
       } catch (reason) {
         if (!old) setError((reason as Error).message);
       }
@@ -71,7 +81,6 @@ export function SearchDialog({
 
   const move = (by: number) =>
     hits.length && setActive((active + by + hits.length) % hits.length);
-  const open = (hit?: SearchHit) => hit && onOpen(hit, words);
 
   return (
     <Modal className="search" aria-label="Search" onClose={onClose}>
@@ -95,7 +104,10 @@ export function SearchDialog({
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") move(1);
             else if (event.key === "ArrowUp") move(-1);
-            else if (event.key === "Enter") open(hits[active]);
+            else if (event.key === "Enter") {
+              if (shown === words && (found || !words)) open(hits[active]);
+              else hurry.current = true;
+            }
             else return;
             event.preventDefault();
           }}
@@ -108,7 +120,7 @@ export function SearchDialog({
       ) : (
         words &&
         found &&
-        !found.length && (
+        !hits.length && (
           <p className="search__note" role="status">
             Nothing found
           </p>
@@ -135,11 +147,11 @@ export function SearchDialog({
               )}
               <span className="search__text">
                 <span>
-                  <Found text={hit.name} words={words} />
+                  <Found text={hit.name} words={shown} />
                 </span>
                 {hit.passage && (
                   <small>
-                    <Found text={hit.passage} words={words} />
+                    <Found text={hit.passage} words={shown} />
                   </small>
                 )}
               </span>

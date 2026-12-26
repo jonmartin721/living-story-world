@@ -69,7 +69,7 @@ export function LocalServerFields({
   contextTokens: number;
   /** What the server at this address said about itself, once it has answered. */
   server?: LocalServer;
-  onAddress: (address: string) => Promise<void>;
+  onAddress: (address: string) => Promise<unknown>;
   onSave: SaveSettings;
   /** Called without a server when nothing usable answered. */
   onChecked: (address: string, server?: LocalServer) => void;

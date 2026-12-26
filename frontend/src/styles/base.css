@@ -78,13 +78,21 @@ fieldset {
   outline-offset: 2px;
 }
 
+/* It only gets the focus from the app, so that a screen reader goes on from there. */
+h1:focus-visible {
+  outline: none;
+}
+
 mark {
   border-radius: 3px;
   background: var(--glow);
   color: var(--on-glow);
 }
 
-::highlight(narration),
+::highlight(narration) {
+  background: color-mix(in srgb, var(--glow) 28%, transparent);
+}
+
 ::highlight(found) {
   background: var(--glow);
   color: var(--on-glow);
@@ -262,6 +270,7 @@ a.pill:hover,
 .segments label,
 .chips label,
 .chip,
+.samples label,
 .covers label {
   position: relative;
 }
@@ -269,6 +278,7 @@ a.pill:hover,
 .segments input,
 .chips input,
 .chip input,
+.samples input,
 .covers input {
   position: absolute;
   inset: 0;
@@ -340,6 +350,7 @@ a.pill:hover,
 .segments :focus-visible + *,
 .chips :focus-visible + *,
 .chip :focus-visible + *,
+.samples :focus-visible + * img,
 .covers :focus-visible + * {
   outline: 3px solid var(--glow);
   outline-offset: 2px;
@@ -348,6 +359,7 @@ a.pill:hover,
 /* Panels that open from a button */
 .popover {
   position: relative;
+  flex: none;
 }
 
 .popover__panel {
@@ -530,6 +542,11 @@ a.pill:hover,
   color: var(--ink);
 }
 
+/* Every page ends with enough room for one line in the dock. */
+#root {
+  padding-bottom: max(0px, var(--dock, 0px) - 70px);
+}
+
 /* What is being written or read aloud */
 .dock {
   position: fixed;
@@ -577,6 +594,7 @@ a.pill:hover,
 }
 
 .writing--failed {
+  flex-wrap: nowrap;
   max-width: 720px;
 }
 
@@ -585,7 +603,6 @@ a.pill:hover,
 }
 
 .writing--failed > p {
-  flex: 1 1 240px;
   white-space: pre-line;
 }
 
@@ -634,6 +651,19 @@ a.pill:hover,
   .writing:not(.writing--failed) > p,
   .writing__open {
     flex: 1 1 100px;
+  }
+
+  /* The buttons go below the message. */
+  .writing--failed:has(.button) {
+    flex-wrap: wrap;
+  }
+
+  .writing--failed > p {
+    flex: 1 1 calc(100% - 50px);
+  }
+
+  .writing--failed > .icon-button {
+    margin-left: auto;
   }
 
   .writing__ask {

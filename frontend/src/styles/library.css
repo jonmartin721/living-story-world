@@ -215,3 +215,10 @@ h1 {
     padding: 0 2px 2px 14px;
   }
 }
+
+@media (max-width: 359px) {
+  .brand {
+    padding: 0 11px;
+    font-size: 15px;
+  }
+}

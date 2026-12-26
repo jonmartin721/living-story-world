@@ -56,9 +56,7 @@ export const summary = (
   maturity_level: "general",
   preset: "cozy-adventure",
   enable_choices: true,
-  tick: 0,
   chapter_count: 2,
-  is_current: false,
   colors,
   new_chapter: false,
   writing: false,
@@ -70,10 +68,9 @@ export const detail = (
   changes: Partial<WorldDetail> = {},
 ): WorldDetail => ({
   config: summary(slug),
-  state: { tick: 0, next_chapter: 3, characters: {}, locations: {} },
+  state: { next_chapter: 3, characters: {}, locations: {} },
   chapters: [chapter(1), chapter(2)],
   colors,
   reading: { chapter: 1, place: 0.4 },
-  is_current: false,
   ...changes,
 });

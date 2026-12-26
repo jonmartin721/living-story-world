@@ -89,8 +89,13 @@ const show = async (
         settings={value}
         section={shown}
         onChange={async (change) => {
-          await onChange(change);
           setValue((before) => ({ ...before, ...change }));
+          try {
+            await onChange(change);
+          } catch (error) {
+            setValue(value);
+            throw error;
+          }
         }}
         onClearKeys={onClearKeys}
         onClose={vi.fn()}
@@ -187,6 +192,36 @@ describe("the writing service", () => {
         global_instructions: "More dialogue",
       }),
     );
+  });
+
+  it("keeps typed text that could not be saved", async () => {
+    const { onChange } = await show("writing", {
+      global_instructions: "Less rain",
+    });
+    const field = screen.getByRole("textbox", {
+      name: "Instructions for every world",
+    });
+    onChange.mockRejectedValueOnce(new Error("Disk is full"));
+    await enter(field, "More dialogue");
+    expect(screen.getByRole("alert")).toHaveTextContent("Disk is full");
+    expect(field).toHaveValue("More dialogue");
+    await act(async () => fireEvent.blur(field));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Saved")).toBeInTheDocument();
+  });
+
+  it("saves an address once when Enter is pressed", async () => {
+    vi.mocked(api.checkLocalModels).mockResolvedValue(remote);
+    const { onChange } = await show("writing", onLlamaCpp);
+    const field = screen.getByLabelText(/Server address/);
+    fireEvent.change(field, { target: { value: remote.base_url } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+      fireEvent.blur(field);
+    });
+    expect(api.checkLocalModels).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(field).toHaveValue(remote.base_url);
   });
 
   it("saves typed text when the page is left with the browser", async () => {

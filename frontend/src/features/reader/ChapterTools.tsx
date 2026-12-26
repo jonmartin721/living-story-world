@@ -8,7 +8,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ChapterOptions, ChapterSummary } from "../../api/types";
 import { IconButton } from "../../components/IconButton";
 import { Popover } from "../../components/Popover";
@@ -44,6 +44,11 @@ export function ChapterTools({
 }) {
   const [rewriting, setRewriting] = useState(false);
   const [change, setChange] = useState("");
+  const rewrite = useRef<HTMLButtonElement>(null);
+  const cancel = () => {
+    setRewriting(false);
+    rewrite.current!.focus();
+  };
   const { version = 1, version_count = 1 } = chapter;
   const drawable =
     canDraw && !!(chapter.image_prompt || chapter.scene_prompt);
@@ -55,6 +60,7 @@ export function ChapterTools({
       <div className="tools">
         {latest && (
           <button
+            ref={rewrite}
             type="button"
             className="text-button"
             disabled={busy}
@@ -140,6 +146,7 @@ export function ChapterTools({
             setRewriting(false);
             onRewrite(change.trim());
           }}
+          onCancel={cancel}
           options={options}
           canDraw={canDraw}
           onOptions={onOptions}
@@ -147,7 +154,7 @@ export function ChapterTools({
           <IconButton
             icon={X}
             label="Cancel"
-            onClick={() => setRewriting(false)}
+            onClick={cancel}
           />
           <button type="submit" className="button" disabled={busy}>
             {change.trim() ? "Rewrite" : "Start over"}

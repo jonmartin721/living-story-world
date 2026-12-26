@@ -8,6 +8,7 @@ export function Composer({
   value,
   onChange,
   onSubmit,
+  onCancel,
   required = false,
   autoFocus = false,
   options,
@@ -19,6 +20,8 @@ export function Composer({
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
+  /** Called for Escape. */
+  onCancel?: () => void;
   required?: boolean;
   autoFocus?: boolean;
   options: ChapterOptions;
@@ -33,6 +36,9 @@ export function Composer({
       onSubmit={(event) => {
         event.preventDefault();
         if (!required || value.trim()) onSubmit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onCancel?.();
       }}
     >
       <textarea
