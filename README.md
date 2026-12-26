@@ -13,6 +13,8 @@
 
 An AI storytelling engine that writes illustrated chapters while maintaining memory. Characters remember past events, locations build history, and your choices actually matter going forward.
 
+**It runs on local models first.** The app finds the model servers already running on your computer, fits the story to your model's context size, and can draw each character with the same face in every picture. There is no account to create and no API key to buy. With local models, your stories and pictures stay on your own machines. Hosted services are optional.
+
 I built this to explore whether AI could handle long-form narrative without turning into word salad by Chapter 3. The interesting engineering problems: keeping a knowledge graph consistent across generations, orchestrating multiple AI providers (text + image) with clean abstractions, and streaming progress in real-time without blocking the UI.
 
 **Built with:** Python, FastAPI, Server-Sent Events, NovelAI-style memory system
@@ -24,6 +26,8 @@ I built this to explore whether AI could handle long-form narrative without turn
 Most AI story generators are goldfish—write one scene, forget everything, write another. I wanted to see if we could maintain a persistent narrative universe where entities (characters, locations, plot threads) survive across generations instead of getting amnesia every chapter.
 
 The project started as an experiment in combining modern AI models with classic text adventure mechanics. Could we have the narrative depth of a novel without requiring the creative effort that services like NovelAI demand from users?
+
+The first version could only use hosted services. Local models have gotten a lot better since then, and that's what got me working on this again. The new version is built for running them yourself, so what you make with it stays private.
 
 Also, I wanted to play with provider-agnostic patterns to avoid vendor lock-in. Being able to A/B test a local model against OpenAI or Gemini is useful when everyone's releasing new models every week.
 
@@ -63,11 +67,23 @@ Already running LM Studio, llama.cpp, vLLM, KoboldCpp, or another OpenAI-compati
 
 **Context size** is how much text the model can read at once. The app uses it to decide how much of the story to send. **Automatic** follows what the server reports, up to 32,768 tokens, and uses 8,192 for Ollama and for servers that don't report a size. You can choose more if your video memory allows it. Below 8,192 tokens the model forgets earlier parts of the story, and Settings warns you about it.
 
-Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Hardware, electricity, and model licenses are still your responsibility.
+Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Ollama also lists cloud models, with `cloud` in their names, and those send the story to Ollama's servers. Hardware, electricity, and model licenses are still your responsibility.
 
 For hosted generation, [Gemini](https://ai.google.dev/gemini-api/docs/pricing) offers a quota-limited free tier that requires a key. [OpenRouter](https://openrouter.ai/models) has a free models router and reaches models from many other companies with one key. Paid providers are optional and labeled in Settings. Generation stays on your selected provider, even when another key is saved. For free illustrations, choose **AI Horde** with a free account key. Community queues can be slow; requests time out after five minutes. Prompts go to volunteer workers. Anonymous keys are not supported because anonymous images are shared with a dataset.
 
-For local illustrations, use **ComfyUI**. Start it, click **Use** next to it in Settings, import an **API-format** workflow, and select its positive text prompt node. The app replaces that prompt and randomizes seeds, while preserving your model and image dimensions. Use local model nodes (for example Z-Image Turbo or FLUX Schnell); ComfyUI's cloud API nodes can incur charges. This connection needs a working workflow with a Save Image node.
+### Local illustrations
+
+Use **ComfyUI** with **FLUX.2 klein 4B**, which is Apache 2.0 licensed and uses about 13 GB of video memory. Put these three files in ComfyUI's `models` folder:
+
+| File | Folder |
+| --- | --- |
+| [flux-2-klein-4b.safetensors](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/main/flux-2-klein-4b.safetensors) (7.8 GB) | `diffusion_models` |
+| [qwen_3_4b_fp4_flux2.safetensors](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors) (3.8 GB) | `text_encoders` |
+| [flux2-vae.safetensors](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors) (0.3 GB) | `vae` |
+
+Start ComfyUI and click **Use** next to it in Settings. Each new character gets a portrait, and every scene they are in is drawn from it, so their face stays the same. The portraits are in the **Lore** panel, where you can change someone's looks and draw them again.
+
+To use another model, import an **API-format** workflow with a Save Image node and select its positive text prompt node. The app replaces that prompt and randomizes seeds, while preserving your model and image dimensions. Characters then follow their written looks only. ComfyUI's cloud API nodes can incur charges.
 
 ---
 
@@ -108,12 +124,13 @@ You can change the latest chapter's choice until you generate the next chapter. 
 ## Features
 
 - **Persistent Memory** - Each new chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now
-- **Multi-Provider Support** - Use Ollama or a local OpenAI-compatible server, or choose a hosted text and image provider in Settings
+- **Local Models First** - Write with Ollama, LM Studio, llama.cpp, vLLM, KoboldCpp or another OpenAI-compatible server, and draw with ComfyUI, on this computer or another one on your network
+- **Consistent Characters** - Everyone gets a portrait, and each scene they are in is drawn from it. This needs ComfyUI with FLUX.2 klein 4B
+- **Optional Hosted Services** - OpenAI, Gemini and OpenRouter for writing, OpenAI and AI Horde for illustrations
 - **Visual Styles** - 12 illustration styles, from storybook ink and oil painting to pixel art and film stills
 - **Genre Presets** - 12 narrative presets tuned for different story types (fantasy, mystery, sci-fi, horror, etc.)
 - **Live Writing** - Read a chapter while it is written and stop it at any point, with status polling to recover from a dropped connection
 - **Choice System** - Choose the next chapter's direction, with changes allowed while it is still the latest chapter
-- **Image Caching** - Avoids redundant API calls by hashing prompts
 - **Random Worlds** - Generator creates unique world combinations with pre-built lore
 - **Web + Desktop + CLI** - Three interfaces (browser, desktop window, command-line)
 
@@ -123,7 +140,7 @@ You can change the latest chapter's choice until you generate the next chapter. 
 
 ### Provider Swapping
 
-One design goal: don't get locked into a single AI provider. OpenAI might be expensive, Gemini might change its free tier, and next month's local model might be good enough.
+One design goal: don't get locked into a single AI provider. OpenAI might be expensive, Gemini might change its free tier, and a better local model might come out next month.
 
 Text providers share a synchronous interface: pass chat messages to `generate()` and receive a `TextGenerationResult` with content, provider, model, and an estimated cost. For example, to use the provider and model selected in Settings:
 
@@ -160,6 +177,7 @@ worlds/<slug>/
 ├── chapters/            # Generated markdown content
 ├── media/
 │   ├── scenes/          # Scene illustrations (PNG)
+│   ├── portraits/       # Character portraits (PNG)
 │   └── index.json       # Media metadata registry
 └── web/
     └── index.html       # Static HTML export (via build command)
@@ -170,7 +188,7 @@ Every chapter takes two requests. The first asks for prose only, so the model ca
 ```json
 {
   "summary": "...",
-  "characters": [{"name": "...", "description": "...", "status": "..."}],
+  "characters": [{"name": "...", "description": "...", "looks": "...", "status": "..."}],
   "locations": [{"name": "...", "description": "..."}],
   "image_prompt": "...",
   "choices": [{"text": "...", "description": "..."}]
@@ -239,16 +257,20 @@ Vendor lock-in sucks. Also, different providers have different strengths: a loca
 These affect how generated images look to a very high degree.
 
 Available illustration styles:
-- `storybook-ink` - Ink and wash illustrations with subtle color accents
+- `storybook-ink` - Pen and ink with soft watercolor washes
+- `watercolor-dream` - Loose watercolor paintings with bleeding edges
+- `gouache` - Matte paint in broad, flat brush strokes
+- `oil-painting` - Classical oil paintings with visible brushstrokes
+- `art-nouveau` - Flowing outlines and ornamental plants
+- `linocut` - Block prints in three flat colors
+- `comic-book` - Classic comic book look with halftone dots
+- `noir-sketch` - Charcoal drawings in black, white and grey
+- `anime` - Hand-painted anime film scenes
+- `cinematic` - Film stills with shallow focus and moody light
 - `pixel-rpg` - 16-bit pixel art style (classic JRPG aesthetic)
 - `lowpoly-iso` - Isometric low-poly scenes
-- `watercolor-dream` - Soft watercolor paintings with bleeding edges
-- `noir-sketch` - High contrast ink drawings (black and white)
-- `art-nouveau` - Art Nouveau poster style with flowing lines
-- `comic-book` - Classic comic book look with halftone dots
-- `oil-painting` - Classical oil paintings with visible brushstrokes
 
-Each style pack includes base prompt, negative prompt, and style modifiers for consistent output.
+Each style is a short description of the technique, placed at the start of every picture's prompt.
 
 ---
 
