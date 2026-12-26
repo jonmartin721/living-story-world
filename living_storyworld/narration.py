@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Optional
 
 from .exceptions import LivingStoryworldError
+from .memory import without_heading
 from .models import WorldState
 from .providers.speech import SpeechProvider
 from .settings import UserSettings
@@ -58,8 +59,7 @@ def split_sentences(paragraph: str) -> list[str]:
 
 def _paragraphs(markdown: str) -> list[str]:
     """The text of each paragraph as the reader shows it, without the chapter title."""
-    text = re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL).replace("\r\n", "\n").strip()
-    text = re.sub(r"\A#{1,3} [^\n]+\n*", "", text)
+    text = without_heading(markdown.replace("\r\n", "\n"))
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"^(?: {0,3}>[ \t]?)+", "", text, flags=re.MULTILINE)
     text = re.sub(r"^ {0,3}(?:#{1,6}|[-*+]|\d+\.) +", "", text, flags=re.MULTILINE)
