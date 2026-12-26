@@ -13,7 +13,6 @@ jobs:
   check-changelog:
     name: Verify Changelog Updated
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v7
 
@@ -22,6 +21,7 @@ jobs:
         run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
 
       - name: Check if changelog contains version
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           VERSION=${{ steps.get_version.outputs.VERSION }}
           if ! grep -q "## \[$VERSION\]" CHANGELOG.md; then
@@ -96,27 +96,63 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
 
       - name: Build with PyInstaller
         run: |
           pyinstaller LivingStoryworld.spec --clean
 
       - name: Rename executable for release
-        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: mv "dist/${{ matrix.artifact_name }}" "dist/${{ matrix.asset_name }}"
+
+      - name: Start the app and load its page
+        shell: bash
         run: |
-          cp dist/${{ matrix.artifact_name }} dist/${{ matrix.asset_name }}
+          mkdir smoke && cd smoke
+          START=""
+          if [ "${{ matrix.platform }}" = linux ]; then START="xvfb-run -a"; fi
+          PYTHONUNBUFFERED=1 $START "../dist/${{ matrix.asset_name }}" > app.log 2>&1 &
+          for _ in $(seq 60); do
+            if curl -fs http://127.0.0.1:8001/api/worlds > /dev/null; then break; fi
+            sleep 1
+          done
+          sleep 10
+          cat app.log
+          curl -fs http://127.0.0.1:8001/ | grep -q "Living Storyworld"
+          curl -fs http://127.0.0.1:8001/api/settings > /dev/null
+          # The Linux build has no window toolkit and opens the browser instead.
+          if [ "${{ matrix.platform }}" != linux ]; then ! grep -q "ERROR" app.log; fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset_name }}
-          path: dist/${{ matrix.artifact_name }}
+          path: dist/${{ matrix.asset_name }}
+
+  release:
+    name: Publish the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Take the release notes from the changelog
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            /^## \[/ { found = index($0, "[" version "]") }
+            found && !/^## \[/
+          ' CHANGELOG.md > notes.md
 
       - name: Create release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/${{ matrix.asset_name }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          body_path: notes.md
+          files: dist/*
+          fail_on_unmatched_files: true
