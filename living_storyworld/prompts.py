@@ -264,8 +264,9 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     if cfg.enable_choices:
         fields.append(
             f"choices: {CHOICE_COUNT} different things the main character could do next, starting from the last moment "
-            "of the chapter. text is the action, in at most 12 words. description says what it could lead to or cost, "
-            "in one sentence. None of them ends the story."
+            "of the chapter. text is the action, in at most 12 words. description is one short remark on it, in at "
+            "most 10 words: something the main character knows that makes it tempting or hard, such as \"The lock is "
+            "new\" or \"She will want tea first\". Not what could happen. None of them ends the story."
         )
     shape = json.dumps(_example(notes_schema(cfg.enable_choices)))
     user = "".join(
