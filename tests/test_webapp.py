@@ -81,27 +81,17 @@ class TestStaticFileServing:
 
     def test_worlds_static_files(self):
         """Worlds static files are served."""
-        # Create a test world file
         from living_storyworld.storage import WORLDS_DIR
         from living_storyworld.webapp import app
 
-        test_world = WORLDS_DIR / "test-static"
-        test_file = test_world / "test.txt"
-        test_file.parent.mkdir(parents=True, exist_ok=True)
-        test_file.write_text("test content")
+        picture = WORLDS_DIR / "test-static" / "media" / "scenes" / "scene.png"
+        picture.parent.mkdir(parents=True)
+        picture.write_bytes(b"picture")
 
-        try:
-            client = TestClient(app)
-            response = client.get("/worlds/test-static/test.txt")
+        response = TestClient(app).get("/worlds/test-static/media/scenes/scene.png")
 
-            # Should serve the file
-            assert response.status_code in (200, 404)  # Depends on routing setup
-        finally:
-            # Cleanup
-            if test_file.exists():
-                test_file.unlink()
-            if test_world.exists() and not any(test_world.iterdir()):
-                test_world.rmdir()
+        assert response.status_code == 200
+        assert response.content == b"picture"
 
 
 class TestStartupValidation:

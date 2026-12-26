@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Generator
@@ -7,8 +8,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-# Unit tests must not pick up the developer's real credentials from .env.
+# Unit tests must not pick up the developer's real credentials from .env, or change their worlds and settings.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ["LIVING_STORYWORLD_ROOT"] = os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 
 from living_storyworld.api import chapters, worlds
 from living_storyworld.api.world_operations import active_world_operations
@@ -23,6 +25,10 @@ from living_storyworld.models import (
 from living_storyworld.settings import UserSettings
 from living_storyworld.storage import world_dirs
 from living_storyworld.world import save_world
+
+
+def pytest_unconfigure():
+    shutil.rmtree(os.environ["LIVING_STORYWORLD_ROOT"], ignore_errors=True)
 
 
 @pytest.fixture
