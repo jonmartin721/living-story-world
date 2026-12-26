@@ -12,7 +12,7 @@ Local models can now write and illustrate a whole story, so this version is buil
 ### Added
 - Local writing with Ollama or any OpenAI-compatible server, on this computer or another one on your network
 - Local illustrations with ComfyUI. It needs no workflow if FLUX.2 klein 4B is installed
-- Portraits of the characters in Lore. With FLUX.2 klein, every new character gets one, and scenes are drawn from them so faces stay the same. With other services, draw them yourself
+- Portraits of the characters in Lore. With FLUX.2 klein, new characters get one when a chapter is illustrated, and scenes are drawn from up to four of them so faces stay the same. With other services, draw them yourself
 - Settings lists the model servers and ComfyUI running on this computer, so you can switch to one without typing its address
 - Read a chapter while it is written, and stop it at any point
 - Context size for local models. It follows the server unless you choose one, and the app warns you when it is too small to remember the story

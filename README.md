@@ -67,7 +67,7 @@ Already running LM Studio, llama.cpp, vLLM, KoboldCpp, or another OpenAI-compati
 
 **Context size** is how much text the model can read at once. The app uses it to decide how much of the story to send. **Automatic** follows what the server reports, up to 32,768 tokens, and uses 8,192 for Ollama and for servers that don't report a size. You can choose more if your video memory allows it. Below 8,192 tokens the model forgets earlier parts of the story, and Settings warns you about it.
 
-Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Ollama also lists cloud models, with `cloud` in their names, and those send the story to Ollama's servers. Hardware, electricity, and model licenses are still your responsibility.
+Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Ollama's cloud models are not offered, because they run on Ollama's servers. Hardware, electricity, and model licenses are still your responsibility.
 
 For hosted generation, [Gemini](https://ai.google.dev/gemini-api/docs/pricing) offers a quota-limited free tier that requires a key. [OpenRouter](https://openrouter.ai/models) has a free models router and reaches models from many other companies with one key. Paid providers are optional and labeled in Settings. Generation stays on your selected provider, even when another key is saved. For free illustrations, choose **AI Horde** with a free account key. Community queues can be slow; requests time out after five minutes. Prompts go to volunteer workers. Anonymous keys are not supported because anonymous images are shared with a dataset.
 
@@ -81,7 +81,7 @@ Use **ComfyUI** with **FLUX.2 klein 4B**, which is Apache 2.0 licensed and uses 
 | [qwen_3_4b_fp4_flux2.safetensors](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors) (3.8 GB) | `text_encoders` |
 | [flux2-vae.safetensors](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors) (0.3 GB) | `vae` |
 
-Start ComfyUI and click **Use** next to it in Settings. Each new character gets a portrait, and every scene they are in is drawn from it, so their face stays the same. The portraits are in the **Lore** panel, where you can change someone's looks and draw them again.
+Start ComfyUI and click **Use** next to it in Settings. Each new character in an illustrated chapter gets a portrait, and later scenes are drawn from it, so their face stays the same. A scene can use up to four portraits, and anyone else in it follows their written looks. The portraits are in the **Lore** panel, where you can change someone's looks and draw them again.
 
 To use another model, import an **API-format** workflow with a Save Image node and select its positive text prompt node. The app replaces that prompt and randomizes seeds, while preserving your model and image dimensions. Characters then follow their written looks only. ComfyUI's cloud API nodes can incur charges.
 
@@ -125,7 +125,7 @@ You can change the latest chapter's choice until you generate the next chapter. 
 
 - **Persistent Memory** - Each new chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now
 - **Local Models First** - Write with Ollama, LM Studio, llama.cpp, vLLM, KoboldCpp or another OpenAI-compatible server, and draw with ComfyUI, on this computer or another one on your network
-- **Consistent Characters** - Everyone gets a portrait, and each scene they are in is drawn from it. This needs ComfyUI with FLUX.2 klein 4B
+- **Consistent Characters** - New characters get a portrait, and scenes are drawn from up to four of them so faces stay the same. This needs ComfyUI with FLUX.2 klein 4B
 - **Optional Hosted Services** - OpenAI, Gemini and OpenRouter for writing, OpenAI and AI Horde for illustrations
 - **Visual Styles** - 12 illustration styles, from storybook ink and oil painting to pixel art and film stills
 - **Genre Presets** - 12 narrative presets tuned for different story types (fantasy, mystery, sci-fi, horror, etc.)
