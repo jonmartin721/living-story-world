@@ -2,7 +2,7 @@
 import os
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('living_storyworld/web', 'web')]
+datas = [('living_storyworld/web', 'web'), ('living_storyworld/fonts', 'living_storyworld/fonts')]
 binaries = []
 hiddenimports = [
     'living_storyworld',

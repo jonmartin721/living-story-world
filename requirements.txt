@@ -7,6 +7,7 @@ requests>=2.34.2
 httpx2>=2.0.0
 google-genai>=3.0.0,<4
 pywebview>=5.0.0
-Pillow>=10.0.0
+markdown-it-py>=3.0.0
+Pillow>=10.1.0
 pythonnet>=3.0.0; sys_platform == 'win32'
 pywin32>=306; sys_platform == 'win32'
