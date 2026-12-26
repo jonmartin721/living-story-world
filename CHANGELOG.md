@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-26
+
 ### Added
 - Listen to a chapter with Kokoro or another speech server on your computer or network. The sentence being read is marked, and you can skip by paragraph and change the voice and speed
 
@@ -58,6 +60,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/jonmartin721/living-story-world/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/jonmartin721/living-story-world/compare/v1.0.2...v2.0.0
 [1.0.2]: https://github.com/jonmartin721/living-story-world/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/jonmartin721/living-story-world/releases/tag/v1.0.1
