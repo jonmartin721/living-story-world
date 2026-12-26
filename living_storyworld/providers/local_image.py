@@ -34,6 +34,8 @@ def find_klein(base_url: str) -> dict[str, str]:
     found = {}
     for folder, (pattern, _) in KLEIN_FILES.items():
         response = requests.get(f"{base_url}/api/models/{folder}", timeout=8, allow_redirects=False)
+        if response.status_code == 404:  # It does not have this folder
+            continue
         response.raise_for_status()
         # The base version of the model needs many more steps than the workflow below takes.
         names = [name for name in response.json() if re.search(pattern, name, re.I) and "base" not in name.lower()]

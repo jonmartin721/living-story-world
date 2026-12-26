@@ -87,14 +87,21 @@ def cmd_chapter(args: argparse.Namespace) -> None:
     )
 
     if not args.no_images and settings.image_provider != "none" and (ch.image_prompt or ch.scene_prompt):
-        image_model = resolve_image_model(cfg, settings)
-        scene = ch.image_prompt or ch.scene_prompt or ""
-        result = illustrate(dirs["base"], image_model, cfg.style_pack, scene, state, ch.number)
-        out = result.image_path
-        ch.image_model_used = result.model
-        ch.scene_filename = out.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+        _draw_scene(slug, cfg, state, dirs, ch.image_prompt or ch.scene_prompt or "", ch.number)
+
+
+def _draw_scene(slug, cfg, state, dirs, scene: str, chapter_num: Optional[int]) -> None:
+    model = resolve_image_model(cfg, load_user_settings())
+    try:
+        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, chapter_num)
+        for chapter in state.chapters:
+            if chapter.number == chapter_num:
+                chapter.scene_filename = result.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+                chapter.image_model_used = result.model
+    finally:
+        # Portraits that were finished are kept even if the scene was not.
         save_world(slug, cfg, state, dirs)
-        print(f"Generated scene image -> [green]{out.relative_to(dirs['base'])}[/]")
+    print(f"Generated scene image -> [green]{result.image_path.relative_to(dirs['base'])}[/]")
 
 
 def cmd_image(args: argparse.Namespace) -> None:
@@ -119,15 +126,7 @@ def cmd_image(args: argparse.Namespace) -> None:
                     break
         if not prompt:
             raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
-        image_model = resolve_image_model(cfg, load_user_settings())
-        result = illustrate(dirs["base"], image_model, cfg.style_pack, prompt, state, chap_num)
-        out = result.image_path
-        for chapter in state.chapters:
-            if chapter.number == chap_num:
-                chapter.scene_filename = out.relative_to(dirs["base"] / "media" / "scenes").as_posix()
-                chapter.image_model_used = result.model
-        save_world(slug, cfg, state, dirs)
-        print(f"Generated scene image -> [green]{out.relative_to(dirs['base'])}[/]")
+        _draw_scene(slug, cfg, state, dirs, prompt, chap_num)
     else:
         raise SystemExit("[yellow]Only 'scene' images are implemented in MVP.[/]")
 

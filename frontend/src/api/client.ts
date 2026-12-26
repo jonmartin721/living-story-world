@@ -143,7 +143,7 @@ export const api = {
     }),
   drawPortrait: (slug: string, characterId: string, looks: string) =>
     request<Character>(
-      `/api/worlds/${slug}/characters/${characterId}/portrait`,
+      `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait`,
       { method: "POST", body: JSON.stringify({ looks }) },
     ),
   deleteChapter: (slug: string, chapterNumber: number) =>

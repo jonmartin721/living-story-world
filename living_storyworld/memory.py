@@ -134,10 +134,10 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
 
 
 def keep_appearances(earlier: WorldState, now: WorldState) -> None:
-    """Give the people of an earlier state the looks and portraits they have now."""
+    """Give the people of an earlier or rewritten state the looks and portraits they have now."""
     for person_id, person in earlier.characters.items():
         if latest := now.characters.get(person_id):
-            person.looks, person.portrait = latest.looks, latest.portrait
+            person.looks, person.portrait = latest.looks or person.looks, latest.portrait or person.portrait
 
 
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:

@@ -80,7 +80,8 @@ def draw_portrait(
         f"{style} Close-up portrait, head and shoulders filling the frame. {looks}, facing the viewer. "
         "Plain light background."
     )
-    name = f"{person.id}-{uuid.uuid4().hex[:8]}.png"
+    # Not after their id: in older worlds that can be anything the model wrote.
+    name = f"{uuid.uuid4().hex}.png"
     _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", stop=stop)
     person.portrait = name
 

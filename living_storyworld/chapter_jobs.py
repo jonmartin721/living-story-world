@@ -58,7 +58,7 @@ async def run_chapter_job(
         cfg, state, dirs = await in_thread(load_world, slug)
         settings = await in_thread(load_user_settings)
 
-        replaced = None
+        replaced, latest = None, state
         if chapter_num is not None:
             replaced = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
             if replaced is None:
@@ -74,7 +74,6 @@ async def run_chapter_job(
                 return
             # Never prompt a reroll with the chapter being replaced or with a future number.
             context = replaced.entity_context or state.to_dict()
-            latest = state
             state = WorldState.from_dict(
                 {
                     **context,
@@ -125,6 +124,8 @@ async def run_chapter_job(
         chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number, filename)
         chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if replaced:
+            # Also for people who first appeared in the chapter that is replaced
+            keep_appearances(state, latest)
             chapter.image_model_used = replaced.image_model_used
             prior_scene = find_chapter_scene_path(dirs["base"], slug, replaced)
             chapter.scene_filename = prior_scene.removeprefix(f"/worlds/{slug}/media/scenes/") if prior_scene else ""
@@ -154,14 +155,15 @@ async def run_chapter_job(
                 on_portrait=on_portrait,
             )
             try:
-                image = await _report(queue, drawing, drawing_progress, stop)
-                chapter.scene_filename = image.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
-                chapter.image_model_used = image.model
-                await in_thread(save_world, slug, cfg, state, dirs)
+                try:
+                    image = await _report(queue, drawing, drawing_progress, stop)
+                    chapter.scene_filename = image.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+                    chapter.image_model_used = image.model
+                finally:
+                    # Portraits that were finished are kept even if the scene was not.
+                    await in_thread(save_world, slug, cfg, state, dirs)
             except GenerationStopped:
                 logger.info("Illustration skipped for %s", job_id)
-                # Keep the portraits that were finished.
-                await in_thread(save_world, slug, cfg, state, dirs)
             except Exception as exc:
                 logger.exception("Illustration failed for %s", job_id)
                 reason = describe_error(exc, "Something went wrong while drawing it.")

@@ -82,6 +82,8 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
             ),
         )
     except LivingStoryworldError as exc:
+        # Portraits that were finished are kept even if the scene was not.
+        save_world(slug, cfg, state, dirs)
         raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
     image_path = result.image_path
     scene_filename = image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
@@ -91,7 +93,6 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
             ch.generated_at = time.strftime("%Y-%m-%d %I:%M:%S %p")
             ch.image_model_used = result.model
             ch.scene_filename = scene_filename
-    # New portraits are kept even for a picture without a chapter.
     save_world(slug, cfg, state, dirs)
 
     return {

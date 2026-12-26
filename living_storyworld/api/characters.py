@@ -23,10 +23,10 @@ executor = ThreadPoolExecutor(max_workers=2)
 
 
 class PortraitRequest(BaseModel):
-    looks: Optional[str] = Field(None, max_length=500, description="New looks, or none to keep them")
+    looks: Optional[str] = Field(None, max_length=2000, description="New looks, or none to keep them")
 
 
-@router.post("/{character_id}/portrait")
+@router.post("/{character_id:path}/portrait")
 async def create_portrait(
     character_id: str, request: PortraitRequest, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
 ) -> dict:

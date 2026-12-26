@@ -4,6 +4,7 @@ import asyncio
 import json
 import threading
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -53,6 +54,17 @@ def service(monkeypatch):
         monkeypatch.setattr(f"living_storyworld.{module}.load_user_settings", lambda: settings)
     provider.settings = settings
     return provider
+
+
+def fail_at_the_scene(service):
+    draw = service.generate.side_effect
+
+    def generate(**request):
+        if request["references"]:
+            raise RuntimeError("Out of memory")
+        return draw(**request)
+
+    service.generate.side_effect = generate
 
 
 class TestIllustrate:
@@ -159,6 +171,32 @@ class TestChapters:
         assert characters["bryn"].portrait and not characters["olin"].portrait
 
     @pytest.mark.asyncio
+    async def test_a_failed_scene_keeps_the_portraits_already_drawn(self, stored_world, service):
+        cfg, _, base = stored_world
+        fail_at_the_scene(service)
+        updates = await self.write(cfg.slug, self.notes("Bryn"))
+        assert "Out of memory" in updates[-1]["chapter"]["warning"]
+        assert (base / "media/portraits" / load_world(cfg.slug)[1].characters["bryn"].portrait).exists()
+
+    @pytest.mark.asyncio
+    async def test_rewriting_the_first_chapter_keeps_looks_changed_since(self, stored_world, service):
+        cfg, _, base = stored_world
+        await self.write(cfg.slug, self.notes("Bryn"))
+        _, state, dirs = load_world(cfg.slug)
+        bryn = state.characters["bryn"]
+        bryn.looks = "a short person"
+        draw_portrait(base, "workflow", "gouache", bryn)
+        save_world(cfg.slug, cfg, state, dirs)
+
+        await self.write(cfg.slug, self.notes("Bryn", "Olin"), chapter_num=1)
+        characters = load_world(cfg.slug)[1].characters
+        assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", bryn.portrait)
+        assert characters["olin"].looks == "a person with a Olin badge"
+        assert sorted(path.name for path in (base / "media/portraits").iterdir()) == sorted(
+            person.portrait for person in characters.values()
+        )
+
+    @pytest.mark.asyncio
     async def test_rewriting_and_deleting_keep_current_portraits_only(self, stored_world, service, monkeypatch):
         cfg, _, base = stored_world
         monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
@@ -189,7 +227,8 @@ class TestPortraitApi:
         state.characters = {**people("Bryn"), "tove": Character(id="tove", name="Tove")}
         state.chapters = [Chapter(number=1, title="One", filename="1.md")]
         save_world(cfg.slug, cfg, state)
-        return lambda person, **body: TestClient(app).post(f"/api/worlds/{cfg.slug}/characters/{person}/portrait", json=body)
+        address = f"/api/worlds/{cfg.slug}/characters"
+        return lambda person, **body: TestClient(app).post(f"{address}/{quote(person, safe='')}/portrait", json=body)
 
     def test_draws_from_the_saved_or_the_new_looks(self, draw, service):
         first = draw("bryn").json()
@@ -204,9 +243,20 @@ class TestPortraitApi:
         service.settings.image_provider = "none"
         assert "illustration service" in draw("bryn").json()["detail"]
 
-    def test_a_picture_without_a_chapter_keeps_the_new_portrait(self, draw, service):
+    @pytest.mark.parametrize("person", ["npc:mara", "../../mara", "mara/vell", "mara#1", 'the "mara"?'])
+    def test_ids_from_older_worlds_can_be_anything(self, draw, service, stored_world, person):
+        cfg, state, base = stored_world
+        state.characters[person] = Character(id=person, name="Mara", looks="a tall person")
+        save_world(cfg.slug, cfg, state)
+        assert draw(person).json()["portrait"] == load_world(cfg.slug)[1].characters[person].portrait
+        assert len(list((base / "media/portraits").glob("*.png"))) == 1
+
+    @pytest.mark.parametrize("works", [True, False])
+    def test_a_picture_without_a_chapter_keeps_the_new_portrait(self, draw, service, works):
+        if not works:
+            fail_at_the_scene(service)
         response = TestClient(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."})
-        assert response.status_code == 200
+        assert response.status_code == (200 if works else 502)
         assert load_world("harbor")[1].characters["bryn"].portrait
 
     def test_a_failure_changes_nothing(self, draw, service):
@@ -223,11 +273,12 @@ class TestKlein:
     def comfyui(self, monkeypatch):
         files, sent = {folder: list(names) for folder, names in FILES.items()}, []
 
-        def reply(data):
-            return MagicMock(json=lambda: data)
+        def reply(data, status=200):
+            return MagicMock(status_code=status, json=lambda: data)
 
         def get(url, **options):
-            return reply(files[url.rsplit("/", 1)[-1]])
+            folder = url.rsplit("/", 1)[-1]
+            return reply(files[folder]) if folder in files else reply({}, 404)
 
         def post(url, files=None, **options):
             sent.append(files["image"][0])
@@ -278,6 +329,8 @@ class TestKlein:
         check = lambda: TestClient(app).post("/api/settings/comfyui", json=body)  # noqa: E731
         assert check().json()["missing"] == []
         comfyui.files["vae"].clear()
+        assert check().json()["missing"] == ["flux2-vae.safetensors"]
+        del comfyui.files["vae"]
         assert check().json()["missing"] == ["flux2-vae.safetensors"]
         monkeypatch.setattr(
             "living_storyworld.providers.local_image.requests.get", MagicMock(side_effect=requests.ConnectionError)
