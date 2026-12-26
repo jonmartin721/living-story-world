@@ -7,7 +7,7 @@ Thanks for your interest in contributing! This project welcomes contributions in
 Some areas I'd like to explore:
 
 - More visual styles and story genres
-- Character and location portraits
+- Pictures of places, like the character portraits
 - Better ways to handle story endings
 - Improved visual transitions between chapters
 - Theming "Read" mode
