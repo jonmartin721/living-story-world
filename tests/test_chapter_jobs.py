@@ -321,6 +321,7 @@ async def test_progress_follows_the_words_written(stored_world):
     queue = asyncio.Queue()
 
     def write(base_dir, cfg, state, *, chapter_length, on_text):
+        time.sleep(0.25)
         for text in ("", "word " * 250, "word " * 600):
             on_text(text)
             time.sleep(0.25)
@@ -334,6 +335,7 @@ async def test_progress_follows_the_words_written(stored_world):
     writing = [update for update in _drain_queue(queue) if update["stage"] == "text"]
     assert [(update["percent"], update["message"]) for update in writing] == [
         (5, "Waiting for the model... 0s"),
+        (5, "Planning the chapter... 0s"),
         (42, "250 words"),
         (80, "600 words"),
     ]

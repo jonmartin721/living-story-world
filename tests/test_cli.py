@@ -45,8 +45,9 @@ def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
     monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: UserSettings())
     monkeypatch.setattr("living_storyworld.generator.ask", write)
     main(["chapter", "--world", "harbor", "--preset", "gothic-horror", "--focus", "the lighthouse"])
-    assert PRESETS["gothic-horror"].text_instructions in prompts[0]
-    assert "the lighthouse" in prompts[0]
+    for prompt in prompts[:2]:
+        assert PRESETS["gothic-horror"].direction in prompt
+        assert "the lighthouse" in prompt
     config, state, _ = load_world("harbor")
     assert config.preset == "cozy-adventure"
     assert len(state.chapters) == 1

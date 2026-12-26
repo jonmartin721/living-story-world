@@ -12,9 +12,9 @@ from .presets import DEFAULT_PRESET, PRESETS, Preset
 CHAPTER_WORDS = {"short": 500, "medium": 1000, "long": 2000}
 # Models keep to a number of scenes and paragraphs far better than to a word count.
 CHAPTER_SHAPE = {
-    "short": "one short scene of 4 to 6 paragraphs",
-    "medium": "one scene of 8 to 11 paragraphs",
-    "long": "two scenes, 16 to 22 paragraphs in all",
+    "short": "one short scene, 15 to 20 paragraphs",
+    "medium": "one or two scenes, 30 to 40 paragraphs in all",
+    "long": "two or three scenes, 60 to 75 paragraphs in all",
 }
 CHOICE_COUNT = 3
 
@@ -26,24 +26,56 @@ MATURITY = {
 }
 
 WRITER = """\
-You are a novelist writing a serialized story one chapter at a time. Reply with the chapter itself and nothing else: no notes, no summary, no comments on the writing.
+You are writing a novel that people read because they like the people in it and want to know what happens. You write one chapter at a time. Reply with the chapter and nothing else.
 
-- Keep the story moving. Characters act, travel and decide.
-- Use plain, exact sentences. Name the thing and say what it does. One comparison in the whole chapter is plenty.
-- Put two or more people in a scene who want different things, and let them talk.
-- Show a feeling through what someone does or says, and trust the reader to understand it without a comment.
-- Pick odd, specific details that belong only to this place and these people.
-- Use full stops and commas instead of dashes. Finish paragraphs on an action or a line of speech.
-- Now and then something is funny, petty or goes wrong in a small way.
+How this book is written:
+- Plain prose. The narrator stays close to one person, sees what that person would see and shares their opinions about it.
+- People talk the way people talk, in any century: "I'm", "don't", "she'll", half sentences. They interrupt, dodge the question, get things wrong and change the subject. Whoever speaks wants something from the other person right now, and each reply gives, refuses or reveals something new. Every time someone else speaks, a new paragraph starts.
+- Things happen for ordinary reasons: money, a boss, a promise, a grudge, being late. When something strange turns up, people do what people do. They doubt it, check it, argue about it or try to use it.
+- The reader always knows where everyone is, what they are trying to get done and what is in the way.
+- Say what a thing is and what it does. The reader can tell what it means.
+- An hour can pass in one line. A good argument can take a page.
+- People have flaws and mixed motives. Something is often funny, petty or goes wrong in a small way.
 - Stay true to what has happened: who has met whom, where people are and what they know.
-- Characters have flaws, mixed motives and things they hide. Not everyone is redeemed.
-- Give new characters distinctive names that fit the world. Never use Elara, Lyra, Aria, Kira, Zara, Seraphina, Theron, Kael, Alaric, Aiden, Eira, Orion, Maren or Voss."""
+- A scene stops on something somebody does or says.
 
-FIRST_CHAPTER = (
-    "This is the first chapter. Open on one character in the middle of a specific situation and show who they are "
-    "through what they do. Raise one clear question or threat that can carry the next few chapters. Let the world "
-    "show through the scene instead of explaining it."
-)
+This passage from another book shows the sound to aim for. Take nothing else from it, no names, places or events.
+
+The van wouldn't start, so Pell took the bus with the fish.
+
+It was forty pounds of halibut in a cooler meant for picnics, and it leaked. A boy across the aisle watched the puddle work its way toward his shoes.
+
+"Is that blood?"
+
+"It's mostly ice," Pell said.
+
+"Mostly," said the boy's mother.
+
+Pell got off two stops early. That left eleven blocks, uphill, and the restaurant wanted the fish by four. At ten past he set the cooler down on the kitchen floor and waited for Dana to look up from the invoices. She didn't.
+
+"You're late."
+
+"The van died."
+
+"You said you fixed the van."
+
+"I said I looked at it." He sat down on an upturned crate. His hands had stopped closing properly around block six. "Can you pay me today? I know it's supposed to be Friday."
+
+Now she looked up. "What happened to last Friday's?"
+
+He had been working on an answer to that since the bus, and it still wasn't any good. "It was my brother's," he said. "It turns out."
+"""
+
+PLANNER = "You plan the chapters of a novel for the person who writes it."
+
+# Without a plan, models hint at things instead of letting them happen.
+PLAN = """\
+Plan this chapter before it is written. Reply with these five lines and nothing else, each with one or two plain sentences:
+Wants: what the main character is trying to get done in this chapter, and the practical reason why.
+In the way: who wants something else, and why that makes sense from where they stand.
+Happens: two or three things that happen, each one because of the one before.
+Learned: something the reader finds out for certain. A fact, not a hint. If earlier chapters left a question open, answer one.
+Changed: what is different at the end and can't be taken back."""
 
 NOTE_TAKER = (
     "You keep the notes for a serialized story. Read the chapter and write down what happened, using only what the "
@@ -70,48 +102,16 @@ def readers_choice(state: WorldState) -> Optional[Choice]:
     return next((choice for choice in latest.choices if choice.id == latest.selected_choice_id), None)
 
 
-def chapter_messages(
-    cfg: WorldConfig,
-    state: WorldState,
-    story_so_far: str,
-    chapter_length: str = "medium",
-    focus: Optional[str] = None,
-    global_instructions: Optional[str] = None,
-) -> list[dict[str, str]]:
-    preset = preset_for(cfg)
-    system = [WRITER, preset.system_directives, MATURITY.get(cfg.maturity_level, MATURITY["general"])]
-    system += [text for text in (global_instructions, cfg.world_instructions) if text]
-
-    task = [FIRST_CHAPTER if not state.chapters else (
-        "Continue from the moment the previous chapter ended, without retelling it. Bring in a new complication or "
-        "reveal something new, and do not repeat a place or a beat from recent chapters."
-    )]
-    task.append(preset.text_instructions)
-    task.append(
-        "End at the moment the main character has to decide what to do next. Do not make the decision."
-        if cfg.enable_choices
-        else "End on a strong closing beat."
-    )
-    task.append(
-        "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
-        f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
-        f"{target_words(chapter_length):,} words, and stop. Someone else is there from the first paragraphs on, and about half "
-        "of the lines are people talking to each other. Keep to this length even if earlier chapters were longer."
-    )
-
-    # Left alone, a model gives the main character of nearly every world the same name.
-    first, *others = random.Random(f"{cfg.slug} {state.next_chapter}").sample("ABCDEFGHIJLMNOPRSTVW", 5)
-    task.append(
-        f"Anyone new who has no name yet gets one that fits this world. The first starts with {first}, "
-        f"the next ones with {', '.join(others)}."
-    )
-
+def _chapter_request(
+    cfg: WorldConfig, state: WorldState, story_so_far: str, focus: Optional[str], *more: tuple[str, str]
+) -> str:
+    """Everything the model has to know about a chapter, and last what to do with it."""
     choice = readers_choice(state)
     decision = None
     if choice:
         decision = f"{choice.text}\n{choice.description or ''}".strip()
         decision += "\nThis chapter begins with that decision and follows its consequences."
-    user = "".join(
+    return "".join(
         [
             section("World", f"{cfg.title}\n{cfg.theme}"),
             section("Lore", cfg.memory),
@@ -119,10 +119,72 @@ def chapter_messages(
             section("Author's note", cfg.authors_note),
             section("What the reader chose to happen next", decision),
             section("Focus for this chapter", focus),
-            section(f"Write chapter {state.next_chapter}", "\n\n".join(task)),
+            *(section(heading, body) for heading, body in more),
         ]
+    ).strip()
+
+
+def _instructions(role: str, cfg: WorldConfig, global_instructions: Optional[str]) -> str:
+    maturity = MATURITY.get(cfg.maturity_level, MATURITY["general"])
+    parts = [role, preset_for(cfg).direction, maturity, global_instructions, cfg.world_instructions]
+    return "\n\n".join(part.strip() for part in parts if part)
+
+
+def _new_names(cfg: WorldConfig, state: WorldState) -> str:
+    # Left alone, a model gives the main character of nearly every world the same name.
+    first, *others = random.Random(f"{cfg.slug} {state.next_chapter}").sample("ABCDEFGHIJLMNOPRSTVW", 5)
+    return (
+        "Anyone new who has no name yet gets one that people in this world really have, not one from a novel. "
+        f"The first starts with {first}, the next ones with {', '.join(others)}."
     )
-    return [{"role": "system", "content": "\n\n".join(system)}, {"role": "user", "content": user.strip()}]
+
+
+def plan_messages(
+    cfg: WorldConfig,
+    state: WorldState,
+    story_so_far: str,
+    focus: Optional[str] = None,
+    global_instructions: Optional[str] = None,
+) -> list[dict[str, str]]:
+    task = f"{PLAN}\n\n{_new_names(cfg, state)}"
+    if state.chapters:
+        task += " It starts where the previous chapter ended, and does not repeat a place or an event from recent ones."
+    return [
+        {"role": "system", "content": _instructions(PLANNER, cfg, global_instructions)},
+        {
+            "role": "user",
+            "content": _chapter_request(cfg, state, story_so_far, focus, (f"Plan chapter {state.next_chapter}", task)),
+        },
+    ]
+
+
+def chapter_messages(
+    cfg: WorldConfig,
+    state: WorldState,
+    story_so_far: str,
+    chapter_length: str = "medium",
+    focus: Optional[str] = None,
+    global_instructions: Optional[str] = None,
+    plan: str = "",
+) -> list[dict[str, str]]:
+    task = [
+        "Continue from the moment the previous chapter ended, without retelling it."
+        if state.chapters
+        else "This is the first chapter. Open on the main character in the middle of doing something. The reader soon "
+        "knows who they are, what they want today and what is in the way.",
+        "Stop at the moment the main character has to decide what to do next, and leave the decision open."
+        if cfg.enable_choices
+        else "Stop when the scene is over, without summing up what it meant.",
+        "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
+        f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
+        f"{target_words(chapter_length):,} words. Keep to this length even if earlier chapters were longer.",
+        _new_names(cfg, state),
+    ]
+    more = [("Plan for this chapter", plan), (f"Write chapter {state.next_chapter}", "\n\n".join(task))]
+    return [
+        {"role": "system", "content": _instructions(WRITER, cfg, global_instructions)},
+        {"role": "user", "content": _chapter_request(cfg, state, story_so_far, focus, *more)},
+    ]
 
 
 def _object(**properties) -> dict:
