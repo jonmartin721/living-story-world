@@ -98,12 +98,32 @@ The app never switches to a hosted service by itself. If you choose one, your st
 
 ## Quick start
 
-> [!NOTE]
-> The downloads under [Releases](https://github.com/jonmartin721/living-story-world/releases) are still version 1.0.2, which only works with hosted services. Until 2.0 is out, run the current version as shown here.
-
 **1. Start a model server.** If you don't have one, install [Ollama](https://ollama.com/download) and download a model that fits your graphics card. Larger models are better at keeping names and plots straight.
 
-**2. Start the app.** You need [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+**2. Start the app.** Download it for [Windows](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-windows-x64.exe), [macOS](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-macos-arm64) (Apple silicon) or [Linux](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-linux-x64), put it in its own folder and start it there. Your worlds are saved next to it.
+
+<details>
+<summary>If your computer blocks it</summary>
+
+The downloads aren't signed. On Windows, click **More info**, then **Run anyway**. On macOS and Linux, open a terminal in the folder and allow the file to run:
+
+```bash
+# macOS
+xattr -d com.apple.quarantine LivingStoryworld-macos-arm64
+chmod +x LivingStoryworld-macos-arm64
+./LivingStoryworld-macos-arm64
+
+# Linux
+chmod +x LivingStoryworld-linux-x64
+./LivingStoryworld-linux-x64
+```
+
+</details>
+
+<details>
+<summary>Run it from source instead</summary>
+
+You need [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
 git clone https://github.com/jonmartin721/living-story-world.git
@@ -111,10 +131,7 @@ cd living-story-world
 uv run --python 3.12 --no-project --with-requirements requirements.txt python -m living_storyworld
 ```
 
-<details>
-<summary>Without uv</summary>
-
-Install [Python 3.11 or newer](https://www.python.org/downloads/), then run this in the `living-story-world` folder.
+Without uv, install [Python 3.11 or newer](https://www.python.org/downloads/), then run this in the `living-story-world` folder.
 
 Windows:
 
@@ -132,9 +149,11 @@ python3 -m venv .venv
 .venv/bin/python -m living_storyworld
 ```
 
+The app then opens in your browser at `http://localhost:8001`.
+
 </details>
 
-**3. Choose your model.** The app opens in your browser at `http://localhost:8001`. In **Settings**, click **Use** next to your server, choose a model and save.
+**3. Choose your model.** In **Settings**, click **Use** next to your server, choose a model and save.
 
 <p align="center">
   <picture>
@@ -164,9 +183,9 @@ To use another model, import a workflow in **API format** and select its positiv
 ## How a chapter is made
 
 ```mermaid
-flowchart LR
-    memory[(Story so far)] --> write[Write the chapter]
-    choice([Your choice]) --> write
+flowchart TB
+    choice([Your choice]) --> write[Write the chapter]
+    memory[(Story so far)] --> write
     write --> notes[Take notes]
     notes --> memory
     notes --> portraits[Draw new characters]
@@ -188,7 +207,6 @@ The first version could only use hosted services. Local models have gotten a lot
 - Narration with a local voice model
 - Music
 - Export to EPUB and HTML
-- Version 2.0 downloads for Windows, macOS and Linux
 
 ## Contributing
 
