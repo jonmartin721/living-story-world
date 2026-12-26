@@ -11,6 +11,7 @@ class Character:
     epithet: Optional[str] = None
     traits: List[str] = field(default_factory=list)
     description: Optional[str] = None
+    looks: Optional[str] = None  # For illustrations: age, build, hair, face and clothes
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints
@@ -224,3 +225,4 @@ class GeneratedChapterDraft:
     markdown: str
     title: str
     text_model_used: Optional[str] = None
+    warning: str = ""

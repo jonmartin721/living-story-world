@@ -1,6 +1,7 @@
 """Chapter writing: what the model is asked, how its replies are read and what is saved."""
 
 import json
+import re
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -25,7 +26,14 @@ from living_storyworld.settings import UserSettings
 
 NOTES = {
     "summary": "Bryn finds the lantern.",
-    "characters": [{"name": "Bryn", "description": "A lamplighter.", "status": "At the pier with the lantern."}],
+    "characters": [
+        {
+            "name": "Bryn",
+            "description": "A lamplighter.",
+            "looks": "A tall woman with cropped red hair and a tarred coat.",
+            "status": "At the pier with the lantern.",
+        }
+    ],
     "locations": [{"name": "The Pier", "description": "Half of it is under water."}],
     "image_prompt": "A lamplighter lifts a lantern from dark water.",
     "choices": [
@@ -40,6 +48,7 @@ NOTES = {
 def model(monkeypatch):
     """A writing provider whose replies are set by the test. model.requests records what it was asked."""
     provider = MagicMock()
+    provider.context_for.return_value = 8192
     provider.replies = []
     provider.requests = []
 
@@ -99,6 +108,14 @@ class TestChapterPrompt:
         assert "This is the first chapter" not in user
         assert "Write chapter 2" in user and "Continue from the moment" in user
 
+    def test_new_people_get_different_initials_in_each_world_and_chapter(self):
+        def initials(slug, chapter):
+            user = prompt(world(slug=slug), WorldState(next_chapter=chapter))[1]
+            return re.search(r"The first starts with (\w), the next ones with ([\w, ]+)\.", user).groups()
+
+        assert initials("harbor", 1) == initials("harbor", 1)
+        assert len({initials("harbor", 1), initials("harbor", 2), initials("orchard", 1)}) == 3
+
     def test_the_readers_choice_leads_the_chapter(self):
         choices = [Choice(id="a", text="Open the gate", description="The water waits."), Choice(id="b", text="Turn back")]
         state = WorldState(
@@ -138,6 +155,33 @@ class TestWriteChapter:
         model.replies = [reply]
         draft = write_chapter(Path("unused"), world(), WorldState())
         assert (draft.title, draft.markdown) == (title, markdown)
+
+
+    @pytest.mark.parametrize(
+        "context, paragraphs, warned",
+        [
+            (4096, ["Rain fell. " * 10] * 200, True),
+            (4096, ["Rain fell. " * 1000], True),
+            (4096, ["Rain fell. " * 10], False),
+            (8192, ["Rain fell. " * 10] * 450, False),
+        ],
+    )
+    def test_warns_when_a_small_context_cuts_the_last_chapter(self, model, tmp_path, context, paragraphs, warned):
+        (tmp_path / "chapters").mkdir()
+        (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "\n\n".join(paragraphs))
+        state = WorldState(next_chapter=2, chapters=[Chapter(number=1, title="One", filename="1.md")])
+        model.context_for.return_value = context
+        model.replies = ["# Two\n\nBryn rows out."]
+        warning = write_chapter(tmp_path, world(), state).warning
+        assert ("4,096 tokens" in warning) == warned
+
+
+    def test_the_context_size_is_the_one_of_the_worlds_own_model(self, model):
+        model.settings.default_text_model = "everyday-model"
+        model.replies = ["# One\n\nRain."]
+        write_chapter(Path("unused"), world(text_model="story-model", text_provider="local"), WorldState())
+        model.context_for.assert_called_once_with("story-model")
+        assert model.requests[0]["model"] == "story-model"
 
 
 class TestTakeNotes:

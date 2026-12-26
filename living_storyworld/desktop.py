@@ -54,7 +54,7 @@ def launch_desktop(port: int = 8001):
     # Start FastAPI server in background
     try:
         server = start_server(port)
-        print(f"✓ Server started on http://127.0.0.1:{port}")
+        print(f"Server started on http://127.0.0.1:{port}")
     except Exception as e:
         print(f"ERROR: Failed to start server: {e}")
         if sys.platform == "win32":
@@ -102,7 +102,7 @@ def launch_desktop(port: int = 8001):
 
         time.sleep(1)
         webbrowser.open(url)
-        print(f"✓ Browser opened to {url}")
+        print(f"Browser opened to {url}")
         print("\nServer is running. Press Ctrl+C to stop.")
 
         try:

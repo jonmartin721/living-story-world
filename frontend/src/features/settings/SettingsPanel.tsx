@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type {
+  LocalServer,
+  LocalServers,
   ProviderCatalog,
   SettingsResponse,
   SettingsUpdateRequest,
@@ -12,6 +14,8 @@ import { displayName, presets, styles } from "../worlds/options";
 import { connections, hasProviderKey } from "./connections";
 import { ProviderFields } from "./ProviderFields";
 import { ComfyUIFields } from "./ComfyUIFields";
+import { LocalServerFields, modelCount } from "./LocalServerFields";
+import { RunningServers } from "./RunningServers";
 
 type Props = {
   settings: SettingsResponse | null;
@@ -22,12 +26,15 @@ type Props = {
   onAppearance?: () => void;
 };
 
-function contextSizes(current: number) {
-  const sizes = [4096, 8192, 16384, 32768, 65536, 131072];
-  return sizes.includes(current)
-    ? sizes
-    : [...sizes, current].sort((a, b) => a - b);
-}
+const NOTHING_RUNNING: LocalServers = { text: [], comfyui: [] };
+
+type Address = Pick<LocalServer, "provider" | "base_url">;
+type CheckedAddress = Address & { server?: LocalServer };
+
+const addressKey = (provider?: string) =>
+  provider === "ollama" ? "ollama_base_url" : "local_base_url";
+const sameAddress = (a: Address, b: Address) =>
+  a.provider === b.provider && a.base_url === b.base_url;
 
 export function SettingsPanel({
   settings,
@@ -44,43 +51,62 @@ export function SettingsPanel({
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [clearConfirm, setClearConfirm] = useState(false);
-  const [localModels, setLocalModels] = useState<string[]>([]);
-  const [checking, setChecking] = useState(false);
-  const [connectionResult, setConnectionResult] = useState("");
+  const [running, setRunning] = useState<LocalServers>(NOTHING_RUNNING);
+  const [looking, setLooking] = useState(false);
+  // The last address someone checked by hand. It wins over the scan.
+  const [checked, setChecked] = useState<CheckedAddress | null>(null);
   const dirtyCount = Object.keys(changes).length;
   const guard = useUnsavedChanges(dirtyCount > 0, () => {
     if (!busy) onClose();
   });
   const form = { ...settings, ...changes };
-  const connectionIdentity = useRef("");
-  connectionIdentity.current = `${form.text_provider}|${form.text_provider === "ollama" ? form.ollama_base_url : form.local_base_url}`;
+  const local =
+    form.text_provider === "ollama" || form.text_provider === "local";
+  const address = form[addressKey(form.text_provider)] ?? "";
+  const servers = checked
+    ? [
+        ...running.text.filter((entry) => !sameAddress(entry, checked)),
+        ...(checked.server ? [checked.server] : []),
+      ]
+    : running.text;
+  const server = servers.find(
+    (entry) =>
+      entry.provider === form.text_provider && entry.base_url === address,
+  );
+  // The scan tries the saved addresses and this computer's usual ports.
+  const typedAddress =
+    local && address !== settings?.[addressKey(form.text_provider)];
   const textOptions =
-    catalog && form.text_provider && localModels.length
+    catalog && local && server
       ? {
           ...catalog.text,
-          [form.text_provider]: {
-            ...catalog.text[form.text_provider],
+          [server.provider]: {
+            ...catalog.text[server.provider],
             models: [
-              ...catalog.text[form.text_provider].models,
-              ...localModels
-                .filter(
-                  (id) =>
-                    !catalog.text[form.text_provider!].models.some(
-                      (model) => model.id === id,
-                    ),
-                )
-                .map((id) => ({
-                  id,
-                  name: id,
-                  note: "Available on your local server",
-                  input_price: 0,
-                  output_price: 0,
-                })),
+              ...catalog.text[server.provider].models,
+              ...server.models.map(({ id }) => ({
+                id,
+                name: id,
+                note: `Installed in ${server.name}`,
+                input_price: 0,
+                output_price: 0,
+              })),
             ],
           },
         }
       : catalog?.text;
 
+  const lookForServers = () => {
+    setLooking(true);
+    if (!typedAddress) setChecked(null);
+    void api
+      .getLocalServers()
+      .then(setRunning)
+      // The address can still be typed in and checked.
+      .catch(() => setRunning(NOTHING_RUNNING))
+      .finally(() => setLooking(false));
+  };
+  useEffect(lookForServers, []);
   const loadCatalog = () => {
     setCatalogError("");
     void api
@@ -101,10 +127,20 @@ export function SettingsPanel({
       return next;
     });
   };
+  // A context size chosen for one server says nothing about another.
+  const followServer = () => {
+    if (form.local_context_tokens) change("local_context_tokens", 0);
+  };
   const save = async () => {
     setError("");
     try {
-      await onSave(changes);
+      // The server resets a model that is not sent along with a new provider.
+      const complete = { ...changes };
+      if (changes.text_provider)
+        complete.default_text_model = form.default_text_model;
+      if (changes.image_provider)
+        complete.default_image_model = form.default_image_model;
+      await onSave(complete);
       setChanges({});
       setSaved(true);
     } catch (e) {
@@ -192,6 +228,62 @@ export function SettingsPanel({
                             <h3>{title}</h3>
                           </div>
                           <div>
+                            {kind === "text" ? (
+                              <RunningServers
+                                servers={servers}
+                                current={{
+                                  provider: form.text_provider ?? "",
+                                  base_url: address,
+                                }}
+                                looking={looking}
+                                missing={
+                                  local
+                                    ? "No model server answered on this computer. Start one, then look again."
+                                    : undefined
+                                }
+                                describe={modelCount}
+                                onUse={(found) => {
+                                  followServer();
+                                  change("text_provider", found.provider);
+                                  change(
+                                    addressKey(found.provider),
+                                    found.base_url,
+                                  );
+                                  change(
+                                    "default_text_model",
+                                    found.models[0]?.id ?? "",
+                                  );
+                                }}
+                                onLook={lookForServers}
+                              />
+                            ) : (
+                              <RunningServers
+                                servers={running.comfyui.map((base_url) => ({
+                                  provider: "comfyui",
+                                  name: "ComfyUI",
+                                  base_url,
+                                }))}
+                                current={{
+                                  provider: form.image_provider ?? "",
+                                  base_url: form.comfyui_base_url ?? "",
+                                }}
+                                looking={looking}
+                                missing={
+                                  form.image_provider === "comfyui"
+                                    ? "ComfyUI did not answer on this computer. Start it, then look again."
+                                    : undefined
+                                }
+                                onUse={(found) => {
+                                  change("image_provider", "comfyui");
+                                  change("comfyui_base_url", found.base_url);
+                                  change(
+                                    "default_image_model",
+                                    catalog.image.comfyui.models[0].id,
+                                  );
+                                }}
+                                onLook={lookForServers}
+                              />
+                            )}
                             <ProviderFields
                               label={title}
                               options={
@@ -205,159 +297,38 @@ export function SettingsPanel({
                               )}
                               onConnections={() => setSection("connections")}
                               onChange={(provider, model) => {
-                                change(`${kind}_provider`, provider);
-                                change(`default_${kind}_model`, model);
                                 if (
                                   kind === "text" &&
                                   provider !== form.text_provider
-                                ) {
-                                  setLocalModels([]);
-                                  setConnectionResult("");
-                                }
+                                )
+                                  followServer();
+                                change(`${kind}_provider`, provider);
+                                change(`default_${kind}_model`, model);
                               }}
                             />
-                            {kind === "text" &&
-                              (form.text_provider === "ollama" ||
-                                form.text_provider === "local") && (
-                                <div className="local-connection field-stack">
-                                  <label>
-                                    Server address
-                                    <input
-                                      type="url"
-                                      value={
-                                        form.text_provider === "ollama"
-                                          ? (form.ollama_base_url ??
-                                            "http://127.0.0.1:11434/v1")
-                                          : (form.local_base_url ??
-                                            "http://127.0.0.1:1234/v1")
-                                      }
-                                      onChange={(e) => {
-                                        change(
-                                          form.text_provider === "ollama"
-                                            ? "ollama_base_url"
-                                            : "local_base_url",
-                                          e.target.value,
-                                        );
-                                        setConnectionResult("");
-                                        setLocalModels([]);
-                                      }}
-                                    />
-                                    <small>
-                                      This computer or another one on your
-                                      network.
-                                    </small>
-                                  </label>
-                                  <button
-                                    className="button button--ghost"
-                                    type="button"
-                                    disabled={checking}
-                                    onClick={async () => {
-                                      const identity =
-                                        connectionIdentity.current;
-                                      setChecking(true);
-                                      setConnectionResult("");
-                                      setLocalModels([]);
-                                      try {
-                                        const result =
-                                          await api.checkLocalModels(
-                                            form.text_provider!,
-                                            (form.text_provider === "ollama"
-                                              ? form.ollama_base_url
-                                              : form.local_base_url) ??
-                                              (form.text_provider === "ollama"
-                                                ? "http://127.0.0.1:11434/v1"
-                                                : "http://127.0.0.1:1234/v1"),
-                                          );
-                                        if (
-                                          identity !==
-                                          connectionIdentity.current
-                                        )
-                                          return;
-                                        setLocalModels(result.models);
-                                        setConnectionResult(
-                                          result.models.length
-                                            ? `Connected · ${result.models.length} ${result.models.length === 1 ? "model" : "models"} available`
-                                            : "Connected, but no models are loaded yet.",
-                                        );
-                                      } catch (e) {
-                                        if (
-                                          identity ===
-                                          connectionIdentity.current
-                                        )
-                                          setConnectionResult(
-                                            (e as Error).message,
-                                          );
-                                      } finally {
-                                        setChecking(false);
-                                      }
-                                    }}
-                                  >
-                                    {checking
-                                      ? "Checking..."
-                                      : "Check connection"}
-                                  </button>
-                                  {connectionResult && (
-                                    <p className="field-note" role="status">
-                                      {connectionResult}
-                                    </p>
-                                  )}
-                                  <label>
-                                    Reasoning
-                                    <select
-                                      value={
-                                        form.local_reasoning_effort ?? "none"
-                                      }
-                                      onChange={(e) =>
-                                        change(
-                                          "local_reasoning_effort",
-                                          e.target.value,
-                                        )
-                                      }
-                                    >
-                                      <option value="none">
-                                        Off · faster storytelling
-                                      </option>
-                                      <option value="low">Low</option>
-                                      <option value="medium">Medium</option>
-                                      <option value="high">
-                                        High · slower
-                                      </option>
-                                      <option value="default">
-                                        Use server default
-                                      </option>
-                                    </select>
-                                    <small>
-                                      If your server does not support reasoning
-                                      controls, choose its default.
-                                    </small>
-                                  </label>
-                                  <label>
-                                    Context size
-                                    <select
-                                      value={form.local_context_tokens ?? 8192}
-                                      onChange={(e) =>
-                                        change(
-                                          "local_context_tokens",
-                                          Number(e.target.value),
-                                        )
-                                      }
-                                    >
-                                      {contextSizes(
-                                        form.local_context_tokens ?? 8192,
-                                      ).map((size) => (
-                                        <option key={size} value={size}>
-                                          {size.toLocaleString()} tokens
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <small>
-                                      {form.text_provider === "ollama"
-                                        ? "Larger sizes remember more of the story and use more video memory."
-                                        : "Match the size your server was started with."}
-                                    </small>
-                                  </label>
-                                </div>
-                              )}
+                            {kind === "text" && local && (
+                              <LocalServerFields
+                                provider={form.text_provider!}
+                                address={address}
+                                model={form.default_text_model ?? ""}
+                                reasoning={
+                                  form.local_reasoning_effort ?? "none"
+                                }
+                                contextTokens={form.local_context_tokens ?? 0}
+                                server={server}
+                                onAddress={(value) =>
+                                  change(addressKey(form.text_provider), value)
+                                }
+                                onChange={change}
+                                onChecked={(base_url, found) =>
+                                  setChecked({
+                                    provider: form.text_provider!,
+                                    base_url,
+                                    server: found,
+                                  })
+                                }
+                              />
+                            )}
                             {kind === "image" &&
                               form.image_provider === "comfyui" && (
                                 <ComfyUIFields

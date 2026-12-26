@@ -64,9 +64,18 @@ export function WorldList({
               className={`world-card ${world.slug === selectedSlug ? "world-card--active" : ""}`}
               onClick={() => onSelect(world.slug)}
             >
-              <span className="world-card__cover" aria-hidden="true">
-                <span>{world.title.charAt(0)}</span>
-              </span>
+              {world.cover ? (
+                <img
+                  className="world-card__cover"
+                  src={world.cover}
+                  alt=""
+                  loading="lazy"
+                />
+              ) : (
+                <span className="world-card__cover" aria-hidden="true">
+                  <span>{world.title.charAt(0)}</span>
+                </span>
+              )}
               <span className="world-card__body">
                 <span className="eyebrow">{displayName(world.preset)}</span>
                 <span className="world-card__title">

@@ -13,6 +13,10 @@ from .storage import slugify
 FULL_CHAPTERS = 3
 RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
+TITLES = set(
+    "the a an mr mrs ms miss dr sir lady lord dame old young little big king queen prince princess captain "
+    "professor father mother brother sister uncle aunt master madam saint".split()
+)
 
 
 def _words(text: str) -> list[str]:
@@ -45,6 +49,7 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
             person = Character(id=_new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person
         person.description = person.description or entry.get("description") or None
+        person.looks = person.looks or entry.get("looks") or None
         person.status = entry.get("status") or person.status
         person.last_seen = chapter_number
     for entry in notes.locations:
@@ -86,6 +91,36 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
     )
 
 
+def _short_names(person: Character, everyone: list[Character]) -> list[str]:
+    """The first and last word of a name, unless someone else shares it or it is only a title."""
+    words = person.name.split()
+    taken = {word.lower() for other in everyone if other is not person for word in other.name.split()}
+    return [word for word in {words[0], words[-1]} if word.lower().rstrip(".") not in TITLES and word.lower() not in taken]
+
+
+def with_looks(scene: str, state: WorldState) -> str:
+    """A picture's description with everyone's looks after the first mention of their name.
+
+    Looks in a sentence of their own get a person drawn twice. Someone's belongings do not count
+    as a mention, since "Thorne's letter" does not put Thorne in the picture.
+    """
+    everyone = [person for person in state.characters.values() if person.name.strip()]
+    mentions = {}
+    for person in everyone:
+        names = "|".join(re.escape(name) for name in [person.name, *_short_names(person, everyone)])
+        mention = re.search(rf"(?<!\w)(?:{names})(?!\w|['\u2019]s\b)", scene)
+        if person.looks and mention:
+            mentions[mention.end()] = person.looks.strip().rstrip(".")
+    for end in sorted(mentions, reverse=True):
+        scene = f"{scene[:end]} ({mentions[end]}){scene[end:]}"
+    return scene
+
+
+def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:
+    """Whether story, made by story_so_far, leaves out some or all of the previous chapter."""
+    return bool(state.chapters) and _prose(chapters_dir, state.chapters[-1]) not in story
+
+
 def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) -> list[str]:
     """The previous chapter, cut to its ending if it is long, and those before it that fit whole."""
     *before, previous = chapters[-FULL_CHAPTERS:]
@@ -105,6 +140,8 @@ def _people(state: WorldState) -> list[str]:
     lines = []
     for person in sorted(state.characters.values(), key=lambda person: person.last_seen or 0, reverse=True):
         line = f"- {person.name}: {person.description or 'no description'}"
+        if person.looks:
+            line += f" Looks: {person.looks}"
         if person.status:
             line += f" After chapter {person.last_seen}: {person.status}"
         lines.append(line)

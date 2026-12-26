@@ -6,8 +6,9 @@ import pytest
 
 from living_storyworld import generator
 from living_storyworld.generator import write_chapter
-from living_storyworld.memory import remember, story_so_far
+from living_storyworld.memory import remember, story_so_far, with_looks
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, WorldConfig, WorldState
+from living_storyworld.providers.local import LocalProvider
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 
@@ -133,6 +134,33 @@ class TestRemember:
         assert [person.name for person in state.characters.values()] == ["Мира", "Олег"]
 
 
+def test_looks_stay_as_they_were_first_described():
+    state = WorldState()
+    remember(state, ChapterNotes(characters=[{"name": "Bryn", "looks": "Red hair."}]), 1)
+    remember(state, ChapterNotes(characters=[{"name": "Bryn", "looks": "Black hair."}, {"name": "Pax"}]), 2)
+    assert [person.looks for person in state.characters.values()] == ["Red hair.", None]
+    remember(state, ChapterNotes(characters=[{"name": "Pax", "looks": "Bald."}]), 3)
+    assert state.characters["pax"].looks == "Bald."
+
+
+@pytest.mark.parametrize(
+    "scene, drawn",
+    [
+        ("Peto Thorne opens the red door. Thorne steps in.", "Peto Thorne (broad) opens the red door. Thorne steps in."),
+        ("Thorne rows while Tom sleeps.", "Thorne (broad) rows while Tom (bald) sleeps."),
+        ("Mrs. Aldrich reads Thorne's letter.", "Mrs. Aldrich (thin) reads Thorne's letter."),
+        ("Old nets hang by an empty pier.", "Old nets hang by an empty pier."),
+        # The two Aldriches can only be told apart by their full names.
+        ("Aldrich waits on the stairs.", "Aldrich waits on the stairs."),
+        ("Tomas and Ada wave.", "Tomas and Ada wave."),
+    ],
+)
+def test_the_people_in_a_picture_are_described(scene, drawn):
+    looks = {"Peto Thorne": "broad.", "Mrs. Aldrich": "thin", "Mr. Aldrich": "short", "Old Tom": "bald", "Ada": None}
+    state = WorldState(characters={name: Character(id=name, name=name, looks=text) for name, text in looks.items()})
+    assert with_looks(scene, state) == drawn
+
+
 @pytest.mark.parametrize("provider, context", [("local", 4096), ("local", 8192), ("ollama", 32768), ("openrouter", 32768)])
 @pytest.mark.parametrize("length", ["short", "long"])
 def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, provider, context, length):
@@ -140,7 +168,7 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
     (tmp_path / "chapters").mkdir()
     for chapter in state.chapters:
         (tmp_path / chapter.filename).rename(tmp_path / "chapters" / chapter.filename)
-    settings = UserSettings(text_provider=provider, openrouter_api_key="key", local_context_tokens=min(context, 32768))
+    settings = UserSettings(text_provider=provider, openrouter_api_key="key")
     prompts = []
 
     def ask(messages, *args, **kwargs):
@@ -148,6 +176,7 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
         return TextGenerationResult("# Title\n\nStory", provider, "model", 0.0)
 
     monkeypatch.setattr(generator, "load_user_settings", lambda: settings)
+    monkeypatch.setattr(LocalProvider, "context_for", lambda self, model: context)
     monkeypatch.setattr(generator, "ask", ask)
     write_chapter(tmp_path, WorldConfig(title="Harbor", slug="harbor", theme="Rain"), state, chapter_length=length)
     tokens = len(prompts[0]) / 3.6

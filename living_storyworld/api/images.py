@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, field_validator
 from ..exceptions import LivingStoryworldError, describe_error
 from ..generator import resolve_image_model
 from ..image import generate_scene_result
+from ..memory import with_looks
 from .dependencies import get_validated_world_slug, load_world_async
 from .world_operations import world_operation
 
@@ -83,7 +84,7 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
                 dirs["base"],
                 image_model,
                 cfg.style_pack,
-                prompt,
+                with_looks(prompt, state),
                 chapter_num,
                 "16:9",
                 True,

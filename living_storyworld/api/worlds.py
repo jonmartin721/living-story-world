@@ -74,6 +74,7 @@ class WorldResponse(BaseModel):
     tick: int
     chapter_count: int
     is_current: bool
+    cover: Optional[str] = None
     memory: Optional[str] = None
     authors_note: Optional[str] = None
     world_instructions: Optional[str] = None
@@ -89,6 +90,7 @@ async def list_worlds():
         if world_dir.is_dir():
             try:
                 cfg, state, _ = load_world(world_dir.name)
+                scenes = (find_chapter_scene_path(world_dir, cfg.slug, chapter) for chapter in reversed(state.chapters))
                 worlds.append(
                     WorldResponse(
                         title=cfg.title,
@@ -103,6 +105,7 @@ async def list_worlds():
                         tick=state.tick,
                         chapter_count=len(state.chapters),
                         is_current=(cfg.slug == current),
+                        cover=next(filter(None, scenes), None),
                         memory=getattr(cfg, "memory", None),
                         authors_note=getattr(cfg, "authors_note", None),
                         world_instructions=getattr(cfg, "world_instructions", None),

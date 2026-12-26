@@ -14,6 +14,7 @@ vi.mock("./api/client", () => ({
     getCurrentChapterJob: vi.fn().mockResolvedValue(null),
     listWorlds: vi.fn(),
     getSettings: vi.fn(),
+    getLocalServers: vi.fn().mockResolvedValue({ text: [], comfyui: [] }),
     updateSettings: vi.fn(),
     getWorld: vi.fn(),
     getChapterContent: vi.fn(),

@@ -63,7 +63,7 @@ def test_comfyui_submission_history_and_image_download(
 
         def do_GET(self):
             calls.append((self.path, None))
-            if self.path.startswith("/view?"):
+            if self.path.startswith("/api/view?"):
                 self.respond(image_bytes, "image/png")
             else:
                 self.respond(
@@ -108,8 +108,8 @@ def test_comfyui_submission_history_and_image_download(
     assert sent["1"]["inputs"]["text"] == "A lantern garden"
     assert sent["2"]["inputs"]["text"] == "negative"
     assert WORKFLOW["1"]["inputs"]["text"] == "positive"
-    assert calls[1][0] == "/history/our-job"
-    assert calls[2][0].startswith("/view?")
+    assert calls[1][0] == "/api/history/our-job"
+    assert calls[2][0].startswith("/api/view?")
 
 
 @pytest.mark.parametrize(

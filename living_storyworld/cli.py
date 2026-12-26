@@ -15,6 +15,7 @@ from .config import STYLE_PACKS
 from .exceptions import LivingStoryworldError, describe_error
 from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model, resolve_text_model
 from .image import generate_scene_result
+from .memory import with_looks
 from .presets import PRESETS
 from .settings import (
     get_available_text_providers,
@@ -92,7 +93,7 @@ def cmd_chapter(args: argparse.Namespace) -> None:
             dirs["base"],
             image_model,
             cfg.style_pack,
-            ch.image_prompt or ch.scene_prompt or "",
+            with_looks(ch.image_prompt or ch.scene_prompt or "", state),
             chapter_num=ch.number,
             revision=True,
         )
@@ -127,7 +128,7 @@ def cmd_image(args: argparse.Namespace) -> None:
             raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
         image_model = resolve_image_model(cfg, load_user_settings())
         result = generate_scene_result(
-            dirs["base"], image_model, cfg.style_pack, prompt, chapter_num=chap_num, revision=True
+            dirs["base"], image_model, cfg.style_pack, with_looks(prompt, state), chapter_num=chap_num, revision=True
         )
         out = result.image_path
         for chapter in state.chapters:

@@ -32,7 +32,7 @@ class UserSettings:
     local_base_url: str = "http://127.0.0.1:1234/v1"
     local_api_key: Optional[str] = None
     local_reasoning_effort: str = "none"
-    local_context_tokens: int = 8192
+    local_context_tokens: int = 0  # 0 follows the server
     comfyui_base_url: str = "http://127.0.0.1:8188"
     comfyui_workflow: str = ""
     comfyui_prompt_node: str = ""

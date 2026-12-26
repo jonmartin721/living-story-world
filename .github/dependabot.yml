@@ -4,6 +4,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Only change a requirement that rules out the new release.
+    versioning-strategy: "increase-if-necessary"
     groups:
       python:
         patterns: ["*"]

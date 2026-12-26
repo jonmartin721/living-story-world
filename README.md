@@ -9,6 +9,8 @@
 
 >NovelAI but chill
 
+![An illustrated chapter in the reader](screenshots/reading-mode.jpg)
+
 An AI storytelling engine that writes illustrated chapters while maintaining memory. Characters remember past events, locations build history, and your choices actually matter going forward.
 
 I built this to explore whether AI could handle long-form narrative without turning into word salad by Chapter 3. The interesting engineering problems: keeping a knowledge graph consistent across generations, orchestrating multiple AI providers (text + image) with clean abstractions, and streaming progress in real-time without blocking the UI.
@@ -54,14 +56,18 @@ npm run verify
 The web app opens at `http://localhost:8001`. New installs use **Ollama for local writing, with illustrations off**. There is no required paid API or subscription.
 
 1. Install [Ollama](https://docs.ollama.com/quickstart) and download a model that fits your hardware.
-2. Open **Settings → Story generation**, select Ollama, and click **Check connection**. Choose an installed model and save.
+2. Open **Settings → Story generation**. Ollama is listed under **Running now**. Click **Use**, choose a model and save.
 3. Open **Library → New world**. Add a title and premise, then begin the story.
 
-Already running LM Studio, vLLM, llama.cpp, or NInfer? Choose **Local OpenAI-compatible server**, enter its address (including `/v1`), and check the connection. The server can be on this computer or another one on your network, such as `http://192.168.1.20:1234/v1`. Set **Context size** to the size your server was started with (Ollama is given the size you choose). The app uses it to decide how much of the story to send. Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Hardware, electricity, and model licenses are still your responsibility.
+Already running LM Studio, llama.cpp, vLLM, KoboldCpp, or another OpenAI-compatible server? If it uses its usual port, it is in the same list. For a different port or a server on another computer, choose **Local OpenAI-compatible server**, enter its address, such as `http://192.168.1.20:1234/v1`, and check the connection.
+
+**Context size** is how much text the model can read at once. The app uses it to decide how much of the story to send. **Automatic** follows what the server reports, up to 32,768 tokens, and uses 8,192 for Ollama and for servers that don't report a size. You can choose more if your video memory allows it. Below 8,192 tokens the model forgets earlier parts of the story, and Settings warns you about it.
+
+Reasoning defaults to off for faster storytelling; choose **Use server default** if your runtime does not support that parameter. Local generation never falls back to a cloud service. Hardware, electricity, and model licenses are still your responsibility.
 
 For hosted generation, [Gemini](https://ai.google.dev/gemini-api/docs/pricing) offers a quota-limited free tier that requires a key. [OpenRouter](https://openrouter.ai/models) has a free models router and reaches models from many other companies with one key. Paid providers are optional and labeled in Settings. Generation stays on your selected provider, even when another key is saved. For free illustrations, choose **AI Horde** with a free account key. Community queues can be slow; requests time out after five minutes. Prompts go to volunteer workers. Anonymous keys are not supported because anonymous images are shared with a dataset.
 
-For local illustrations, choose **ComfyUI**. Start ComfyUI, import an **API-format** workflow in Settings, and select its positive text prompt node. The app replaces that prompt and randomizes seeds, while preserving your model and image dimensions. Use local model nodes (for example Z-Image Turbo or FLUX Schnell); ComfyUI's cloud API nodes can incur charges. This connection needs a working workflow with a Save Image node.
+For local illustrations, use **ComfyUI**. Start it, click **Use** next to it in Settings, import an **API-format** workflow, and select its positive text prompt node. The app replaces that prompt and randomizes seeds, while preserving your model and image dimensions. Use local model nodes (for example Z-Image Turbo or FLUX Schnell); ComfyUI's cloud API nodes can incur charges. This connection needs a working workflow with a Save Image node.
 
 ---
 
@@ -75,9 +81,9 @@ Open Settings to choose generation services, set defaults for new worlds, or man
 
 ### 2. World Management
 
-The main interface shows all your story worlds in one place. Search by title or premise, see chapter counts, and return to a story from its card.
+The library shows all your worlds in one place, each with its latest illustration as the cover. Search by title or premise, see chapter counts, and return to a story from its card.
 
-![Main interface showing world management](screenshots/main-page.jpg)
+![Library with six illustrated worlds](screenshots/main-page.jpg)
 
 ### 3. Creating a New World
 
@@ -89,13 +95,13 @@ Click "New world" to set a title, premise, story tone, art style, audience, and 
 
 A new chapter appears in the reader while the model writes it. You can read along, open another chapter, or stop it, and a stopped chapter is not saved. The reader also shows choices when enabled and an illustration when one has been generated. Chapter navigation, lore, and reading appearance are available beside the story.
 
-![Clean reading interface](screenshots/reading-mode.jpg)
+![A chapter with the lore panel open](screenshots/lore.jpg)
 
 At key moments in the story, you'll be presented with choices that influence how the narrative unfolds. Select an option to guide the direction of the next chapter, or let the app pick one for you.
 
 You can change the latest chapter's choice until you generate the next chapter. Earlier chapters keep their established choices.
 
-![Interactive choice moments](screenshots/make-choices.jpg)
+![Three choices at the end of a chapter](screenshots/make-choices.jpg)
 
 ---
 
@@ -103,7 +109,7 @@ You can change the latest chapter's choice until you generate the next chapter. 
 
 - **Persistent Memory** - Each new chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now
 - **Multi-Provider Support** - Use Ollama or a local OpenAI-compatible server, or choose a hosted text and image provider in Settings
-- **Visual Styles** - 8 illustration styles from storybook ink to pixel art to oil paintings
+- **Visual Styles** - 12 illustration styles, from storybook ink and oil painting to pixel art and film stills
 - **Genre Presets** - 12 narrative presets tuned for different story types (fantasy, mystery, sci-fi, horror, etc.)
 - **Live Writing** - Read a chapter while it is written and stop it at any point, with status polling to recover from a dropped connection
 - **Choice System** - Choose the next chapter's direction, with changes allowed while it is still the latest chapter

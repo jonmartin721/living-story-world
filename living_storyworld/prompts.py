@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 from typing import Optional
 
 from .models import Choice, WorldConfig, WorldState
@@ -27,10 +28,16 @@ MATURITY = {
 WRITER = """\
 You are a novelist writing a serialized story one chapter at a time. Reply with the chapter itself and nothing else: no notes, no summary, no comments on the writing.
 
-- Keep the story moving. Characters act, travel and decide, and they talk while doing it.
+- Keep the story moving. Characters act, travel and decide.
+- Use plain, exact sentences. Name the thing and say what it does. One comparison in the whole chapter is plenty.
+- Put two or more people in a scene who want different things, and let them talk.
+- Show a feeling through what someone does or says, and trust the reader to understand it without a comment.
+- Pick odd, specific details that belong only to this place and these people.
+- Use full stops and commas instead of dashes. Finish paragraphs on an action or a line of speech.
+- Now and then something is funny, petty or goes wrong in a small way.
 - Stay true to what has happened: who has met whom, where people are and what they know.
 - Characters have flaws, mixed motives and things they hide. Not everyone is redeemed.
-- Give new characters distinctive names that fit the world. Never use Elara, Lyra, Aria, Kira, Zara, Seraphina, Theron, Kael, Alaric, Aiden, Eira or Orion."""
+- Give new characters distinctive names that fit the world. Never use Elara, Lyra, Aria, Kira, Zara, Seraphina, Theron, Kael, Alaric, Aiden, Eira, Orion, Maren or Voss."""
 
 FIRST_CHAPTER = (
     "This is the first chapter. Open on one character in the middle of a specific situation and show who they are "
@@ -88,7 +95,15 @@ def chapter_messages(
     task.append(
         "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
         f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
-        f"{target_words(chapter_length):,} words, and stop. Keep to this length even if earlier chapters were longer."
+        f"{target_words(chapter_length):,} words, and stop. Someone else is there from the first paragraphs on, and about half "
+        "of the lines are people talking to each other. Keep to this length even if earlier chapters were longer."
+    )
+
+    # Left alone, a model gives the main character of nearly every world the same name.
+    first, *others = random.Random(f"{cfg.slug} {state.next_chapter}").sample("ABCDEFGHIJLMNOPRSTVW", 5)
+    task.append(
+        f"Anyone new who has no name yet gets one that fits this world. The first starts with {first}, "
+        f"the next ones with {', '.join(others)}."
     )
 
     choice = readers_choice(state)
@@ -125,7 +140,7 @@ TEXT = {"type": "string"}
 def notes_schema(with_choices: bool) -> dict:
     fields = {
         "summary": TEXT,
-        "characters": {"type": "array", "items": _object(name=TEXT, description=TEXT, status=TEXT)},
+        "characters": {"type": "array", "items": _object(name=TEXT, description=TEXT, looks=TEXT, status=TEXT)},
         "locations": {"type": "array", "items": _object(name=TEXT, description=TEXT)},
         "image_prompt": TEXT,
     }
@@ -149,12 +164,16 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     fields = [
         "summary: 3 to 5 sentences covering every event, discovery, promise and change that later chapters must "
         "respect. Name the people involved.",
-        "characters: everyone who takes part. If someone is already in the notes, use the name written there. "
-        "description says who they are and what they look like, in one sentence. status says where they are and what "
-        "is true for them when the chapter ends.",
+        "characters: everyone who takes part. If someone is already in the notes, use the name and looks written "
+        "there. description says who they are, in one sentence. looks is for an illustrator, such as \"a stocky man in "
+        "his fifties with a shaved head, a grey moustache and a long blue coat\". Only write what the eye can see, "
+        "with colors and without comparisons, and make up what the chapter does not say. Use the clothes they wear on a normal day. Leave looks empty for people "
+        "who are only mentioned. status says where they are and what is true for them when the chapter ends.",
         "locations: each place where a scene happens, with a one-sentence description.",
-        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Describe people by their looks "
-        "and clothes instead of their names, and include the setting and the light.",
+        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Refer to everyone in the notes by "
+        "name and say what they are doing. Their looks are added later. Include the setting and the light. Only write "
+        "what the eye can see, without comparisons, and be exact about places: \"the control room of a spaceship\", not "
+        "\"the bridge\". Pick a moment that works without readable writing in it.",
     ]
     if cfg.enable_choices:
         fields.append(
@@ -165,7 +184,10 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     shape = json.dumps(_example(notes_schema(cfg.enable_choices)))
     user = "".join(
         [
-            section("Characters already in the notes", ", ".join(item.name for item in state.characters.values())),
+            section(
+                "Characters already in the notes",
+                "\n".join(f"- {item.name}" + (f". Looks: {item.looks}" if item.looks else "") for item in state.characters.values()),
+            ),
             section("Places already in the notes", ", ".join(item.name for item in state.locations.values())),
             section("Chapter", markdown),
             section("Fill in this JSON object", f"{shape}\n\n" + "\n".join(f"- {field}" for field in fields)),

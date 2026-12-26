@@ -10,15 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Local writing with Ollama or any OpenAI-compatible server, on this computer or another one on your network
 - Local illustrations with ComfyUI
+- Settings lists the model servers and ComfyUI running on this computer, so you can switch to one without typing its address
 - Read a chapter while it is written, and stop it at any point
-- Context size setting for local models
+- Context size for local models. It follows the server unless you choose one, and the app warns you when it is too small to remember the story
 - Lore shows where each character is now
+- Characters look the same from one illustration to the next. The app notes their age, build, face and clothes when they first appear and adds them to every picture they are in
+- Gouache, linocut, anime and cinematic illustration styles
 - "Pick for me" when you don't want to choose what happens next
 
 ### Changed
-- New reader, library and settings
+- New reader, library and settings. A world's latest illustration is its cover in the library
 - Each new chapter is written with the latest chapters in full, plus summaries and passages from older ones
 - Chapters are written as plain prose first. The summary, choices and character updates are read from the finished chapter
+- Chapters use plainer language with more dialogue, and the main character no longer has the same name in most worlds
 - Continuing a story waits for you to pick a choice
 - Worlds follow the model in Settings unless you give them their own, and a world's own model is only used with providers that offer it
 - The app stays on the provider you chose. It used to switch to another one with a saved key when a request failed
@@ -29,9 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A failed illustration no longer loses the finished chapter
+- Illustrations no longer come with garbled captions and titles, and each style looks like itself
 - Errors show the cause, such as a rejected key or a model server that isn't running
 - The `--preset` and `--focus` options of the `chapter` command work
 - Other websites can't change your settings while the app is running
+- The desktop app starts when its output is sent to a file
 
 ## [1.0.2] - 2025-11-13
 

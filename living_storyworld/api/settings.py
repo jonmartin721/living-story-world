@@ -4,7 +4,7 @@ import os
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..providers.catalog import (
     IMAGE_PROVIDERS,
@@ -12,6 +12,8 @@ from ..providers.catalog import (
     TEXT_PROVIDERS,
     default_model,
 )
+from ..providers.discovery import SERVERS, find_servers, is_comfyui
+from ..providers.local import LocalServer, validate_local_url
 from ..settings import UserSettings, load_user_settings, save_user_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -150,7 +152,7 @@ class SettingsUpdateRequest(BaseModel):
     ollama_base_url: Optional[str] = Field(None, max_length=500)
     local_base_url: Optional[str] = Field(None, max_length=500)
     local_reasoning_effort: Optional[str] = Field(None, max_length=20)
-    local_context_tokens: Optional[int] = Field(None, ge=2048, le=1_048_576)
+    local_context_tokens: Optional[int] = Field(None, ge=0, le=1_048_576)
 
     # Global instructions and defaults
     global_instructions: Optional[str] = Field(None, max_length=10000)
@@ -162,6 +164,13 @@ class SettingsUpdateRequest(BaseModel):
     # Reader preferences
     reader_font_family: Optional[str] = Field(None, max_length=50)
     reader_font_size: Optional[str] = Field(None, max_length=20)
+
+    @field_validator("local_context_tokens")
+    @classmethod
+    def _room_for_a_chapter(cls, value: Optional[int]) -> Optional[int]:
+        if value and value < 2048:
+            raise ValueError("Use at least 2,048 tokens, or 0 to follow the server.")
+        return value
 
 
 @router.get("", response_model=SettingsResponse)
@@ -209,7 +218,6 @@ async def update_settings(request: SettingsUpdateRequest):
     """Update user settings"""
     settings = load_user_settings()
 
-    from ..providers.local import validate_local_url
     from ..providers.local_image import validate_workflow
 
     if request.comfyui_base_url is not None:
@@ -327,43 +335,42 @@ class LocalConnectionRequest(BaseModel):
 
 @router.post("/comfyui")
 def check_comfyui(request: LocalConnectionRequest):
-    import requests
-
-    from ..providers.local import validate_local_url
-
     try:
         url = validate_local_url(request.base_url, default_path="")
-        response = requests.get(f"{url}/system_stats", timeout=8, allow_redirects=False)
-        response.raise_for_status()
-        if "system" not in response.json():
-            raise ValueError("Not a ComfyUI server")
-    except (ValueError, requests.RequestException) as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not is_comfyui(url, timeout=8):
         raise HTTPException(
             status_code=400,
             detail="Could not reach ComfyUI. Start it and check the server address.",
-        ) from exc
+        )
     return {"message": "Connected to ComfyUI"}
 
 
 @router.post("/local-models")
-def check_local_models(request: LocalConnectionRequest):
-    from ..providers.local import LocalProvider, OllamaProvider, validate_local_url
-
-    if request.provider not in {"ollama", "local"}:
+def check_local_models(request: LocalConnectionRequest) -> LocalServer:
+    if request.provider not in SERVERS:
         raise HTTPException(status_code=400, detail="Choose Ollama or a local server.")
     try:
-        url = validate_local_url(request.base_url)
+        server = SERVERS[request.provider](base_url=request.base_url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        server = OllamaProvider if request.provider == "ollama" else LocalProvider
-        models = server(base_url=url).list_models()
+        return server.read_server()
     except Exception as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="Could not reach the local server. Start it, enable its API, and check the address.",
-        ) from exc
-    return {"models": models}
+        raise HTTPException(status_code=400, detail=f"{server.explain(exc).user_message}.") from exc
+
+
+class LocalServersResponse(BaseModel):
+    text: list[LocalServer]
+    comfyui: list[str]
+
+
+@router.get("/local-servers")
+def get_local_servers() -> LocalServersResponse:
+    """The model servers and ComfyUI that are running now."""
+    text, comfyui = find_servers(load_user_settings())
+    return LocalServersResponse(text=text, comfyui=comfyui)
 
 
 @router.post("/clear-keys")

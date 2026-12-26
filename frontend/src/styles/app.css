@@ -358,7 +358,7 @@ p {
 }
 .reader__scene {
   width: 100%;
-  max-height: 360px;
+  max-height: 480px;
   object-fit: contain;
   display: block;
   margin: 0 0 30px;
@@ -1312,6 +1312,10 @@ textarea {
 .provider-fields > label {
   margin-top: 6px;
 }
+.provider-fields > select {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
 .provider-link {
   font-size: 0.76rem;
   color: var(--accent);
@@ -1493,8 +1497,10 @@ textarea {
   background: var(--surface);
 }
 .world-card__cover {
-  height: 138px;
+  aspect-ratio: 2;
   width: 100%;
+  object-fit: cover;
+  object-position: center 30%;
   background: var(--sidebar);
   border-bottom: 1px solid var(--line);
   display: flex;
@@ -1719,4 +1725,46 @@ textarea {
 
 .local-connection {
   margin-top: 1.25rem;
+}
+.workspace small.field-warning {
+  color: var(--danger);
+}
+.running-servers {
+  margin-bottom: 24px;
+}
+.running-servers__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.running-servers ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.running-servers li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 62px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.running-servers li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.running-servers strong {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.running-servers li > :last-child {
+  flex-shrink: 0;
 }

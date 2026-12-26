@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import remember, story_so_far, without_comments
+from .memory import cuts_previous_chapter, remember, story_so_far, without_comments
 from .models import (
     Chapter,
     ChapterNotes,
@@ -21,14 +21,13 @@ from .models import (
 from .prompts import chapter_messages, notes_messages, notes_schema, preset_for, readers_choice, target_words
 from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
-from .providers.text import Messages, TextGenerationResult
+from .providers.local import USUAL_CONTEXT_TOKENS
+from .providers.text import Messages, TextGenerationResult, TextProvider
 from .settings import get_api_key_for_provider, load_user_settings
 from .storage import write_text
 
 logger = logging.getLogger(__name__)
 
-# Hosted models take far more than this. It bounds the cost of a long story.
-HOSTED_CONTEXT_TOKENS = 32_768
 CHARACTERS_PER_TOKEN = 3.6
 
 OnText = Callable[[str], None]
@@ -68,19 +67,27 @@ def resolve_image_model(cfg: WorldConfig, settings) -> str:
     return world_model(cfg, "image", provider) or settings.default_image_model or default_model(provider, "image")
 
 
+def _writing_provider(settings) -> TextProvider:
+    name = settings.text_provider
+    try:
+        return get_text_provider(name, api_key=get_api_key_for_provider(name, settings))
+    except Exception as exc:
+        raise handle_api_error(exc, TEXT_PROVIDERS[name]["name"]) from exc
+
+
 def ask(
     messages: Messages,
     temperature: float,
     cfg: Optional[WorldConfig] = None,
     *,
+    provider: Optional[TextProvider] = None,
     schema: Optional[dict] = None,
     on_text: Optional[OnText] = None,
 ) -> TextGenerationResult:
     """Send messages to the writing provider chosen in Settings."""
     settings = load_user_settings()
-    name = settings.text_provider
+    provider = provider or _writing_provider(settings)
     try:
-        provider = get_text_provider(name, api_key=get_api_key_for_provider(name, settings))
         result = provider.generate(
             messages,
             temperature=temperature,
@@ -91,7 +98,7 @@ def ask(
     except GenerationStopped:
         raise
     except Exception as exc:
-        raise handle_api_error(exc, TEXT_PROVIDERS[name]["name"]) from exc
+        raise handle_api_error(exc, TEXT_PROVIDERS[settings.text_provider]["name"]) from exc
     logger.info("Used %s (%s), estimated cost in USD: %s", result.provider, result.model, result.estimated_cost)
     return result
 
@@ -119,13 +126,10 @@ def ask_for_json(
     raise LivingStoryworldError("The model did not reply in the format the app needs")
 
 
-def _story_budget(settings, chapter_length: str, prompt: Messages) -> int:
+def _story_budget(settings, context: int, chapter_length: str, prompt: Messages) -> int:
     """How many characters of the story so far fit next to the rest of the prompt and the reply."""
-    if settings.text_provider in {"local", "ollama"}:
-        context = settings.local_context_tokens
-        reasoning = 0 if settings.local_reasoning_effort == "none" else context // 4
-    else:
-        context, reasoning = HOSTED_CONTEXT_TOKENS, 0
+    local = settings.text_provider in {"local", "ollama"}
+    reasoning = context // 4 if local and settings.local_reasoning_effort != "none" else 0
     # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
     reply = min(int(target_words(chapter_length) * 2.5), context // 2)
     room = (context - reply - reasoning) * CHARACTERS_PER_TOKEN
@@ -149,11 +153,20 @@ def write_chapter(
 
     choice = readers_choice(state)
     wanted = "\n".join(filter(None, [focus, choice and choice.text, choice and choice.description]))
-    budget = _story_budget(settings, chapter_length, prompt(""))
-    messages = prompt(story_so_far(state, base_dir / "chapters", wanted, budget))
-    result = ask(messages, preset_for(cfg).temperature, cfg, on_text=on_text)
+    provider = _writing_provider(settings)
+    context = provider.context_for(resolve_text_model(cfg, settings))
+    budget = _story_budget(settings, context, chapter_length, prompt(""))
+    chapters_dir = base_dir / "chapters"
+    story = story_so_far(state, chapters_dir, wanted, budget)
+    result = ask(prompt(story), preset_for(cfg).temperature, cfg, provider=provider, on_text=on_text)
     title, markdown = _tidy_chapter(result.content, state.next_chapter)
-    return GeneratedChapterDraft(markdown=markdown, title=title, text_model_used=result.model)
+    warning = ""
+    if context < USUAL_CONTEXT_TOKENS and cuts_previous_chapter(state, chapters_dir, story):
+        warning = (
+            f"The model runs with a context size of {context:,} tokens, so it could not read all of the "
+            f"previous chapter. Give it {USUAL_CONTEXT_TOKENS:,} or more to keep the story consistent."
+        )
+    return GeneratedChapterDraft(markdown=markdown, title=title, text_model_used=result.model, warning=warning)
 
 
 def take_notes(

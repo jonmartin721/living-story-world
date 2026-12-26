@@ -12,6 +12,9 @@ from .catalog import TEXT_PROVIDERS, default_model, text_cost
 
 Messages = list[dict[str, str]]
 
+# Hosted models take far more than this. It bounds the cost of a long story.
+HOSTED_CONTEXT_TOKENS = 32_768
+
 
 def _init_api_key(
     env_var: str, provider_name: str, api_key: Optional[str] = None
@@ -71,6 +74,10 @@ class TextProvider(ABC):
 
     def get_default_model(self) -> str:
         return default_model(self.provider_id)
+
+    def context_for(self, model: str) -> int:
+        """How many tokens a prompt and its reply can use together."""
+        return HOSTED_CONTEXT_TOKENS
 
     def estimate_cost(self, messages: Messages, model: Optional[str] = None) -> Optional[float]:
         """Estimate cost in USD for a reply of about 1,000 tokens."""
