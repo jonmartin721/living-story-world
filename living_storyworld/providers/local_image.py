@@ -91,7 +91,7 @@ class ComfyUIProvider(ImageProvider):
     def _run(self, workflow, output_path):
         with requests.Session() as session:
             response = session.post(
-                f"{self.base_url}/prompt",
+                f"{self.base_url}/api/prompt",
                 json={"prompt": workflow},
                 timeout=15,
                 allow_redirects=False,
@@ -105,7 +105,7 @@ class ComfyUIProvider(ImageProvider):
             deadline = time.monotonic() + 300
             while time.monotonic() < deadline:
                 response = session.get(
-                    f"{self.base_url}/history/{quote(str(job_id), safe='')}",
+                    f"{self.base_url}/api/history/{quote(str(job_id), safe='')}",
                     timeout=15,
                     allow_redirects=False,
                 )
@@ -128,7 +128,7 @@ class ComfyUIProvider(ImageProvider):
                             images[0],
                         )
                         response = session.get(
-                            f"{self.base_url}/view",
+                            f"{self.base_url}/api/view",
                             params=image,
                             timeout=30,
                             allow_redirects=False,
