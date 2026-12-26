@@ -35,8 +35,7 @@ STYLE_PACKS: Dict[str, str] = {
         "outlines, large areas of solid black."
     ),
     "comic-book": (
-        "Graphic novel panel, heavy black ink outlines, flat saturated colors, halftone dot shading, "
-        "dramatic low angle."
+        "Graphic novel panel, heavy black ink outlines, flat saturated colors, halftone dot shading."
     ),
     "noir-sketch": (
         "Monochrome charcoal drawing in black, white and grey, rough strokes, smudged shadows, heavy "
@@ -46,17 +45,20 @@ STYLE_PACKS: Dict[str, str] = {
         "Hand-painted anime film scene, clean cel-shaded characters, lush detailed scenery, bright natural light."
     ),
     "cinematic": (
-        "Cinematic film still, wide shot, natural skin, shallow depth of field, moody practical lights, "
-        "fine film grain."
+        "Cinematic film still, natural skin, shallow depth of field, moody practical lights, fine film grain."
     ),
     "pixel-rpg": (
-        "Low-resolution 16-bit pixel art, big square pixels, tiny blocky figures seen from above at an angle, "
-        "limited color palette, dithered shading."
+        "Low-resolution 16-bit pixel art, big square pixels, limited color palette, dithered shading."
     ),
-    "lowpoly-iso": (
-        "Isometric low-poly 3D diorama seen from above, simple geometric shapes with flat facets, small "
-        "toy-like figures, soft shadows."
-    ),
+    "lowpoly-iso": "Low-poly 3D model, simple geometric shapes with flat facets, soft shadows.",
+}
+
+# The camera for scenes in these styles. Portraits always look straight at the person.
+SCENE_FRAMING: Dict[str, str] = {
+    "comic-book": "Dramatic low angle.",
+    "cinematic": "Wide shot.",
+    "pixel-rpg": "Tiny blocky figures seen from above at an angle.",
+    "lowpoly-iso": "Isometric diorama with small toy-like figures, seen from above.",
 }
 
 

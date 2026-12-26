@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from ..exceptions import LivingStoryworldError, describe_error
+from ..generator import resolve_image_model
+from ..image import delete_unused_portraits, draw_portrait
+from ..settings import load_user_settings
+from ..world import save_world
+from .dependencies import get_validated_world_slug, load_world_async
+from .world_operations import world_operation
+
+router = APIRouter(prefix="/api/worlds/{slug}/characters", tags=["characters"])
+
+executor = ThreadPoolExecutor(max_workers=2)
+
+
+class PortraitRequest(BaseModel):
+    looks: Optional[str] = Field(None, max_length=2000, description="New looks, or none to keep them")
+
+
+@router.post("/{character_id:path}/portrait")
+async def create_portrait(
+    character_id: str, request: PortraitRequest, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+) -> dict:
+    """Draw a character's portrait, from new looks if there are any."""
+    slug, _ = world_info
+    with world_operation(slug):
+        cfg, state, dirs = await load_world_async(slug)
+        person = state.characters.get(character_id)
+        if person is None:
+            raise HTTPException(status_code=404, detail="Character not found")
+        settings = load_user_settings()
+        if settings.image_provider == "none":
+            raise HTTPException(status_code=400, detail="Choose an illustration service in Settings first.")
+        person.looks = (request.looks or "").strip() or person.looks
+        if not person.looks:
+            raise HTTPException(status_code=400, detail="Describe what they look like first.")
+        in_thread = partial(asyncio.get_running_loop().run_in_executor, executor)
+        try:
+            await in_thread(draw_portrait, dirs["base"], resolve_image_model(cfg, settings), cfg.style_pack, person)
+        except LivingStoryworldError as exc:
+            raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
+        await in_thread(save_world, slug, cfg, state, dirs)
+        await in_thread(delete_unused_portraits, dirs["base"], state)
+        return person.to_dict()

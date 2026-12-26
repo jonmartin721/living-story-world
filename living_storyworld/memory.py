@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
+from typing import Sequence
 
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
 from .prompts import section
@@ -98,22 +99,45 @@ def _short_names(person: Character, everyone: list[Character]) -> list[str]:
     return [word for word in {words[0], words[-1]} if word.lower().rstrip(".") not in TITLES and word.lower() not in taken]
 
 
-def with_looks(scene: str, state: WorldState) -> str:
-    """A picture's description with everyone's looks after the first mention of their name.
+def _mentions(scene: str, state: WorldState) -> list[tuple[int, Character]]:
+    """Everyone with known looks who is in the scene, with the position after their name.
 
-    Looks in a sentence of their own get a person drawn twice. Someone's belongings do not count
-    as a mention, since "Thorne's letter" does not put Thorne in the picture.
+    Someone's belongings do not count, since "Thorne's letter" does not put Thorne in the picture.
     """
     everyone = [person for person in state.characters.values() if person.name.strip()]
-    mentions = {}
+    found = []
     for person in everyone:
         names = "|".join(re.escape(name) for name in [person.name, *_short_names(person, everyone)])
         mention = re.search(rf"(?<!\w)(?:{names})(?!\w|['\u2019]s\b)", scene)
         if person.looks and mention:
-            mentions[mention.end()] = person.looks.strip().rstrip(".")
-    for end in sorted(mentions, reverse=True):
-        scene = f"{scene[:end]} ({mentions[end]}){scene[end:]}"
+            found.append((mention.end(), person))
+    return sorted(found, key=lambda entry: entry[0])
+
+
+def people_in(scene: str, state: WorldState) -> list[Character]:
+    return [person for _, person in _mentions(scene, state)]
+
+
+def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()) -> str:
+    """A picture's description with everyone's looks after the first mention of their name.
+
+    Looks in a sentence of their own get a person drawn twice. pictured are the people whose
+    portraits go along as image 1, image 2 and so on.
+    """
+    numbers = {person.id: number for number, person in enumerate(pictured, 1)}
+    for end, person in reversed(_mentions(scene, state)):
+        looks = (person.looks or "").strip().rstrip(".")
+        if person.id in numbers:
+            looks = f"the person in image {numbers[person.id]}, {looks}"
+        scene = f"{scene[:end]} ({looks}){scene[end:]}"
     return scene
+
+
+def keep_appearances(earlier: WorldState, now: WorldState) -> None:
+    """Give the people of an earlier or rewritten state the looks and portraits they have now."""
+    for person_id, person in earlier.characters.items():
+        if latest := now.characters.get(person_id):
+            person.looks, person.portrait = latest.looks or person.looks, latest.portrait or person.portrait
 
 
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:

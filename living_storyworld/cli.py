@@ -14,8 +14,7 @@ from rich import print
 from .config import STYLE_PACKS
 from .exceptions import LivingStoryworldError, describe_error
 from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model, resolve_text_model
-from .image import generate_scene_result
-from .memory import with_looks
+from .image import illustrate
 from .presets import PRESETS
 from .settings import (
     get_available_text_providers,
@@ -88,20 +87,21 @@ def cmd_chapter(args: argparse.Namespace) -> None:
     )
 
     if not args.no_images and settings.image_provider != "none" and (ch.image_prompt or ch.scene_prompt):
-        image_model = resolve_image_model(cfg, settings)
-        result = generate_scene_result(
-            dirs["base"],
-            image_model,
-            cfg.style_pack,
-            with_looks(ch.image_prompt or ch.scene_prompt or "", state),
-            chapter_num=ch.number,
-            revision=True,
-        )
-        out = result.image_path
-        ch.image_model_used = result.model
-        ch.scene_filename = out.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+        _draw_scene(slug, cfg, state, dirs, ch.image_prompt or ch.scene_prompt or "", ch.number)
+
+
+def _draw_scene(slug, cfg, state, dirs, scene: str, chapter_num: Optional[int]) -> None:
+    model = resolve_image_model(cfg, load_user_settings())
+    try:
+        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, chapter_num)
+        for chapter in state.chapters:
+            if chapter.number == chapter_num:
+                chapter.scene_filename = result.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
+                chapter.image_model_used = result.model
+    finally:
+        # Portraits that were finished are kept even if the scene was not.
         save_world(slug, cfg, state, dirs)
-        print(f"Generated scene image -> [green]{out.relative_to(dirs['base'])}[/]")
+    print(f"Generated scene image -> [green]{result.image_path.relative_to(dirs['base'])}[/]")
 
 
 def cmd_image(args: argparse.Namespace) -> None:
@@ -126,18 +126,7 @@ def cmd_image(args: argparse.Namespace) -> None:
                     break
         if not prompt:
             raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
-        image_model = resolve_image_model(cfg, load_user_settings())
-        result = generate_scene_result(
-            dirs["base"], image_model, cfg.style_pack, with_looks(prompt, state), chapter_num=chap_num, revision=True
-        )
-        out = result.image_path
-        for chapter in state.chapters:
-            if chapter.number == chap_num:
-                chapter.scene_filename = out.relative_to(dirs["base"] / "media" / "scenes").as_posix()
-                chapter.image_model_used = result.model
-                save_world(slug, cfg, state, dirs)
-                break
-        print(f"Generated scene image -> [green]{out.relative_to(dirs['base'])}[/]")
+        _draw_scene(slug, cfg, state, dirs, prompt, chap_num)
     else:
         raise SystemExit("[yellow]Only 'scene' images are implemented in MVP.[/]")
 

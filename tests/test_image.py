@@ -1,177 +1,16 @@
 """Tests for image generation functionality."""
 import json
+import threading
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from living_storyworld.config import STYLE_PACKS
-from living_storyworld.exceptions import LivingStoryworldError
-from living_storyworld.image import (
-    _append_media_index,
-    _cache_key,
-    generate_scene_image,
-)
-
-
-class TestCacheKey:
-    """Test cache key generation."""
-
-    def test_same_inputs_same_key(self):
-        """Test same inputs produce same cache key."""
-        key1 = _cache_key("scene", "storybook-ink", "A forest", "16:9", "flux-dev")
-        key2 = _cache_key("scene", "storybook-ink", "A forest", "16:9", "flux-dev")
-
-        assert key1 == key2
-
-    def test_different_prompts_different_keys(self):
-        """Test different prompts produce different keys."""
-        key1 = _cache_key("scene", "storybook-ink", "A forest", "16:9", "flux-dev")
-        key2 = _cache_key("scene", "storybook-ink", "A desert", "16:9", "flux-dev")
-
-        assert key1 != key2
-
-    def test_different_styles_different_keys(self):
-        """Test different styles produce different keys."""
-        key1 = _cache_key("scene", "storybook-ink", "A forest", "16:9", "flux-dev")
-        key2 = _cache_key("scene", "pixel-rpg", "A forest", "16:9", "flux-dev")
-
-        assert key1 != key2
-
-    def test_different_aspect_ratios_different_keys(self):
-        """Test different aspect ratios produce different keys."""
-        key1 = _cache_key("scene", "storybook-ink", "A forest", "16:9", "flux-dev")
-        key2 = _cache_key("scene", "storybook-ink", "A forest", "1:1", "flux-dev")
-
-        assert key1 != key2
-
-    def test_key_is_hex_string(self):
-        """Test cache key is hexadecimal string."""
-        key = _cache_key("scene", "storybook-ink", "A forest", "16:9", "flux-dev")
-
-        assert isinstance(key, str)
-        assert len(key) == 16
-        assert all(c in "0123456789abcdef" for c in key)
-
-
-class TestGenerateSceneImage:
-    """Test scene image generation."""
-
-    def test_uses_cached_image(self, tmp_path):
-        """Test that existing cached image is reused."""
-        scenes_dir = tmp_path / "media" / "scenes"
-        scenes_dir.mkdir(parents=True)
-
-        # Create a "cached" image
-        cached_file = scenes_dir / "scene-0001-abcd1234.png"
-        cached_file.write_bytes(b"cached image")
-
-        with patch("living_storyworld.image._cache_key") as mock_cache_key, \
-             patch("living_storyworld.image.load_user_settings") as mock_settings:
-            mock_cache_key.return_value = "abcd1234"
-            mock_settings.return_value = MagicMock(image_provider="openai")
-
-            result = generate_scene_image(
-                tmp_path,
-                "flux",
-                "storybook-ink",
-                "A forest scene",
-                chapter_num=1,
-            )
-
-            # Should return cached file without calling provider
-            assert result == cached_file
-            assert result.read_bytes() == b"cached image"
-
-    def test_generates_new_image(self, tmp_path):
-        """Test generating new image when cache miss."""
-        scenes_dir = tmp_path / "media" / "scenes"
-        scenes_dir.mkdir(parents=True)
-        (tmp_path / "media").mkdir(exist_ok=True)
-
-        mock_provider = MagicMock()
-        mock_result = MagicMock()
-        mock_result.provider = "openai"
-        mock_result.model = "flux"
-        mock_result.estimated_cost = 0.0
-
-        with patch("living_storyworld.image._cache_key") as mock_cache_key, \
-             patch("living_storyworld.image.load_user_settings") as mock_settings, \
-             patch("living_storyworld.image.get_image_provider") as mock_get_provider, \
-             patch("living_storyworld.image._append_media_index") as mock_append:
-            mock_provider.generate.side_effect = lambda **options: (
-                options["output_path"].write_bytes(b"new") and mock_result
-            )
-            mock_cache_key.return_value = "newkey123"
-            mock_settings.return_value = MagicMock(image_provider="openai")
-            mock_get_provider.return_value = mock_provider
-
-            result = generate_scene_image(
-                tmp_path,
-                "flux",
-                "storybook-ink",
-                "A castle",
-                chapter_num=2,
-            )
-            assert result == scenes_dir / "scene-0002-newkey123.png"
-            assert result.read_bytes() == b"new"
-
-            # Should generate new image
-            mock_provider.generate.assert_called_once()
-            mock_append.assert_called_once()
-
-            prompt = mock_provider.generate.call_args.kwargs["prompt"]
-            assert prompt == f"{STYLE_PACKS['storybook-ink']} A castle"
-
-    def test_bypass_cache(self, tmp_path):
-        """Test bypassing cache with bypass_cache=True."""
-        scenes_dir = tmp_path / "media" / "scenes"
-        scenes_dir.mkdir(parents=True)
-        (tmp_path / "media").mkdir(exist_ok=True)
-
-        # Create cached image
-        cached_file = scenes_dir / "scene-0001-testkey.png"
-        cached_file.write_bytes(b"old")
-
-        mock_provider = MagicMock()
-        mock_result = MagicMock()
-        mock_result.provider = "openai"
-        mock_result.model = "flux"
-        mock_result.estimated_cost = 0.0
-        mock_provider.generate.side_effect = lambda **options: (
-            options["output_path"].write_bytes(b"new") and mock_result
-        )
-
-        with patch("living_storyworld.image._cache_key") as mock_cache_key, \
-             patch("living_storyworld.image.load_user_settings") as mock_settings, \
-             patch("living_storyworld.image.get_image_provider") as mock_get_provider, \
-             patch("living_storyworld.image._append_media_index"):
-            mock_cache_key.return_value = "testkey"
-            mock_settings.return_value = MagicMock(image_provider="openai")
-            mock_get_provider.return_value = mock_provider
-
-            result = generate_scene_image(
-                tmp_path,
-                "flux",
-                "storybook-ink",
-                "A scene",
-                chapter_num=1,
-                bypass_cache=True,
-            )
-
-            # Should generate new image despite cached version existing
-            mock_provider.generate.assert_called_once()
-
-            # Result should have timestamp suffix, not be the cached file
-            assert result != cached_file
-
-    def test_image_failure_does_not_contact_another_paid_service(self, tmp_path):
-        provider = MagicMock()
-        provider.generate.side_effect = RuntimeError("Provider failed")
-        with patch("living_storyworld.image.load_user_settings", return_value=MagicMock(image_provider="openai")), patch("living_storyworld.image.get_image_provider", return_value=provider) as factory:
-            with pytest.raises(LivingStoryworldError, match="Provider failed"):
-                generate_scene_image(tmp_path, "flux-dev", "storybook-ink", "A scene", chapter_num=1)
-        factory.assert_called_once()
-        assert not (tmp_path / "media/index.json").exists()
+from living_storyworld.exceptions import GenerationStopped, LivingStoryworldError
+from living_storyworld.image import _append_media_index, illustrate
+from living_storyworld.models import WorldState
+from living_storyworld.providers.image import ImageGenerationResult
+from living_storyworld.settings import UserSettings
 
 
 class TestAppendMediaIndex:
@@ -230,53 +69,44 @@ class TestAppendMediaIndex:
         assert data[0]["chapter"] == 1
 
 
-def test_provider_identity_survives_media_index_and_cache(tmp_path):
-    from living_storyworld.image import generate_scene_result
-    from living_storyworld.providers.image import ImageGenerationResult
-    from living_storyworld.settings import UserSettings
-
-    fallback = MagicMock()
-
-    def generate(**kwargs):
-        path = kwargs["output_path"]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"image")
-        return ImageGenerationResult(path, "horde", "community-model", 0.0)
-
-    fallback.generate.side_effect = generate
-    with (
-        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
-        patch("living_storyworld.image.get_image_provider", return_value=fallback),
-    ):
-        result = generate_scene_result(tmp_path, "flux-dev", "storybook-ink", "Harbor", 1)
-        cached = generate_scene_result(tmp_path, "flux-dev", "storybook-ink", "Harbor", 1)
-    record = json.loads((tmp_path / "media/index.json").read_text())[0]
-    assert (result.provider, result.model) == ("horde", "community-model")
-    assert (record["provider"], record["model"]) == ("horde", "community-model")
-    assert (cached.provider, cached.model, cached.cached) == ("horde", "community-model", True)
-    fallback.generate.assert_called_once()
-
-
-def test_skipped_image_does_not_bring_back_a_deleted_world(tmp_path):
-    import threading
-
-    from living_storyworld.exceptions import GenerationStopped
-    from living_storyworld.image import generate_scene_result
-    from living_storyworld.settings import UserSettings
-
-    base, stop = tmp_path / "harbor", threading.Event()
-    provider = MagicMock()
+@pytest.fixture
+def provider():
+    provider = MagicMock(takes_references=False)
 
     def generate(**options):
         options["output_path"].write_bytes(b"image")
-        stop.set()
-        return MagicMock()
+        return ImageGenerationResult(options["output_path"], "horde", "community-model", 0.0)
 
     provider.generate.side_effect = generate
     with (
-        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
+        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.image.get_image_provider", return_value=provider),
-        pytest.raises(GenerationStopped),
     ):
-        generate_scene_result(base, "workflow", "storybook-ink", "Harbor", 1, revision=True, stop=stop)
-    assert not base.exists()
+        yield provider
+
+
+@pytest.mark.parametrize("chapter, name", [(2, "scene-0002-*.png"), (None, "scene-*.png")])
+def test_every_picture_is_a_new_file_with_its_origin_on_record(tmp_path, provider, chapter, name):
+    pictures = [illustrate(tmp_path, "flux-dev", "gouache", "A castle", WorldState(), chapter) for _ in range(2)]
+    records = json.loads((tmp_path / "media/index.json").read_text())
+    files = [tmp_path / record["file"] for record in records]
+    assert files == [picture.image_path for picture in pictures] and files[0] != files[1]
+    assert all(file.read_bytes() == b"image" and file.match(name) for file in files)
+    assert (records[0]["provider"], records[0]["model"]) == ("horde", "community-model")
+    assert provider.generate.call_args.kwargs["prompt"] == f"{STYLE_PACKS['gouache']} A castle"
+
+
+def test_a_failed_picture_leaves_nothing_behind(tmp_path, provider):
+    provider.generate.side_effect = RuntimeError("Provider failed")
+    with pytest.raises(LivingStoryworldError, match="Provider failed"):
+        illustrate(tmp_path, "flux-dev", "gouache", "A castle", WorldState(), 1)
+    provider.generate.assert_called_once()
+    assert not (tmp_path / "media").exists()
+
+
+def test_skipped_image_does_not_bring_back_a_deleted_world(tmp_path, provider):
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(GenerationStopped):
+        illustrate(tmp_path / "harbor", "flux-dev", "gouache", "A castle", WorldState(), 1, stop=stop)
+    assert not (tmp_path / "harbor").exists()

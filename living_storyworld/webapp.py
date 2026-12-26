@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from .api import chapters, generate, images, settings, worlds
+from .api import chapters, characters, generate, images, settings, worlds
 from .providers.local import is_home_host
 
 
@@ -89,9 +89,8 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
 
-    # Both log every request they send
-    for client in ("httpx", "httpx2"):
-        logging.getLogger(client).setLevel(logging.WARNING)
+    # It logs every request it sends
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
 
     settings = load_user_settings()
 
@@ -156,6 +155,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(worlds.router)
 app.include_router(chapters.router)
 app.include_router(images.router)
+app.include_router(characters.router)
 app.include_router(settings.router)
 app.include_router(generate.router)
 

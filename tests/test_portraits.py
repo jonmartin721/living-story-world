@@ -1,0 +1,338 @@
+"""Character portraits: when they are drawn, how scenes use them and what happens to old ones."""
+
+import asyncio
+import json
+import threading
+from unittest.mock import MagicMock, patch
+from urllib.parse import quote
+
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+from living_storyworld.api.chapters import ChapterGenerateRequest
+from living_storyworld.chapter_jobs import run_chapter_job
+from living_storyworld.config import SCENE_FRAMING, STYLE_PACKS
+from living_storyworld.exceptions import LivingStoryworldError, describe_error
+from living_storyworld.generator import GeneratedChapterDraft
+from living_storyworld.image import MAX_REFERENCES, delete_unused_portraits, draw_portrait, illustrate
+from living_storyworld.models import Chapter, ChapterNotes, Character, WorldState
+from living_storyworld.providers.image import ImageGenerationResult
+from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider
+from living_storyworld.settings import UserSettings
+from living_storyworld.webapp import app
+from living_storyworld.world import load_world, save_world
+
+FILES = {
+    "diffusion_models": ["flux-2-klein-base-4b.safetensors", "flux/flux-2-klein-4b-fp8.safetensors"],
+    "text_encoders": ["clip_l.safetensors", "qwen_3_4b_fp4_flux2.safetensors"],
+    "vae": ["ae.safetensors", "flux2-vae.safetensors"],
+}
+
+
+def people(*names, **details):
+    return {
+        name.lower(): Character(id=name.lower(), name=name, looks=f"a tall person with a {name} badge", last_seen=1, **details)
+        for name in names
+    }
+
+
+@pytest.fixture
+def service(monkeypatch):
+    """An illustration service that can copy people from pictures. requests has what it was asked."""
+    provider = MagicMock(takes_references=True, requests=[])
+
+    def generate(**request):
+        provider.requests.append(request)
+        request["output_path"].write_bytes(b"image")
+        return ImageGenerationResult(request["output_path"], "comfyui", KLEIN, None)
+
+    provider.generate.side_effect = generate
+    settings = UserSettings(image_provider="comfyui")
+    monkeypatch.setattr("living_storyworld.image.get_image_provider", lambda *args, **options: provider)
+    for module in ("image", "chapter_jobs", "api.characters", "api.images"):
+        monkeypatch.setattr(f"living_storyworld.{module}.load_user_settings", lambda: settings)
+    provider.settings = settings
+    return provider
+
+
+def fail_at_the_scene(service):
+    draw = service.generate.side_effect
+
+    def generate(**request):
+        if request["references"]:
+            raise RuntimeError("Out of memory")
+        return draw(**request)
+
+    service.generate.side_effect = generate
+
+
+class TestIllustrate:
+    def test_new_people_get_a_portrait_that_the_scene_uses(self, tmp_path, service):
+        state = WorldState(characters=people("Bryn", "Olin"))
+        drawing = []
+        illustrate(tmp_path, "workflow", "comic-book", "Olin waves at Bryn.", state, 1, on_portrait=drawing.append)
+
+        bryn, olin, scene = service.requests
+        assert drawing == ["Bryn", "Olin", None]
+        assert (bryn["aspect_ratio"], scene["aspect_ratio"]) == ("3:4", "16:9")
+        assert bryn["prompt"].startswith(f"{STYLE_PACKS['comic-book']} Close-up portrait")
+        assert "a tall person with a Bryn badge" in bryn["prompt"]
+        assert SCENE_FRAMING["comic-book"] in scene["prompt"] and SCENE_FRAMING["comic-book"] not in bryn["prompt"]
+        assert scene["prompt"].endswith(
+            "Olin (the person in image 1, a tall person with a Olin badge) waves at "
+            "Bryn (the person in image 2, a tall person with a Bryn badge)."
+        )
+        portraits = [tmp_path / "media/portraits" / state.characters[name].portrait for name in ("olin", "bryn")]
+        assert scene["references"] == portraits and all(path.exists() for path in portraits)
+
+        service.requests.clear()
+        illustrate(tmp_path, "workflow", "comic-book", "Bryn sleeps.", state, 2)
+        assert [request["references"] for request in service.requests] == [portraits[1:]]
+
+    def test_only_people_in_the_chapter_or_the_scene_are_drawn(self, tmp_path, service):
+        state = WorldState(characters=people("Bryn", "Olin", "Tove"))
+        state.characters["bryn"].last_seen = state.characters["olin"].last_seen = 4
+        state.characters["tove"].looks = None
+        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, 5)
+        assert [bool(person.portrait) for person in state.characters.values()] == [True, False, False]
+
+    def test_other_services_get_the_looks_alone(self, tmp_path, service):
+        service.takes_references = False
+        state = WorldState(characters=people("Bryn"))
+        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, 1)
+        (scene,) = service.requests
+        assert scene["prompt"].endswith("Bryn (a tall person with a Bryn badge) sleeps.")
+        assert not scene["references"] and state.characters["bryn"].portrait is None
+
+    def test_a_crowd_stays_within_what_the_model_takes(self, tmp_path, service):
+        names = ["Ada", "Bryn", "Cole", "Dora", "Egil"]
+        state = WorldState(characters=people(*names))
+        illustrate(tmp_path, "workflow", "gouache", " and ".join(names) + " sing.", state, 1)
+        scene = service.requests[-1]
+        assert len(scene["references"]) == MAX_REFERENCES == 4
+        assert "Egil (a tall person with a Egil badge)" in scene["prompt"]
+
+    def test_a_portrait_missing_from_the_disk_is_left_out(self, tmp_path, service):
+        state = WorldState(characters=people("Bryn", portrait="gone.png"))
+        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, 1)
+        assert not service.requests[-1]["references"] and "image 1" not in service.requests[-1]["prompt"]
+
+
+def test_only_portraits_in_use_stay_on_disk(tmp_path, service):
+    state = WorldState(characters=people("Bryn"))
+    bryn = state.characters["bryn"]
+    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    first = bryn.portrait
+    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    delete_unused_portraits(tmp_path, state)
+    assert first != bryn.portrait
+    assert [path.name for path in (tmp_path / "media/portraits").iterdir()] == [bryn.portrait]
+
+
+class TestChapters:
+    async def write(self, slug, notes, *, stop=None, **options):
+        draft = GeneratedChapterDraft(markdown="# New\nNew story", title="New")
+        queue = asyncio.Queue()
+        with (
+            patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+            patch("living_storyworld.chapter_jobs.take_notes", return_value=notes),
+        ):
+            await run_chapter_job(slug, ChapterGenerateRequest(), queue, "job", None, stop=stop, **options)
+        return [queue.get_nowait() for _ in range(queue.qsize())]
+
+    @staticmethod
+    def notes(*names):
+        described = [{"name": name, "description": "", "looks": f"a person with a {name} badge", "status": ""} for name in names]
+        return ChapterNotes(summary="Summary", image_prompt=" and ".join(names) + " wait.", characters=described)
+
+    @pytest.mark.asyncio
+    async def test_progress_says_who_is_being_drawn(self, stored_world, service):
+        cfg, _, base = stored_world
+        updates = await self.write(cfg.slug, self.notes("Bryn"))
+        assert any(update.get("message", "").startswith("Drawing Bryn...") for update in updates)
+        portrait = load_world(cfg.slug)[1].characters["bryn"].portrait
+        assert (base / "media/portraits" / portrait).exists()
+
+    @pytest.mark.asyncio
+    async def test_a_stop_keeps_the_portraits_already_drawn(self, stored_world, service):
+        cfg, _, _ = stored_world
+        stop, draw = threading.Event(), service.generate.side_effect
+
+        def stop_at_the_second(**request):
+            if service.requests:
+                stop.set()
+            return draw(**request)
+
+        service.generate.side_effect = stop_at_the_second
+        updates = await self.write(cfg.slug, self.notes("Bryn", "Olin"), stop=stop)
+        assert updates[-1]["stage"] == "complete"
+        characters = load_world(cfg.slug)[1].characters
+        assert characters["bryn"].portrait and not characters["olin"].portrait
+
+    @pytest.mark.asyncio
+    async def test_a_failed_scene_keeps_the_portraits_already_drawn(self, stored_world, service):
+        cfg, _, base = stored_world
+        fail_at_the_scene(service)
+        updates = await self.write(cfg.slug, self.notes("Bryn"))
+        assert "Out of memory" in updates[-1]["chapter"]["warning"]
+        assert (base / "media/portraits" / load_world(cfg.slug)[1].characters["bryn"].portrait).exists()
+
+    @pytest.mark.asyncio
+    async def test_rewriting_the_first_chapter_keeps_looks_changed_since(self, stored_world, service):
+        cfg, _, base = stored_world
+        await self.write(cfg.slug, self.notes("Bryn"))
+        _, state, dirs = load_world(cfg.slug)
+        bryn = state.characters["bryn"]
+        bryn.looks = "a short person"
+        draw_portrait(base, "workflow", "gouache", bryn)
+        save_world(cfg.slug, cfg, state, dirs)
+
+        await self.write(cfg.slug, self.notes("Bryn", "Olin"), chapter_num=1)
+        characters = load_world(cfg.slug)[1].characters
+        assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", bryn.portrait)
+        assert characters["olin"].looks == "a person with a Olin badge"
+        assert sorted(path.name for path in (base / "media/portraits").iterdir()) == sorted(
+            person.portrait for person in characters.values()
+        )
+
+    @pytest.mark.asyncio
+    async def test_rewriting_and_deleting_keep_current_portraits_only(self, stored_world, service, monkeypatch):
+        cfg, _, base = stored_world
+        monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
+        await self.write(cfg.slug, self.notes("Bryn"))
+        await self.write(cfg.slug, self.notes("Bryn", "Olin"))
+        client = TestClient(app)
+        redrawn = client.post(f"/api/worlds/{cfg.slug}/characters/bryn/portrait", json={"looks": "a short person"}).json()
+
+        def on_disk():
+            return sorted(path.name for path in (base / "media/portraits").iterdir())
+
+        await self.write(cfg.slug, self.notes("Bryn", "Tove"), chapter_num=2)
+        characters = load_world(cfg.slug)[1].characters
+        assert set(characters) == {"bryn", "tove"}
+        assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", redrawn["portrait"])
+        assert on_disk() == sorted(person.portrait for person in characters.values())
+
+        assert client.delete(f"/api/worlds/{cfg.slug}/chapters/2").status_code == 200
+        assert load_world(cfg.slug)[1].characters["bryn"].portrait == redrawn["portrait"]
+        assert on_disk() == [redrawn["portrait"]]
+
+
+class TestPortraitApi:
+    @pytest.fixture
+    def draw(self, stored_world, service, monkeypatch):
+        cfg, state, base = stored_world
+        monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
+        state.characters = {**people("Bryn"), "tove": Character(id="tove", name="Tove")}
+        state.chapters = [Chapter(number=1, title="One", filename="1.md")]
+        save_world(cfg.slug, cfg, state)
+        address = f"/api/worlds/{cfg.slug}/characters"
+        return lambda person, **body: TestClient(app).post(f"{address}/{quote(person, safe='')}/portrait", json=body)
+
+    def test_draws_from_the_saved_or_the_new_looks(self, draw, service):
+        first = draw("bryn").json()
+        second = draw("bryn", looks=" a short person ").json()
+        assert first["looks"] == "a tall person with a Bryn badge" and second["looks"] == "a short person"
+        assert "a short person" in service.requests[-1]["prompt"]
+        assert load_world("harbor")[1].characters["bryn"].portrait == second["portrait"]
+
+    def test_says_what_is_missing(self, draw, service):
+        assert draw("nobody").status_code == 404
+        assert draw("tove").json()["detail"] == "Describe what they look like first."
+        service.settings.image_provider = "none"
+        assert "illustration service" in draw("bryn").json()["detail"]
+
+    @pytest.mark.parametrize("person", ["npc:mara", "../../mara", "mara/vell", "mara#1", 'the "mara"?'])
+    def test_ids_from_older_worlds_can_be_anything(self, draw, service, stored_world, person):
+        cfg, state, base = stored_world
+        state.characters[person] = Character(id=person, name="Mara", looks="a tall person")
+        save_world(cfg.slug, cfg, state)
+        assert draw(person).json()["portrait"] == load_world(cfg.slug)[1].characters[person].portrait
+        assert len(list((base / "media/portraits").glob("*.png"))) == 1
+
+    @pytest.mark.parametrize("works", [True, False])
+    def test_a_picture_without_a_chapter_keeps_the_new_portrait(self, draw, service, works):
+        if not works:
+            fail_at_the_scene(service)
+        response = TestClient(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."})
+        assert response.status_code == (200 if works else 502)
+        assert load_world("harbor")[1].characters["bryn"].portrait
+
+    def test_a_failure_changes_nothing(self, draw, service):
+        service.generate.side_effect = LivingStoryworldError("ComfyUI is not answering")
+        response = draw("bryn", looks="a short person")
+        assert response.status_code == 502 and "not answering" in response.json()["detail"]
+        assert load_world("harbor")[1].characters["bryn"].looks == "a tall person with a Bryn badge"
+
+
+class TestKlein:
+    """Drawing without a workflow of the user's own."""
+
+    @pytest.fixture
+    def comfyui(self, monkeypatch):
+        files, sent = {folder: list(names) for folder, names in FILES.items()}, []
+
+        def reply(data, status=200):
+            return MagicMock(status_code=status, json=lambda: data)
+
+        def get(url, **options):
+            folder = url.rsplit("/", 1)[-1]
+            return reply(files[folder]) if folder in files else reply({}, 404)
+
+        def post(url, files=None, **options):
+            sent.append(files["image"][0])
+            return reply({"name": f"stored-{files['image'][0]}"})
+
+        monkeypatch.setattr("living_storyworld.settings.load_user_settings", lambda: UserSettings())
+        monkeypatch.setattr("living_storyworld.providers.local_image.requests.get", get)
+        monkeypatch.setattr("living_storyworld.providers.local_image.requests.post", post)
+        run = MagicMock()
+        monkeypatch.setattr(ComfyUIProvider, "_run", lambda self, workflow, path: run(workflow))
+        return MagicMock(files=files, sent=sent, run=run)
+
+    def test_builds_the_workflow_from_the_installed_files(self, comfyui, tmp_path):
+        portraits = [tmp_path / "bryn.png", tmp_path / "olin.png"]
+        for path in portraits:
+            path.write_bytes(b"image")
+        provider = ComfyUIProvider()
+        assert provider.takes_references
+        result = provider.generate("Bryn waves", tmp_path / "scene.png", "3:4", references=portraits)
+
+        workflow = comfyui.run.call_args.args[0]
+        assert result.model == KLEIN
+        assert workflow["model"]["inputs"]["unet_name"] == "flux/flux-2-klein-4b-fp8.safetensors"
+        assert workflow["prompt"]["inputs"]["text"] == "Bryn waves"
+        assert (workflow["canvas"]["inputs"]["width"], workflow["canvas"]["inputs"]["height"]) == (768, 1024)
+        assert workflow["image 2"]["inputs"]["image"] == "stored-living-storyworld-olin.png"
+        # Both sides of the guidance go through every portrait.
+        for kind, side in (("prompt", "positive"), ("nothing", "negative")):
+            assert workflow["guide"]["inputs"][side] == [f"{kind} 2", 0]
+            assert workflow[f"{kind} 2"]["inputs"]["conditioning"] == [f"{kind} 1", 0]
+            assert workflow[f"{kind} 1"]["inputs"]["conditioning"] == [kind, 0]
+        # Every link leads to a node.
+        links = [value[0] for node in workflow.values() for value in node["inputs"].values() if isinstance(value, list)]
+        assert set(links) <= set(workflow)
+        json.dumps(workflow)
+
+    def test_names_the_files_to_add(self, comfyui, tmp_path):
+        comfyui.files.update(diffusion_models=["flux-2-klein-base-4b.safetensors"], vae=[])
+        with pytest.raises(LivingStoryworldError) as caught:
+            ComfyUIProvider().generate("Harbor", tmp_path / "scene.png")
+        message = describe_error(caught.value, "")
+        assert "flux-2-klein-4b.safetensors, flux2-vae.safetensors" in message and "qwen" not in message
+        comfyui.run.assert_not_called()
+
+    def test_the_connection_check_lists_missing_files(self, comfyui, monkeypatch):
+        monkeypatch.setattr("living_storyworld.api.settings.is_comfyui", lambda url, timeout: True)
+        body = {"provider": "comfyui", "base_url": "http://127.0.0.1:8188"}
+        check = lambda: TestClient(app).post("/api/settings/comfyui", json=body)  # noqa: E731
+        assert check().json()["missing"] == []
+        comfyui.files["vae"].clear()
+        assert check().json()["missing"] == ["flux2-vae.safetensors"]
+        del comfyui.files["vae"]
+        assert check().json()["missing"] == ["flux2-vae.safetensors"]
+        monkeypatch.setattr(
+            "living_storyworld.providers.local_image.requests.get", MagicMock(side_effect=requests.ConnectionError)
+        )
+        assert check().status_code == 400

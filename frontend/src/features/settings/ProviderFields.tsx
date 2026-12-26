@@ -59,7 +59,7 @@ export function ProviderFields({
             className={`status-dot ${hasKey || local ? "status-dot--ready" : ""}`}
           />
           {provider === "comfyui"
-            ? "Local workflow"
+            ? "Local"
             : local
               ? "Local · no API charges"
               : hasKey

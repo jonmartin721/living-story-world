@@ -12,6 +12,7 @@ class Character:
     traits: List[str] = field(default_factory=list)
     description: Optional[str] = None
     looks: Optional[str] = None  # For illustrations: age, build, hair, face and clothes
+    portrait: Optional[str] = None  # File in media/portraits
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints

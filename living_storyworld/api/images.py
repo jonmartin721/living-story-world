@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -11,8 +12,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..exceptions import LivingStoryworldError, describe_error
 from ..generator import resolve_image_model
-from ..image import generate_scene_result
-from ..memory import with_looks
+from ..image import illustrate
+from ..settings import load_user_settings
+from ..world import save_world
 from .dependencies import get_validated_world_slug, load_world_async
 from .world_operations import world_operation
 
@@ -69,46 +71,29 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
             status_code=400, detail="No prompt provided or found for chapter"
         )
 
-    # Generate image
-    from ..settings import load_user_settings
-
-    settings = load_user_settings()
-    image_model = resolve_image_model(cfg, settings)
+    image_model = resolve_image_model(cfg, load_user_settings())
 
     loop = asyncio.get_event_loop()
     try:
         result = await loop.run_in_executor(
             executor,
             partial(
-                generate_scene_result,
-                dirs["base"],
-                image_model,
-                cfg.style_pack,
-                with_looks(prompt, state),
-                chapter_num,
-                "16:9",
-                True,
-                revision=True,
+                illustrate, dirs["base"], image_model, cfg.style_pack, prompt, state, chapter_num
             ),
         )
     except LivingStoryworldError as exc:
+        # Portraits that were finished are kept even if the scene was not.
+        save_world(slug, cfg, state, dirs)
         raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
     image_path = result.image_path
     scene_filename = image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
 
-    if chapter_num is not None:
-        for ch in state.chapters:
-            if ch.number == chapter_num:
-                import time
-
-                ch.generated_at = time.strftime("%Y-%m-%d %I:%M:%S %p")
-                ch.image_model_used = result.model
-                ch.scene_filename = scene_filename
-
-                from ..world import save_world
-
-                save_world(slug, cfg, state, dirs)
-                break
+    for ch in state.chapters:
+        if ch.number == chapter_num:
+            ch.generated_at = time.strftime("%Y-%m-%d %I:%M:%S %p")
+            ch.image_model_used = result.model
+            ch.scene_filename = scene_filename
+    save_world(slug, cfg, state, dirs)
 
     return {
         "scene": f"/worlds/{slug}/media/scenes/{scene_filename}",

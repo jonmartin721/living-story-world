@@ -258,7 +258,7 @@ def error_details(error: Exception) -> Optional[str]:
 
 
 def _status_code(error: Exception) -> Optional[int]:
-    """The HTTP status of an error from requests, httpx, or an openai or Gemini client."""
+    """The HTTP status of an error from requests, httpx2, or an openai or Gemini client."""
     response = getattr(error, "response", None)
     for source, name in ((response, "status_code"), (error, "status_code"), (error, "code")):
         value = getattr(source, name, None)
@@ -269,7 +269,7 @@ def _status_code(error: Exception) -> Optional[int]:
 
 def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
     """Convert an error from a provider's client to one with a message for the reader."""
-    import httpx
+    import httpx2
     import openai
     import requests
 
@@ -284,9 +284,9 @@ def handle_api_error(error: Exception, provider: str) -> LivingStoryworldError:
     if status is not None:
         return _status_error(provider, status, details, _retry_after(error))
     # Checked first: openai counts a timeout as a connection error.
-    if isinstance(error, (openai.APITimeoutError, httpx.TimeoutException, requests.Timeout)):
+    if isinstance(error, (openai.APITimeoutError, httpx2.TimeoutException, requests.Timeout)):
         return TimeoutError(provider)
-    if isinstance(error, (openai.APIConnectionError, httpx.TransportError, requests.RequestException)):
+    if isinstance(error, (openai.APIConnectionError, httpx2.TransportError, requests.RequestException)):
         return NetworkError(provider, str(error))
     return APIError(
         provider=provider,

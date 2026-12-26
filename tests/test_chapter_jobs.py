@@ -152,7 +152,7 @@ async def test_failed_illustration_keeps_the_chapter_and_says_why(stored_world, 
         patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
         patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary", image_prompt="Harbor")),
         patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
-        patch("living_storyworld.chapter_jobs.generate_scene_result", side_effect=error),
+        patch("living_storyworld.chapter_jobs.illustrate", side_effect=error),
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
     final = _drain_queue(queue)[-1]
@@ -287,7 +287,7 @@ async def test_stop_discards_the_chapter_until_it_is_saved(stored_world, stage):
     with (
         patch("living_storyworld.chapter_jobs.write_chapter", side_effect=run("text")),
         patch("living_storyworld.chapter_jobs.take_notes", side_effect=run("post-processing")),
-        patch("living_storyworld.chapter_jobs.generate_scene_result", side_effect=run("image")),
+        patch("living_storyworld.chapter_jobs.illustrate", side_effect=run("image")),
         patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="comfyui")),
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), job, "job", None, stop=job.stop)
@@ -439,7 +439,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
     from unittest.mock import MagicMock
 
     from living_storyworld.generator import find_chapter_scene_path
-    from living_storyworld.image import generate_scene_result
+    from living_storyworld.image import illustrate
     from living_storyworld.providers.image import ImageGenerationResult
     from living_storyworld.settings import UserSettings
 
@@ -451,7 +451,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
     legacy = base / "media/scenes/scene-0001-old.png"
     legacy.write_bytes(b"old")
     save_world(cfg.slug, cfg, state)
-    provider = MagicMock()
+    provider = MagicMock(takes_references=False)
 
     def image(**kwargs):
         path = kwargs["output_path"]
@@ -472,7 +472,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
         patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.image.get_image_provider", return_value=provider),
-        patch("living_storyworld.chapter_jobs.generate_scene_result", wraps=generate_scene_result),
+        patch("living_storyworld.chapter_jobs.illustrate", wraps=illustrate),
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "image-job", None, chapter_num=1)
     final = _drain_queue(queue)[-1]

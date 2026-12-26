@@ -6,7 +6,7 @@ import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from .catalog import default_model
 from .text import _init_api_key
@@ -51,11 +51,13 @@ class ImageGenerationResult:
     provider: str
     model: str
     estimated_cost: Optional[float]  # USD; None when pricing varies by route
-    cached: bool = False
 
 
 class ImageProvider(ABC):
     """Abstract base class for image generation providers."""
+
+    # Whether generate() can copy people from pictures of them
+    takes_references = False
 
     @abstractmethod
     def generate(
@@ -64,6 +66,7 @@ class ImageProvider(ABC):
         output_path: Path,
         aspect_ratio: str = "16:9",
         model: Optional[str] = None,
+        references: Sequence[Path] = (),
     ) -> ImageGenerationResult:
         """Generate an image from a text prompt.
 
@@ -72,6 +75,8 @@ class ImageProvider(ABC):
             output_path: Where to save the generated image
             aspect_ratio: Image aspect ratio (e.g., "16:9", "1:1", "4:3")
             model: Optional model override
+            references: Pictures the prompt mentions as "image 1", "image 2" and so on.
+                Only for providers with takes_references.
 
         Returns:
             ImageGenerationResult with path and metadata
@@ -107,7 +112,7 @@ class OpenAIImageProvider(ImageProvider):
     def __init__(self, api_key=None):
         self.api_key = _init_api_key("OPENAI_API_KEY", "OpenAI", api_key)
 
-    def generate(self, prompt, output_path, aspect_ratio="16:9", model=None):
+    def generate(self, prompt, output_path, aspect_ratio="16:9", model=None, references=()):
         import base64
 
         from openai import OpenAI

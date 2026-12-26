@@ -11,6 +11,7 @@ vi.mock("./api/client", () => ({
     startChapterGeneration: vi.fn(),
     stopChapterJob: vi.fn(),
     selectChoice: vi.fn(),
+    drawPortrait: vi.fn(),
     getCurrentChapterJob: vi.fn().mockResolvedValue(null),
     listWorlds: vi.fn(),
     getSettings: vi.fn(),
@@ -434,4 +435,46 @@ it("keeps failed settings changes and shows a persistent error", async () => {
   expect(
     screen.getByRole("textbox", { name: /Instructions for every world/ }),
   ).toHaveValue("More dialogue");
+});
+
+it("blocks other work while a portrait is drawn and reports a failure after Lore is closed", async () => {
+  vi.mocked(api.getSettings).mockResolvedValue({
+    image_provider: "comfyui",
+  } as Awaited<ReturnType<typeof api.getSettings>>);
+  const { config, chapters, is_current } = await api.getWorld("Harbor");
+  const bryn = { id: "bryn", name: "Bryn", looks: "a tall person" };
+  vi.mocked(api.getWorld).mockResolvedValue({
+    config,
+    chapters,
+    is_current,
+    state: {
+      tick: 0,
+      next_chapter: 2,
+      characters: { bryn },
+      locations: {},
+    },
+  });
+  let fail = (_: Error) => {};
+  vi.mocked(api.drawPortrait).mockReturnValue(
+    new Promise((_, reject) => (fail = reject)),
+  );
+  render(<App />);
+  await screen.findByText("Only the Harbor story.");
+  const lore = screen.getByRole("button", { name: "Open lore" });
+  fireEvent.click(lore);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Draw portrait of Bryn" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Draw portrait" }));
+  expect(api.drawPortrait).toHaveBeenCalledWith(
+    "Harbor",
+    "bryn",
+    "a tall person",
+  );
+  expect(screen.getByRole("button", { name: /Working/ })).toBeDisabled();
+  fireEvent.click(lore);
+  expect(screen.queryByText("Bryn")).not.toBeInTheDocument();
+  await act(async () => fail(new Error("ComfyUI is not answering")));
+  expect(screen.getByText("ComfyUI is not answering")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled();
 });
