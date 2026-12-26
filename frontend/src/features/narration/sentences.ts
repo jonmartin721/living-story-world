@@ -1,5 +1,5 @@
-/** Finds each sentence in the page. The ones that are not there are undefined. */
-export function findSentences(body: Node, sentences: string[]) {
+/** The text on the page, with the place of each of its characters. */
+function readPage(body: Node) {
   let text = "";
   const places: [Text, number][] = [];
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -13,22 +13,39 @@ export function findSentences(body: Node, sentences: string[]) {
       places.push([node, index]);
     }
   }
+  const rangeOf = (start: number, length: number) => {
+    const range = document.createRange();
+    range.setStart(...places[start]);
+    const [node, index] = places[start + length - 1];
+    range.setEnd(node, index + 1);
+    return range;
+  };
+  return { text, rangeOf };
+}
+
+/** Finds each sentence in the page. The ones that are not there are undefined. */
+export function findSentences(body: Node, sentences: string[]) {
+  const { text, rangeOf } = readPage(body);
   let from = 0;
   return sentences.map((sentence) => {
     const start = text.indexOf(sentence, from);
     if (start < 0) return undefined;
     from = start + sentence.length;
-    const range = document.createRange();
-    range.setStart(...places[start]);
-    const [node, index] = places[from - 1];
-    range.setEnd(node, index + 1);
-    return range;
+    return rangeOf(start, sentence.length);
   });
 }
 
-/** Marks a sentence without changing the page. Older browsers show no mark. */
-export function markSentence(range: Range | undefined) {
+/** Finds the first passage with these words, in upper or lower case. */
+export function findPassage(body: Node, wanted: string) {
+  const { text, rangeOf } = readPage(body);
+  const words = wanted.trim().replace(/\s+/g, " ");
+  const start = text.toLowerCase().indexOf(words.toLowerCase());
+  return words && start >= 0 ? rangeOf(start, words.length) : undefined;
+}
+
+/** Marks a passage without changing the page. Older browsers show no mark. */
+export function mark(name: "narration" | "found", range: Range | undefined) {
   if (!("highlights" in CSS)) return;
-  if (range) CSS.highlights.set("narration", new Highlight(range));
-  else CSS.highlights.delete("narration");
+  if (range) CSS.highlights.set(name, new Highlight(range));
+  else CSS.highlights.delete(name);
 }

@@ -1,13 +1,16 @@
+import { X } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Toast } from "../hooks/useToastQueue";
+import { IconButton } from "./IconButton";
 
-type ToastShelfProps = {
+export function ToastShelf({
+  toasts,
+  onDismiss,
+}: {
   toasts: Toast[];
   onDismiss: (id: string) => void;
-};
-
-export function ToastShelf({ toasts, onDismiss }: ToastShelfProps) {
+}) {
   const [container, setContainer] = useState<Element>(document.body);
   useLayoutEffect(() => {
     const dialogs = document.querySelectorAll("dialog[open]");
@@ -16,16 +19,28 @@ export function ToastShelf({ toasts, onDismiss }: ToastShelfProps) {
   });
 
   return createPortal(
-    <div className="toast-shelf" aria-live="polite">
-      {toasts.map((toast) => (
-        <button
-          key={toast.id}
-          className={`toast toast--${toast.tone}`}
-          onClick={() => onDismiss(toast.id)}
-          type="button"
+    <div className="toasts" aria-live="polite">
+      {toasts.map(({ id, tone, message, action }) => (
+        <div
+          key={id}
+          className={`toast toast--${tone}`}
+          role={tone === "error" ? "alert" : undefined}
         >
-          {toast.message}
-        </button>
+          <span>{message}</span>
+          {action && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onDismiss(id);
+                action.run();
+              }}
+            >
+              {action.label}
+            </button>
+          )}
+          <IconButton icon={X} label="Dismiss" onClick={() => onDismiss(id)} />
+        </div>
       ))}
     </div>,
     container,

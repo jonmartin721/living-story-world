@@ -1,50 +1,103 @@
+import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { IconButton } from "./IconButton";
 
 type Props = {
   title: string;
   children: ReactNode;
   onClose: () => void;
-  wide?: boolean;
+  className?: string;
 };
 
-export function Dialog({ title, children, onClose, wide = false }: Props) {
+/** A native dialog that gives the focus back when it is gone. */
+export function Modal({
+  className = "",
+  onClose,
+  children,
+  ...labels
+}: Omit<Props, "title"> & {
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const previousFocus = document.activeElement;
     dialog.showModal();
     return () => {
       dialog.close();
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
-        const disclosure = previousFocus.closest("details:not([open])");
-        (disclosure?.querySelector("summary") ?? previousFocus).focus();
-      }
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected)
+        previousFocus.focus({ preventScroll: true });
     };
   }, []);
-
   return (
     <dialog
       ref={ref}
-      className={`dialog ${wide ? "dialog--wide" : ""}`}
-      aria-labelledby={titleId}
+      className={`dialog ${className}`}
+      {...labels}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
+      onKeyDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        // The area around the dialog belongs to it.
+        if (event.target === ref.current) onClose();
+      }}
     >
-      <header className="dialog__header">
-        <h2 id={titleId}>{title}</h2>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={`Close ${title}`}
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </header>
       {children}
     </dialog>
+  );
+}
+
+export function Dialog({ title, children, onClose, className }: Props) {
+  const titleId = useId();
+  return (
+    <Modal className={className} aria-labelledby={titleId} onClose={onClose}>
+      <div className="dialog__content">
+        <header className="dialog__header">
+          <h2 id={titleId}>{title}</h2>
+          <IconButton icon={X} label="Close" onClick={onClose} />
+        </header>
+        {children}
+      </div>
+    </Modal>
+  );
+}
+
+export function Confirmation({
+  title,
+  children,
+  action,
+  keep = "Cancel",
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  action: string;
+  keep?: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <p>{children}</p>
+      <div className="dialog__actions">
+        <button type="button" className="button button--quiet" onClick={onClose}>
+          {keep}
+        </button>
+        <button
+          type="button"
+          className="button button--danger"
+          onClick={() => {
+            onClose();
+            onConfirm();
+          }}
+        >
+          {action}
+        </button>
+      </div>
+    </Dialog>
   );
 }

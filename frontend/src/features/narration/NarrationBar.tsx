@@ -1,69 +1,18 @@
-import {
-  type Ref,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import type { SettingsResponse, Voice } from "../../api/types";
+import { IconButton } from "../../components/IconButton";
+import { readSaved, save } from "../../shared/storage";
 import type { Narrator } from "./narrator";
-import { findSentences, markSentence } from "./sentences";
+import { findSentences, mark } from "./sentences";
 import { VoiceSelect } from "./VoiceSelect";
 
 const speeds = [0.75, 1, 1.25, 1.5, 1.75, 2];
-const speedStorageKey = "storyworld.narrationSpeed";
-
-function savedSpeed() {
-  try {
-    const speed = Number(localStorage.getItem(speedStorageKey));
-    if (speeds.includes(speed)) return speed;
-  } catch {
-    /* Storage may be unavailable in private browsing. */
-  }
-  return 1;
-}
+const speedKey = "storyworld.narrationSpeed";
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-
-const icons = {
-  play: "M8 5l11 7-11 7z",
-  pause: "M7 5h4v14H7zM13 5h4v14h-4z",
-  back: "M6 6h2v12H6zM19 6v12l-9-6z",
-  forward: "M16 6h2v12h-2zM5 6l9 6-9 6z",
-  close:
-    "M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z",
-};
-
-function IconButton({
-  icon,
-  label,
-  className = "",
-  buttonRef,
-  onClick,
-}: {
-  icon: keyof typeof icons;
-  label: string;
-  className?: string;
-  buttonRef?: Ref<HTMLButtonElement>;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      className={`narration__button ${className}`}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d={icons[icon]} />
-      </svg>
-    </button>
-  );
-}
 
 export function NarrationBar({
   narrator,
@@ -81,23 +30,23 @@ export function NarrationBar({
   onClose: () => void;
 }) {
   const state = useSyncExternalStore(narrator.subscribe, narrator.getState);
-  const [speed, setSpeed] = useState(savedSpeed);
+  const [speed, setSpeed] = useState(
+    () =>
+      readSaved<number>(speedKey, (value) => speeds.includes(value as number)) ??
+      1,
+  );
   const [voices, setVoices] = useState<Voice[]>([]);
   const previous = useRef<Range | undefined>(undefined);
   const playButton = useRef<HTMLButtonElement>(null);
   const parts = narrator.getParts();
   const failed = !!state.error;
 
-  // The button that opened the player is gone.
+  // The other controls of the player are beside this button.
   useEffect(() => playButton.current?.focus({ preventScroll: true }), []);
 
   useEffect(() => {
     narrator.setSpeed(speed);
-    try {
-      localStorage.setItem(speedStorageKey, String(speed));
-    } catch {
-      /* The speed still works without storage. */
-    }
+    save(speedKey, speed);
   }, [narrator, speed]);
 
   useEffect(() => {
@@ -111,7 +60,7 @@ export function NarrationBar({
 
   useEffect(() => {
     if (!parts.length) return;
-    const body = document.querySelector(".reader__body");
+    const body = document.querySelector(".read");
     // Looked up again for each sentence, because React may have replaced the text.
     const range =
       body &&
@@ -119,11 +68,11 @@ export function NarrationBar({
         body,
         parts.flatMap((part) => part.sentences),
       )[state.sentence];
-    markSentence(range || undefined);
+    mark("narration", range || undefined);
     if (range) followSentence(range, previous.current);
     previous.current = range || undefined;
   }, [parts, state.sentence]);
-  useEffect(() => () => markSentence(undefined), []);
+  useEffect(() => () => mark("narration", undefined), []);
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
@@ -151,20 +100,20 @@ export function NarrationBar({
   return (
     <section className="narration" aria-label="Narration">
       <IconButton
-        icon="back"
+        icon={SkipBack}
         label="Previous paragraph"
         className="narration__wide"
         onClick={() => narrator.skip(-1)}
       />
       <IconButton
-        buttonRef={playButton}
-        icon={state.playing ? "pause" : "play"}
+        ref={playButton}
+        icon={state.playing ? Pause : Play}
         label={state.playing ? "Pause" : "Play"}
         className={`narration__play ${state.playing && state.waiting ? "narration__play--waiting" : ""}`}
         onClick={() => (state.playing ? narrator.pause() : narrator.play())}
       />
       <IconButton
-        icon="forward"
+        icon={SkipForward}
         label="Next paragraph"
         className="narration__wide"
         onClick={() => narrator.skip(1)}
@@ -172,7 +121,7 @@ export function NarrationBar({
       {state.error ? (
         <p className="narration__error" role="alert">
           {state.error}{" "}
-          <button type="button" className="text-button" onClick={onSettings}>
+          <button type="button" className="link" onClick={onSettings}>
             Settings
           </button>
         </p>
@@ -215,7 +164,7 @@ export function NarrationBar({
           </select>
         </>
       )}
-      <IconButton icon="close" label="Stop listening" onClick={onClose} />
+      <IconButton icon={X} label="Stop listening" onClick={onClose} />
     </section>
   );
 }

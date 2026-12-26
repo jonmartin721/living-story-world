@@ -1,0 +1,657 @@
+/* The colors come from the pictures of a world. These are used until there is one. */
+:root {
+  color-scheme: dark;
+  --ground: #11212e;
+  --raised: #1c3140;
+  --edge: #35505f;
+  --ink: #f0ebdd;
+  --soft: #a9bcc4;
+  --glow: #e7b63c;
+  --on-glow: #1b1503;
+  --danger: light-dark(#a3261b, #ffa08f);
+  --serif: "Literata Variable", Georgia, serif;
+  --sans: "Figtree Variable", system-ui, sans-serif;
+  --shade: 0 14px 50px #0006;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+}
+
+html {
+  background: var(--ground);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  /* The reader keeps its place by itself. */
+  overflow-anchor: none;
+  overflow-x: clip;
+  background: var(--ground);
+  color: var(--ink);
+  font: 500 15px/1.4 var(--sans);
+  transition: background-color 0.4s;
+}
+
+button,
+input,
+select,
+textarea {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button,
+select,
+summary,
+label:has(input) {
+  cursor: pointer;
+}
+
+:disabled {
+  cursor: default;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+fieldset {
+  padding: 0;
+  border: 0;
+}
+
+::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+
+:focus-visible {
+  outline: 3px solid var(--glow);
+  outline-offset: 2px;
+}
+
+mark {
+  border-radius: 3px;
+  background: var(--glow);
+  color: var(--on-glow);
+}
+
+::highlight(narration),
+::highlight(found) {
+  background: var(--glow);
+  color: var(--on-glow);
+}
+
+.lucide {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.8;
+}
+
+.grow {
+  flex: 1;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.spinner {
+  display: block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* Buttons */
+.cta,
+.button,
+.text-button,
+.pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  white-space: nowrap;
+}
+
+.cta {
+  height: 54px;
+  padding: 0 26px;
+  border-radius: 27px;
+  background: var(--glow);
+  color: var(--on-glow);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.button {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  background: var(--glow);
+  color: var(--on-glow);
+  font-weight: 600;
+}
+
+.button--quiet {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  color: var(--ink);
+}
+
+.button--danger {
+  background: var(--danger);
+  color: var(--ground);
+}
+
+.cta:hover,
+.button:hover {
+  filter: brightness(1.08);
+}
+
+.button--quiet:hover {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  filter: none;
+}
+
+.cta:disabled,
+.button:disabled,
+.icon-button:disabled,
+.text-button:disabled {
+  opacity: 0.45;
+  filter: none;
+}
+
+.text-button {
+  min-height: 44px;
+  color: var(--soft);
+}
+
+.text-button:hover:enabled {
+  color: var(--ink);
+}
+
+.icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.icon-button:hover:enabled {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+
+.pill {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--ground) 86%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.icon-button.pill {
+  justify-content: center;
+  padding: 0;
+}
+
+button.pill:hover:enabled,
+a.pill:hover,
+.pill[aria-expanded="true"],
+.pill--on {
+  background: var(--raised);
+}
+
+.pill--on {
+  color: var(--glow);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 4px;
+}
+
+.link:hover {
+  text-decoration-color: currentColor;
+}
+
+.link .lucide {
+  width: 16px;
+  height: 16px;
+}
+
+/* A choice of one from a few */
+.segments {
+  display: flex;
+  width: fit-content;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+.segments label,
+.chips label,
+.chip,
+.covers label {
+  position: relative;
+}
+
+.segments input,
+.chips input,
+.chip input,
+.covers input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segments span,
+.chips span,
+.chip span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 9px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.segments label:hover span,
+.chips label:hover span,
+.chip:hover span {
+  color: var(--ink);
+}
+
+.segments :checked + span {
+  background: var(--ground);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #0004;
+}
+
+.segments--fill {
+  width: auto;
+}
+
+.segments--fill label {
+  flex: 1 1 auto;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chips span {
+  height: 42px;
+  border: 1.5px solid var(--edge);
+  border-radius: 21px;
+}
+
+.chips :checked + span {
+  border-color: var(--glow);
+  background: var(--glow);
+  color: var(--on-glow);
+  font-weight: 600;
+}
+
+.chip span {
+  height: 44px;
+}
+
+.chip :checked + span {
+  color: var(--ink);
+}
+
+.segments :focus-visible + *,
+.chips :focus-visible + *,
+.chip :focus-visible + *,
+.covers :focus-visible + * {
+  outline: 3px solid var(--glow);
+  outline-offset: 2px;
+}
+
+/* Panels that open from a button */
+.popover {
+  position: relative;
+}
+
+.popover__panel {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 8px);
+  left: 0;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px;
+  border-radius: 18px;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shade);
+}
+
+.popover--end .popover__panel {
+  right: 0;
+  left: auto;
+}
+
+.popover--up .popover__panel {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.menu > button,
+.menu > a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 16px 0 12px;
+  border-radius: 11px;
+}
+
+.menu > button:hover:enabled,
+.menu > a:hover {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+
+.menu > :disabled {
+  opacity: 0.45;
+}
+
+.menu > p {
+  max-width: 280px;
+  padding: 8px 12px;
+  color: var(--soft);
+  font-size: 14px;
+}
+
+/* Dialogs */
+.dialog {
+  width: min(480px, 100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: 20px;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 20px 70px #0008;
+}
+
+.dialog::backdrop {
+  background: #0009;
+}
+
+.dialog__content {
+  padding: 16px 24px 24px;
+}
+
+.dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-right: -12px;
+}
+
+.dialog__header h2 {
+  font: 500 24px/1.2 var(--serif);
+}
+
+.dialog__content > p {
+  margin: 8px 0 24px;
+  color: var(--soft);
+}
+
+.dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.viewer {
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  overflow: hidden;
+  background: none;
+}
+
+.viewer img {
+  display: block;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  border-radius: 20px;
+  cursor: zoom-out;
+}
+
+.viewer .icon-button {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+/* Messages */
+.toasts {
+  position: fixed;
+  z-index: 40;
+  top: 76px;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  translate: -50% 0;
+}
+
+.toast,
+.writing,
+.narration {
+  display: flex;
+  align-items: center;
+  border-radius: 16px;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shade);
+}
+
+.toast {
+  gap: 14px;
+  max-width: 560px;
+  padding: 4px 4px 4px 20px;
+}
+
+.toast--error,
+.writing--failed {
+  box-shadow:
+    inset 0 0 0 2px var(--danger),
+    var(--shade);
+}
+
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+.problem--page {
+  min-height: 80dvh;
+}
+
+.note {
+  color: var(--soft);
+  font-weight: 400;
+}
+
+.note--warning {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--ink);
+}
+
+/* What is being written or read aloud */
+.dock {
+  position: fixed;
+  z-index: 20;
+  right: 0;
+  bottom: 20px;
+  left: 0;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.dock > * {
+  max-width: 100%;
+  pointer-events: auto;
+}
+
+.writing {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-height: 60px;
+  padding: 8px 8px 8px 20px;
+}
+
+.writing > .spinner,
+.writing > .lucide {
+  color: var(--glow);
+}
+
+.writing > .spinner:has(+ p:last-child) {
+  margin-right: 0;
+}
+
+.writing > p {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.writing > p:last-child {
+  padding-right: 14px;
+}
+
+.writing--failed {
+  max-width: 720px;
+}
+
+.writing--failed > .lucide {
+  color: var(--danger);
+}
+
+.writing--failed > p {
+  flex: 1 1 240px;
+  white-space: pre-line;
+}
+
+.writing__open {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.writing__open b {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.writing__ask {
+  display: flex;
+  gap: 8px;
+}
+
+.writing__next {
+  color: var(--soft);
+}
+
+@media (max-width: 760px) {
+  .pill > span:not(.keep) {
+    display: none;
+  }
+
+  .pill:not(.icon-button, .pill--title, .brand) {
+    padding: 0 12px;
+  }
+
+  .dock {
+    bottom: 12px;
+  }
+
+  .writing {
+    padding-left: 16px;
+  }
+
+  /* A long status wraps, so that the button stays beside it. */
+  .writing:not(.writing--failed) > p,
+  .writing__open {
+    flex: 1 1 100px;
+  }
+
+  .writing__ask {
+    flex: 1 0 100%;
+    margin-left: -8px;
+  }
+
+  .writing__ask .button {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+
+  .spinner {
+    animation-duration: 3s;
+  }
+}

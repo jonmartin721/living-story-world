@@ -1,320 +1,321 @@
-import { useEffect, useState } from "react";
+import { Dices, Undo2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api } from "../../api/client";
 import type {
-  RandomWorldResponse,
   SettingsResponse,
   WorldDetail,
   WorldInput,
 } from "../../api/types";
-
-import { Workspace } from "../../components/Workspace";
+import { Page } from "../../components/Page";
+import { Segments } from "../../components/Segments";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
-import { styles, presets, displayName } from "./options";
+import { displayName, presets, styles } from "./options";
 
-const defaults: WorldInput = {
-  title: "",
-  theme: "",
-  style_pack: "storybook-ink",
-  maturity_level: "general",
-  preset: "cozy-adventure",
-  enable_choices: true,
-  memory: "",
-  authors_note: "",
-  world_instructions: "",
-};
+const audiences = ["general", "teen", "mature", "explicit"];
+const named = (values: string[]) =>
+  values.map((value) => ({ value, label: displayName(value) }));
 
-type Props = {
-  mode: "create" | "edit";
-  world: WorldDetail | null;
-  randomWorld: RandomWorldResponse | null;
-  busy: boolean;
-  onCancel: () => void;
-  onSubmit: (value: WorldInput) => Promise<void> | void;
-  settings?: Pick<
-    SettingsResponse,
-    "default_style_pack" | "default_preset"
-  > &
-    Partial<Pick<SettingsResponse, "text_provider" | "image_provider">> | null;
-};
-
-function initialValue({
-  mode,
-  world,
-  randomWorld,
-  settings,
-}: Props): WorldInput {
-  const source = mode === "edit" ? world?.config : randomWorld;
-  if (!source)
-    return {
-      ...defaults,
-      style_pack: settings?.default_style_pack ?? defaults.style_pack,
-      preset: settings?.default_preset ?? defaults.preset,
-    };
+function initialValue(
+  world: WorldDetail | undefined,
+  settings: SettingsResponse,
+): WorldInput {
+  const saved = world?.config;
   return {
-    ...(mode === "edit" && world
-      ? {
-          text_model: world.config.text_model,
-          image_model: world.config.image_model,
-        }
-      : {}),
-    title: source.title,
-    theme: source.theme,
-    style_pack: source.style_pack,
-    maturity_level: source.maturity_level,
-    preset: source.preset,
-    enable_choices: "enable_choices" in source
-        ? source.enable_choices
-        : defaults.enable_choices,
-    memory: source.memory ?? "",
-    authors_note: "authors_note" in source ? (source.authors_note ?? "") : "",
-    world_instructions:
-      "world_instructions" in source ? (source.world_instructions ?? "") : "",
+    title: saved?.title ?? "",
+    theme: saved?.theme ?? "",
+    style_pack: saved?.style_pack ?? settings.default_style_pack,
+    maturity_level: saved?.maturity_level ?? "general",
+    preset: saved?.preset ?? settings.default_preset,
+    enable_choices: saved?.enable_choices ?? true,
+    memory: saved?.memory ?? "",
+    authors_note: saved?.authors_note ?? "",
+    world_instructions: saved?.world_instructions ?? "",
+    ...(saved && {
+      text_model: saved.text_model,
+      image_model: saved.image_model,
+    }),
   };
 }
 
-export function WorldEditor(props: Props) {
-  const [value, setValue] = useState<WorldInput>(() => initialValue(props));
-  const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(initialValue(props)),
-  );
+export function WorldEditor({
+  world,
+  settings,
+  onSubmit,
+  onClose,
+}: {
+  /** The world to edit. Left out for a new one. */
+  world?: WorldDetail;
+  settings: SettingsResponse;
+  /** write is whether to start with the first chapter. */
+  onSubmit: (value: WorldInput, write: boolean) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [value, setValue] = useState(() => initialValue(world, settings));
+  const [baseline] = useState(() => JSON.stringify(value));
+  const [beforeIdea, setBeforeIdea] = useState<WorldInput | null>(null);
+  const [isSample, setIsSample] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  // Only another world replaces what was typed. The current one also changes when a chapter is done.
-  const editing = props.mode === "edit" ? props.world?.config.slug : null;
+  const left = useRef(false);
   useEffect(() => {
-    const next = initialValue(props);
-    setValue(next);
-    setBaseline(JSON.stringify(next));
-  }, [props.mode, editing, props.randomWorld]);
-  const dirty = JSON.stringify(value) !== baseline;
-  const guard = useUnsavedChanges(dirty, () => {
-    if (!props.busy) props.onCancel();
-  });
-  const set = (key: keyof WorldInput, text: string | boolean) =>
-    setValue((previous) => ({ ...previous, [key]: text }));
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+  const guard = useUnsavedChanges(
+    !saving && JSON.stringify(value) !== baseline,
+    onClose,
+  );
+  const set = (change: Partial<WorldInput>) =>
+    setValue((before) => ({ ...before, ...change }));
+
+  const getIdea = async () => {
+    setThinking(true);
+    setError("");
+    try {
+      const { is_sample, ...idea } = await api.getRandomWorld();
+      if (left.current) return;
+      setBeforeIdea(value);
+      set(idea);
+      setIsSample(!!is_sample);
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setThinking(false);
+    }
+  };
+  const submit = async (write: boolean) => {
+    const title = value.title.trim();
+    const theme = value.theme.trim();
+    if (!title || !theme) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onSubmit({ ...value, title, theme }, write);
+    } catch (reason) {
+      setError((reason as Error).message);
+      setSaving(false);
+    }
+  };
+  /** Says when a model saved in the world belongs to another service. */
   const unused = (kind: "text" | "image") => {
-    const saved = props.world?.config;
-    const providers = saved?.[`${kind}_model_providers`];
-    const current = props.settings?.[`${kind}_provider`];
+    const model = world?.config[`${kind}_model`];
     return (
-      !!current &&
-      !!saved?.[`${kind}_model`] &&
-      !providers?.includes(current) &&
-      value[`${kind}_model`] === saved?.[`${kind}_model`]
+      !!model &&
+      value[`${kind}_model`] === model &&
+      !world?.config[`${kind}_model_providers`]?.includes(
+        settings[`${kind}_provider`],
+      ) && (
+        <small>Not used. This model belongs to another service.</small>
+      )
     );
   };
+  const incomplete = !value.title.trim() || !value.theme.trim();
+
   return (
-    <Workspace
-      title={props.mode === "edit" ? "Edit world" : "New world"}
-      backLabel="Back to library"
+    <Page
+      title={world ? "Edit world" : "New world"}
       onBack={guard.close}
+      actions={
+        !world && (
+          <>
+            {beforeIdea && (
+              <button
+                type="button"
+                className="text-button"
+                aria-label="Undo"
+                disabled={thinking}
+                onClick={() => {
+                  setValue(beforeIdea);
+                  setBeforeIdea(null);
+                  setIsSample(false);
+                }}
+              >
+                <Undo2 />
+                <span>Undo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="button button--quiet"
+              disabled={thinking || saving}
+              onClick={() => void getIdea()}
+            >
+              {thinking ? <i className="spinner" /> : <Dices />}
+              {thinking
+                ? "Thinking"
+                : beforeIdea
+                  ? "Another idea"
+                  : "Random idea"}
+            </button>
+          </>
+        )
+      }
     >
       <form
-        className="world-editor"
-        onSubmit={async (event) => {
+        className="form form--page"
+        onSubmit={(event) => {
           event.preventDefault();
-          setError("");
-          if (!value.title.trim() || !value.theme.trim()) return;
-          try {
-            await props.onSubmit({
-              ...value,
-              title: value.title.trim(),
-              theme: value.theme.trim(),
-            });
-          } catch (e) {
-            setError((e as Error).message);
-          }
+          void submit(!world);
         }}
       >
-        <fieldset className="field-stack" disabled={props.busy}>
-          {props.mode === "create" && props.randomWorld?.is_sample && (
-            <p className="setup-notice" role="status">
-              Your writing model did not respond, so this is a built-in example.
+        <fieldset disabled={saving}>
+          {isSample && (
+            <p className="note note--warning" role="status">
+              Your writing model did not answer, so this is a built-in example.
             </p>
           )}
           <label>
-            World title
+            Title
             <input
-              aria-label="World title"
+              className="form__title"
               required
+              autoFocus={!world}
               maxLength={200}
               value={value.title}
-              onChange={(e) => set("title", e.target.value)}
+              onChange={(event) => set({ title: event.target.value })}
             />
           </label>
           <label>
             Premise
             <textarea
-              aria-label="Premise"
               required
               maxLength={1000}
               rows={4}
+              placeholder="Where it is, who is there and what is about to happen"
               value={value.theme}
-              onChange={(e) => set("theme", e.target.value)}
-              placeholder="Describe the setting and starting situation."
+              onChange={(event) => set({ theme: event.target.value })}
             />
           </label>
-          <div className="field-pair">
-            <label>
-              Story tone
-              <select
-                value={value.preset}
-                onChange={(e) => set("preset", e.target.value)}
-              >
-                {presets.map((preset) => (
-                  <option key={preset} value={preset}>
-                    {displayName(preset)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Art style
-              <select
-                value={value.style_pack}
-                onChange={(e) => set("style_pack", e.target.value)}
-              >
-                {styles.map((style) => (
-                  <option key={style} value={style}>
-                    {displayName(style)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="switch-row">
-            <span>
-              <strong>Branching choices</strong>
-              <small>
-                Choose what happens next at the end of each chapter.
-              </small>
-            </span>
+          <h2>Story type</h2>
+          <Segments
+            label="Story type"
+            className="chips"
+            options={named(presets)}
+            value={value.preset}
+            onChange={(preset) => set({ preset })}
+          />
+          <h2>Art style</h2>
+          <Segments
+            label="Art style"
+            className="chips"
+            options={named(styles)}
+            value={value.style_pack}
+            onChange={(style_pack) => set({ style_pack })}
+          />
+          <h2>Audience</h2>
+          <Segments
+            label="Audience"
+            options={named(audiences)}
+            value={value.maturity_level}
+            onChange={(maturity_level) => set({ maturity_level })}
+          />
+          <label className="switch">
             <input
               type="checkbox"
               role="switch"
-              aria-label="Branching choices"
               checked={value.enable_choices}
-              onChange={(e) => set("enable_choices", e.target.checked)}
+              onChange={(event) =>
+                set({ enable_choices: event.target.checked })
+              }
             />
+            Offer choices at the end of each chapter
           </label>
-          <fieldset className="audience-field">
-            <legend>Audience</legend>
-            <div className="segmented-control">
-              {["general", "teen", "mature", "explicit"].map((level) => (
-                <label key={level}>
+          <details open={!!world}>
+            <summary>More details</summary>
+            <label>
+              Things the story must remember
+              <textarea
+                rows={4}
+                maxLength={10000}
+                value={value.memory}
+                onChange={(event) => set({ memory: event.target.value })}
+              />
+            </label>
+            <label>
+              Author's note
+              <textarea
+                rows={2}
+                maxLength={5000}
+                value={value.authors_note}
+                onChange={(event) => set({ authors_note: event.target.value })}
+              />
+            </label>
+            <label>
+              Writing instructions
+              <textarea
+                rows={3}
+                maxLength={5000}
+                value={value.world_instructions}
+                onChange={(event) =>
+                  set({ world_instructions: event.target.value })
+                }
+              />
+            </label>
+            {world && (
+              <>
+                <label>
+                  Writing model
                   <input
-                    type="radio"
-                    name="audience"
-                    value={level}
-                    checked={value.maturity_level === level}
-                    onChange={() => set("maturity_level", level)}
+                    value={value.text_model ?? ""}
+                    maxLength={500}
+                    spellCheck={false}
+                    placeholder="The one in Settings"
+                    onChange={(event) =>
+                      set({ text_model: event.target.value })
+                    }
                   />
-                  <span>{displayName(level)}</span>
+                  {unused("text")}
                 </label>
-              ))}
-            </div>
-            <p className="field-note">
-              Sets the tone and content boundaries for your story. Provider
-              restrictions still apply.
-            </p>
-          </fieldset>
-          <details className="advanced-fields">
-            <summary>
-              Additional details <span>Optional</span>
-            </summary>
-            <div className="field-stack">
-              <label>
-                Memory and lore
-                <textarea
-                  rows={4}
-                  maxLength={10000}
-                  value={value.memory}
-                  onChange={(e) => set("memory", e.target.value)}
-                />
-              </label>
-              <label>
-                Author's note
-                <textarea
-                  rows={2}
-                  maxLength={5000}
-                  value={value.authors_note}
-                  onChange={(e) => set("authors_note", e.target.value)}
-                />
-              </label>
-              <label>
-                World instructions
-                <textarea
-                  rows={3}
-                  maxLength={5000}
-                  value={value.world_instructions}
-                  onChange={(e) => set("world_instructions", e.target.value)}
-                />
-              </label>
-              {props.mode === "edit" && (
-                <>
-                  <label>
-                    Writing model override
-                    <input
-                      value={value.text_model ?? ""}
-                      maxLength={500}
-                      onChange={(e) => set("text_model", e.target.value)}
-                      placeholder="Use app default"
-                    />
-                    {unused("text") && (
-                      <small>Not used: this model belongs to another provider.</small>
-                    )}
-                  </label>
-                  <label>
-                    Illustration model override
-                    <input
-                      value={value.image_model ?? ""}
-                      maxLength={500}
-                      onChange={(e) => set("image_model", e.target.value)}
-                      placeholder="Use app default"
-                    />
-                    {unused("image") && (
-                      <small>Not used: this model belongs to another provider.</small>
-                    )}
-                  </label>
-                </>
-              )}
-            </div>
+                <label>
+                  Picture model
+                  <input
+                    value={value.image_model ?? ""}
+                    maxLength={500}
+                    spellCheck={false}
+                    placeholder="The one in Settings"
+                    onChange={(event) =>
+                      set({ image_model: event.target.value })
+                    }
+                  />
+                  {unused("image")}
+                </label>
+              </>
+            )}
           </details>
         </fieldset>
-        <footer className="save-bar">
-          <div>
-            {error ? (
-              <p className="inline-error" role="alert">
-                {error}
-              </p>
-            ) : dirty ? (
-              <span>Unsaved changes</span>
-            ) : null}
-          </div>
-          <div className="save-bar__actions">
+        <footer className="form__footer">
+          {error && (
+            <p className="note note--warning" role="alert">
+              {error}
+            </p>
+          )}
+          <button
+            type="submit"
+            className="cta"
+            disabled={saving || incomplete}
+          >
+            {saving
+              ? "Saving"
+              : world
+                ? "Save"
+                : "Write the first chapter"}
+          </button>
+          {!world && (
             <button
               type="button"
-              className="button button--ghost"
-              onClick={guard.close}
-              disabled={props.busy}
+              className="button button--quiet"
+              disabled={saving || incomplete}
+              onClick={() => void submit(false)}
             >
-              Cancel
+              Only create
             </button>
-            <button
-              type="submit"
-              className="button"
-              disabled={
-                props.busy || !value.title.trim() || !value.theme.trim()
-              }
-            >
-              {props.busy
-                ? "Saving..."
-                : props.mode === "edit"
-                  ? "Save world"
-                  : "Create world"}
-            </button>
-          </div>
+          )}
         </footer>
       </form>
       {guard.confirmation}
-    </Workspace>
+    </Page>
   );
 }

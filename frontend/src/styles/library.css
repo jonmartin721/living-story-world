@@ -1,0 +1,217 @@
+.bar {
+  position: absolute;
+  z-index: 5;
+  inset: 18px 24px auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+/* The picture that a page opens with. It fades into the page. */
+.picture {
+  display: block;
+  width: 100%;
+  height: min(78vh, 54vw);
+  min-height: 300px;
+  mask: linear-gradient(#000 52%, transparent 98%);
+}
+
+.picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 26%;
+}
+
+h1 {
+  font: 500 clamp(38px, 5vw, 70px) / 1.04 var(--serif);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.hero {
+  position: relative;
+}
+
+.hero__text {
+  position: absolute;
+  right: 24px;
+  bottom: 26px;
+  left: 48px;
+}
+
+.hero--bare .hero__text {
+  position: static;
+  padding: 150px 24px 34px 48px;
+}
+
+.hero__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  margin-top: 20px;
+  font-size: 16px;
+}
+
+.hero__row > span {
+  max-width: 60ch;
+}
+
+.hero__row .popover {
+  margin-left: -10px;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(248px, 100%), 1fr));
+  gap: 18px;
+  padding: 20px 48px 120px;
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.tile__picture {
+  width: 100%;
+  aspect-ratio: 1.45;
+  border-radius: 18px 18px 0 0;
+  object-fit: cover;
+  object-position: 50% 28%;
+}
+
+.tile h2 {
+  padding: 16px 18px 0;
+  font: 500 21px/1.2 var(--serif);
+}
+
+/* The whole tile opens the world. */
+.tile h2 a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  content: "";
+}
+
+.tile h2 a:focus-visible {
+  outline: none;
+}
+
+.tile h2 a:focus-visible::after {
+  outline: 3px solid var(--glow);
+  outline-offset: 2px;
+}
+
+.tile:hover h2 {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.tile > p {
+  display: -webkit-box;
+  margin: 10px 18px 0;
+  overflow: hidden;
+  font-weight: 400;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+}
+
+.tile__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding: 2px 6px 6px 18px;
+  color: var(--soft);
+  font-size: 14px;
+}
+
+.tile__row .popover {
+  font-size: 15px;
+}
+
+.tile__new {
+  color: var(--glow);
+  font-weight: 600;
+}
+
+.first-run {
+  display: grid;
+  justify-items: start;
+  gap: 32px;
+  width: min(560px, 100% - 40px);
+  margin: 0 auto;
+  padding: 14vh 0 60px;
+}
+
+.first-run section {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+}
+
+.first-run h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .hero__row > span {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .bar {
+    inset-inline: 12px;
+    gap: 6px;
+  }
+
+  .picture {
+    height: 74vw;
+  }
+
+  .hero__text,
+  .hero--bare .hero__text {
+    position: relative;
+    inset: auto;
+    margin: -52px 20px 0;
+    padding: 0;
+  }
+
+  .hero--bare .hero__text {
+    margin-top: 0;
+    padding-top: 120px;
+  }
+
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 28px 16px 110px;
+  }
+
+  .tile h2 {
+    padding: 13px 14px 0;
+    font-size: 18px;
+  }
+
+  .tile > p {
+    margin-inline: 14px;
+  }
+
+  .tile__row {
+    padding: 0 2px 2px 14px;
+  }
+}

@@ -30,10 +30,6 @@ export const displayName = (value: string) =>
   ({
     "pixel-rpg": "Pixel RPG",
     "lowpoly-iso": "Low-poly isometric",
-    "slice-of-life": "Slice of life",
-    "whimsical-fairy-tale": "Whimsical fairy tale",
+    "post-apocalyptic": "Post-apocalyptic",
   })[value] ??
-  value
-    .split("-")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+  value.charAt(0).toUpperCase() + value.slice(1).replace(/-/g, " ");

@@ -30,14 +30,12 @@ it("downloads the book with the chosen options", () => {
     "/api/worlds/harbor/export/epub",
     { characters: "true", cover_chapter: "2" },
   ]);
-  expect(screen.getByLabelText("Cover picture")).toHaveDisplayValue("The Bell");
-  expect(screen.queryByRole("option", { name: "Fog" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "The Bell" })).toBeChecked();
+  expect(screen.queryByRole("radio", { name: "Fog" })).toBeNull();
 
   fireEvent.click(screen.getByRole("radio", { name: /Web page/ }));
   fireEvent.click(screen.getByLabelText("Add the characters at the end"));
-  fireEvent.change(screen.getByLabelText("Cover picture"), {
-    target: { value: "0" },
-  });
+  fireEvent.click(screen.getByRole("radio", { name: "Low Tide" }));
   expect(query(download, "href")).toEqual([
     "/api/worlds/harbor/export/html",
     { characters: "false", cover_chapter: "1" },
@@ -87,6 +85,6 @@ it("leaves out choices a world has no use for", () => {
       onClose={vi.fn()}
     />,
   );
-  expect(screen.queryByLabelText("Cover picture")).toBeNull();
-  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Cover picture" })).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
 });

@@ -1,23 +1,13 @@
 import type { SettingsResponse, SettingsUpdateRequest } from "../../api/types";
 
-export const connections: {
+export type Connection = {
   id: string;
   name: string;
-  key: keyof SettingsUpdateRequest;
-  status: keyof SettingsResponse;
-}[] = [
-  {
-    id: "horde",
-    name: "AI Horde (free account)",
-    key: "horde_api_key",
-    status: "has_horde_key",
-  },
-  {
-    id: "local",
-    name: "Local server (optional authentication)",
-    key: "local_api_key",
-    status: "has_local_key",
-  },
+  key: Extract<keyof SettingsUpdateRequest, `${string}_api_key`>;
+  status: Extract<keyof SettingsResponse, `has_${string}`>;
+};
+
+export const connections: Connection[] = [
   {
     id: "openai",
     name: "OpenAI",
@@ -36,11 +26,28 @@ export const connections: {
     key: "openrouter_api_key",
     status: "has_openrouter_key",
   },
+  {
+    id: "horde",
+    name: "AI Horde",
+    key: "horde_api_key",
+    status: "has_horde_key",
+  },
+  {
+    id: "local",
+    name: "Local server",
+    key: "local_api_key",
+    status: "has_local_key",
+  },
 ];
-export function hasProviderKey(
-  settings: SettingsResponse | null,
-  provider: string,
-) {
-  const connection = connections.find((item) => item.id === provider);
-  return !!(settings && connection && settings[connection.status]);
+
+export const connectionOf = (provider: string) =>
+  connections.find(({ id }) => id === provider);
+
+export function hasProviderKey(settings: SettingsResponse, provider: string) {
+  const connection = connectionOf(provider);
+  return !!connection && !!settings[connection.status];
 }
+
+/** The setting with the address of a model server. */
+export const addressKey = (provider: string) =>
+  provider === "ollama" ? "ollama_base_url" : "local_base_url";

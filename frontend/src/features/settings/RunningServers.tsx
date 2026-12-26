@@ -1,3 +1,5 @@
+import { Check, RotateCw } from "lucide-react";
+
 type Server = { provider: string; name: string; base_url: string };
 
 /** Servers that answered on this computer, with a button to switch to each one. */
@@ -21,54 +23,48 @@ export function RunningServers<T extends Server>({
 }) {
   if (!servers.length && !missing) return null;
   return (
-    <div className="running-servers">
-      <div className="running-servers__heading">
-        <span>Running now</span>
-        <button
-          type="button"
-          className="text-button"
-          disabled={looking}
-          onClick={onLook}
-        >
-          {looking ? "Looking..." : "Look again"}
-        </button>
-      </div>
-      {servers.length ? (
-        <ul>
-          {servers.map((server) => {
-            const details = describe?.(server);
-            return (
-              <li key={`${server.provider} ${server.base_url}`}>
-                <div>
-                  <strong>{server.name}</strong>
-                  <small>
-                    {new URL(server.base_url).host}
-                    {details && ` · ${details}`}
-                  </small>
-                </div>
-                {server.provider === current.provider &&
-                server.base_url === current.base_url ? (
-                  <span className="connection-hint">
-                    <i className="status-dot status-dot--ready" />
-                    In use
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="button button--ghost"
-                    aria-label={`Use ${server.name} at ${new URL(server.base_url).host}`}
-                    onClick={() => onUse(server)}
-                  >
-                    Use
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        !looking && <p className="field-note">{missing}</p>
-      )}
+    <div className="servers">
+      {servers.map((server) => {
+        const { host } = new URL(server.base_url);
+        const used =
+          server.provider === current.provider &&
+          server.base_url === current.base_url;
+        return (
+          <div key={`${server.provider} ${server.base_url}`} className="server">
+            <span>
+              <strong>{server.name}</strong>
+              <small>
+                {[host, describe?.(server)].filter(Boolean).join(", ")}
+              </small>
+            </span>
+            {used ? (
+              <span className="server__used">
+                <Check />
+                In use
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                aria-label={`Use ${server.name} at ${host}`}
+                onClick={() => onUse(server)}
+              >
+                Use
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {!servers.length && <p>{looking ? "Looking for servers" : missing}</p>}
+      <button
+        type="button"
+        className="text-button"
+        disabled={looking}
+        onClick={onLook}
+      >
+        <RotateCw />
+        {looking ? "Looking" : "Look again"}
+      </button>
     </div>
   );
 }

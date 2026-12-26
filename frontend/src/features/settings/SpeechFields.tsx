@@ -1,77 +1,94 @@
-import { useState } from "react";
-import { api } from "../../api/client";
-import type { SettingsUpdateRequest, SpeechServer } from "../../api/types";
+import { Volume2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, voiceSample } from "../../api/client";
+import type { SpeechServer } from "../../api/types";
 import { VoiceSelect } from "../narration/VoiceSelect";
+import { AddressField, type SaveSettings } from "./fields";
 
 export function SpeechFields({
   address,
   voice,
   server,
-  onChange,
+  onSave,
   onChecked,
 }: {
   address: string;
   voice: string;
   /** Unset until the address has answered. */
   server?: SpeechServer;
-  onChange: (key: keyof SettingsUpdateRequest, value: string) => void;
+  onSave: SaveSettings;
   onChecked: (server?: SpeechServer) => void;
 }) {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
   const [error, setError] = useState("");
-  const [checking, setChecking] = useState(false);
+  useEffect(() => () => audio.current?.pause(), []);
+
+  const play = () => {
+    audio.current?.pause();
+    const sample = new Audio(voiceSample(voice || server!.voices[0].id));
+    audio.current = sample;
+    setError("");
+    setPlaying(true);
+    sample.onended = () => setPlaying(false);
+    sample.play().catch((reason: Error) => {
+      if (audio.current !== sample || reason.name === "AbortError") return;
+      setPlaying(false);
+      setError("The sample could not be played.");
+    });
+  };
+
   return (
-    <div className="local-connection field-stack">
-      <label>
-        Speech server address
-        <input
-          type="url"
-          value={address}
-          disabled={checking}
-          onChange={(e) => {
-            onChange("speech_base_url", e.target.value);
-            setError("");
-          }}
-        />
-      </label>
-      <button
-        type="button"
-        className="button button--ghost"
-        disabled={checking}
-        onClick={async () => {
-          setChecking(true);
-          setError("");
+    <>
+      <AddressField
+        label="Speech server address"
+        value={address}
+        check={async (wanted) => {
           try {
-            const found = await api.checkSpeech(address);
-            // The server may answer at a longer address than the one typed in.
-            onChange("speech_base_url", found.base_url);
-            if (!found.voices.some(({ id }) => id === voice))
-              onChange("speech_voice", "");
+            const found = await api.checkSpeech(wanted);
             onChecked(found);
-          } catch (e) {
+            if (voice && !found.voices.some(({ id }) => id === voice))
+              await onSave({ speech_voice: "" });
+            return {
+              base_url: found.base_url,
+              message: `Connected to ${found.name}`,
+            };
+          } catch (reason) {
             onChecked(undefined);
-            setError((e as Error).message);
-          } finally {
-            setChecking(false);
+            throw reason;
           }
         }}
-      >
-        {checking ? "Checking..." : "Check speech connection"}
-      </button>
-      {server && (
-        <label>
-          Voice
-          <VoiceSelect
-            voices={server.voices}
-            value={voice}
-            onChange={(value) => onChange("speech_voice", value)}
-          />
-        </label>
+        onSave={(speech_base_url) => onSave({ speech_base_url })}
+      />
+      {!!server?.voices.length && (
+        <div className="field">
+          <label>
+            Voice
+            <span className="field__row">
+              <VoiceSelect
+                aria-label="Voice"
+                voices={server.voices}
+                value={voice}
+                onChange={(value) => void onSave({ speech_voice: value })}
+              />
+              <button
+                type="button"
+                className="button button--quiet"
+                disabled={playing}
+                onClick={play}
+              >
+                <Volume2 />
+                {playing ? "Playing" : "Play sample"}
+              </button>
+            </span>
+          </label>
+          {error && (
+            <p role="alert" className="note note--warning">
+              {error}
+            </p>
+          )}
+        </div>
       )}
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
-    </div>
+    </>
   );
 }

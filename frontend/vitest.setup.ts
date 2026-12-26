@@ -1,8 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import { vi } from "vitest";
 
-window.scrollTo = vi.fn();
-window.scrollBy = vi.fn();
+// Newer browsers return a promise from scrolling.
+window.scrollTo = vi.fn(async () => {}) as typeof window.scrollTo;
+window.scrollBy = vi.fn(async () => {}) as typeof window.scrollBy;
+Element.prototype.scrollIntoView = async () => {};
 
 // Use the browser's storage, even on Node versions that expose their own global.
 const browserWindow = (

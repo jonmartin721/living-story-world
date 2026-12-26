@@ -8,597 +8,709 @@ import {
 } from "@testing-library/react";
 import { App } from "./App";
 import { api } from "./api/client";
-import { FakeAudio } from "./features/narration/fakeAudio";
-import { useEventStream } from "./hooks/useEventStream";
+import type { ChapterSummary, WorldDetail, WorldSummary } from "./api/types";
+import { go } from "./hooks/useRoute";
+import { FakeAudio } from "./testing/fakeAudio";
+import { FakeStream } from "./testing/fakeStream";
+import { chapter, detail, settings, summary } from "./testing/samples";
 
-vi.mock("./api/client", () => ({
-  api: {
-    getProviders: vi
-      .fn()
-      .mockResolvedValue({ text: {}, image: {}, reviewed_on: "2026-09-21" }),
-    startChapterGeneration: vi.fn(),
-    stopChapterJob: vi.fn(),
-    selectChoice: vi.fn(),
-    drawPortrait: vi.fn(),
-    getCurrentChapterJob: vi.fn().mockResolvedValue(null),
-    listWorlds: vi.fn(),
-    getSettings: vi.fn(),
-    getLocalServers: vi
-      .fn()
-      .mockResolvedValue({ text: [], comfyui: [], speech: [] }),
-    checkSpeech: vi.fn(),
-    checkExport: vi.fn().mockResolvedValue(undefined),
-    getNarration: vi.fn(),
-    speak: vi.fn(),
-    updateSettings: vi.fn(),
-    getWorld: vi.fn(),
-    getChapterContent: vi.fn(),
-    setCurrentWorld: vi.fn(),
-  },
-}));
-vi.mock("./hooks/useEventStream", () => ({
-  useEventStream: vi.fn(() => ({
-    status: "idle",
-    progress: null,
-    draft: "",
-    error: null,
-  })),
-}));
+vi.mock("./api/client");
+
+let saved: typeof settings;
+let worlds: WorldSummary[];
+let details: Record<string, WorldDetail>;
+
+const click = (role: string, name: string | RegExp) =>
+  fireEvent.click(screen.getByRole(role, { name }));
+const textOf = (slug: string, number: number) => `Text ${number} of ${slug}.`;
+const open = async (slug: string, number?: number) => {
+  go({ page: "read", slug, chapter: number });
+  render(<App />);
+  await screen.findByText(
+    textOf(slug, number ?? details[slug].reading!.chapter),
+  );
+};
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
+  FakeStream.all = [];
+  vi.stubGlobal("EventSource", FakeStream);
+  vi.stubGlobal("Audio", FakeAudio);
+  go({ page: "library" }, { replace: true });
+
+  saved = { ...settings };
+  worlds = [summary("Harbor"), summary("Forest")];
+  details = { Harbor: detail("Harbor"), Forest: detail("Forest") };
+  vi.mocked(api.listWorlds).mockImplementation(async () => worlds);
+  vi.mocked(api.getWorld).mockImplementation(async (slug) => details[slug]);
+  vi.mocked(api.getChapterContent).mockImplementation(async (slug, number) => ({
+    content: textOf(slug, number),
+  }));
+  vi.mocked(api.getSettings).mockImplementation(async () => saved);
+  vi.mocked(api.updateSettings).mockImplementation(async (change) => {
+    saved = { ...saved, ...change };
+    return { message: "Saved" };
+  });
+  vi.mocked(api.getProviders).mockResolvedValue({
+    text: {},
+    image: {},
+    reviewed_on: "2026-12-01",
+  });
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [],
+    comfyui: [],
+    speech: [],
+  });
+  vi.mocked(api.saveReading).mockResolvedValue(undefined);
   vi.mocked(api.getCurrentChapterJob).mockResolvedValue(null);
-  window.localStorage.clear();
-  sessionStorage.clear();
-  const world = (slug: string) => ({
-    title: slug,
-    slug,
-    theme: `${slug} setting`,
-    style_pack: "storybook-ink",
-    text_model: "test",
-    image_model: "test",
-    maturity_level: "general",
-    preset: "cozy-adventure",
-    enable_choices: false,
-    tick: 0,
-    chapter_count: 1,
-    is_current: slug === "Harbor",
-  });
-  vi.mocked(api.listWorlds).mockResolvedValue([
-    world("Harbor"),
-    world("Forest"),
-  ]);
-  vi.mocked(api.getSettings).mockResolvedValue(
-    {} as Awaited<ReturnType<typeof api.getSettings>>,
-  );
-  vi.mocked(api.setCurrentWorld).mockResolvedValue({ message: "Selected" });
-  vi.mocked(api.getWorld).mockImplementation(async (slug) => ({
-    config: world(slug),
-    state: { tick: 0, next_chapter: 2, characters: {}, locations: {} },
-    is_current: true,
-    chapters: [
-      {
-        number: 1,
-        title: "Opening",
-        filename: "chapter-0001.md",
-        characters_in_scene: [],
-        choices: [],
-      },
-    ],
-  }));
-  vi.mocked(api.getChapterContent).mockImplementation(async (slug) => ({
-    content: `Only the ${slug} story.`,
-  }));
+  vi.mocked(api.startChapterGeneration).mockResolvedValue({ job_id: "job" });
+  vi.mocked(api.stopChapterJob).mockResolvedValue({ message: "Stopping" });
 });
+afterEach(() => vi.unstubAllGlobals());
 
-it("keeps a failed initial load recoverable without showing an empty library", async () => {
-  vi.mocked(api.listWorlds).mockRejectedValueOnce(new Error("Connection lost"));
+it("can try again when the app does not answer at first", async () => {
+  vi.mocked(api.listWorlds).mockRejectedValueOnce(new Error("Not answering"));
   render(<App />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Connection lost");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not answering");
+  click("button", "Try again");
   expect(
-    screen.queryByRole("button", { name: "Create world" }),
-  ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByText("Only the Harbor story.")).toBeInTheDocument();
-});
-
-it("exports a world that has chapters", async () => {
-  const { unmount } = render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  fireEvent.click(screen.getByRole("button", { name: "Export" }));
-  expect(
-    within(screen.getByRole("dialog", { name: "Export" })).getByRole("link", {
-      name: "Download",
-    }),
+    await screen.findByRole("heading", { name: "Harbor", level: 1 }),
   ).toBeInTheDocument();
-  unmount();
-
-  const detail = await api.getWorld("Harbor");
-  vi.mocked(api.getWorld).mockResolvedValue({ ...detail, chapters: [] });
-  render(<App />);
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Edit world" })).toBeEnabled(),
-  );
-  expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
 });
 
-it("rolls back reading preferences if saving fails", async () => {
-  vi.mocked(api.getSettings).mockResolvedValue({
-    reader_font_family: "Georgia",
-    reader_font_size: "medium",
-  } as Awaited<ReturnType<typeof api.getSettings>>);
-  vi.mocked(api.updateSettings).mockRejectedValueOnce(
-    new Error("Could not save"),
-  );
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  fireEvent.click(screen.getByRole("button", { name: "Reading appearance" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Sans" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save");
-  expect(screen.getByRole("radio", { name: "Serif" })).toBeChecked();
-});
-
-it.each(["idle", "discovered", "restored"])(
-  "keeps chapter caches isolated with a %s job",
-  async (mode) => {
-    sessionStorage.clear();
-    vi.mocked(useEventStream).mockClear();
-    if (mode === "restored")
-      sessionStorage.setItem(
-        "activeChapterJob",
-        JSON.stringify({ slug: "Harbor", jobId: "saved-job" }),
-      );
-    vi.mocked(api.getCurrentChapterJob).mockResolvedValue(
-      mode === "discovered"
-        ? {
-            job_id: "saved-job",
-            status: "running",
-            progress: null,
-            text: "",
-            chapter: null,
-            error: null,
-          }
-        : null,
-    );
+describe("opening a world", () => {
+  it("goes on where reading stopped", async () => {
     render(<App />);
-    await screen.findByText("Only the Harbor story.");
-    if (mode !== "idle")
-      await waitFor(() =>
-        expect(useEventStream).toHaveBeenCalledWith(
-          "/api/worlds/Harbor/chapters/stream/saved-job",
-          expect.any(Object),
-        ),
-      );
-    fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Forest.*1 chapter/ }));
-    await screen.findByText("Only the Forest story.");
-    expect(
-      screen.queryByText("Only the Harbor story."),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Harbor.*1 chapter/ }));
-    await screen.findByText("Only the Harbor story.");
+    fireEvent.click(await screen.findByRole("link", { name: "Continue" }));
+    expect(await screen.findByText("Text 1 of Harbor.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/worlds/Harbor/1");
+    expect(document.title).toBe("Chapter 1, Harbor");
+  });
+
+  it("shows the latest chapter when the wanted one is gone", async () => {
+    go({ page: "read", slug: "Harbor", chapter: 9 });
+    render(<App />);
+    expect(await screen.findByText("Text 2 of Harbor.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/worlds/Harbor/2");
+  });
+
+  it("starts at the end after such a jump, and at the top later", async () => {
+    go({ page: "read", slug: "Harbor", chapter: 9 });
+    render(<App />);
+    await screen.findByText("Text 2 of Harbor.");
+    const place = () =>
+      (vi.mocked(window.scrollTo).mock.lastCall![0] as ScrollToOptions).top;
+    expect(place()).not.toBe(0);
+    click("link", "Chapter 1");
+    await screen.findByText("Text 1 of Harbor.");
+    click("link", "Chapter 2");
+    await screen.findByText("Text 2 of Harbor.");
+    expect(place()).toBe(0);
+  });
+
+  it("lists the chapters under the title of the world", async () => {
+    await open("Harbor");
+    click("button", "Harbor: chapters and more");
+    const list = within(screen.getByRole("navigation", { name: "Chapters" }));
+    expect(list.getByRole("link", { current: "page" })).toHaveTextContent(
+      "Chapter 1",
+    );
+    fireEvent.click(list.getByRole("link", { name: "Chapter 2" }));
+    expect(await screen.findByText("Text 2 of Harbor.")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Chapters" })).toBeNull();
+  });
+
+  it("moves between chapters with the arrow keys and the browser", async () => {
+    await open("Harbor");
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(await screen.findByText("Text 2 of Harbor.")).toBeInTheDocument();
+    act(() => window.history.back());
+    expect(await screen.findByText("Text 1 of Harbor.")).toBeInTheDocument();
+  });
+
+  it("leaves the arrow keys to a field", async () => {
+    await open("Harbor", 2);
+    fireEvent.keyDown(
+      screen.getByRole("textbox", { name: "Write what happens next" }),
+      { key: "ArrowLeft" },
+    );
+    expect(screen.getByText("Text 2 of Harbor.")).toBeInTheDocument();
+  });
+
+  it("can start a world that has no chapters", async () => {
+    details.Harbor = detail("Harbor", { chapters: [], reading: null });
+    go({ page: "read", slug: "Harbor" });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Write the first chapter" }),
+    );
     await waitFor(() =>
-      expect(api.getChapterContent).toHaveBeenCalledWith("Forest", 1),
+      expect(api.startChapterGeneration).toHaveBeenCalledWith(
+        "Harbor",
+        expect.objectContaining({ choice_id: undefined }),
+      ),
     );
-  },
-);
-
-it("switches all four themes and restores the selected theme after remount", async () => {
-  window.localStorage.clear();
-  sessionStorage.clear();
-  const { unmount } = render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  expect(document.documentElement.dataset.theme).toBe("literary");
-  fireEvent.click(screen.getByRole("button", { name: "Reading appearance" }));
-  for (const [name, id, scheme] of [
-    ["Charcoal & sage", "sage", "dark"],
-    ["Sepia & copper", "sepia", "dark"],
-    ["Aubergine & rose", "rose", "dark"],
-    ["Warm literary", "literary", "light"],
-    ["Charcoal & sage", "sage", "dark"],
-  ]) {
-    fireEvent.click(screen.getByRole("radio", { name: new RegExp(name) }));
-    expect(document.documentElement.dataset.theme).toBe(id);
-    expect(document.documentElement.style.colorScheme).toBe(scheme);
-    expect(window.localStorage.getItem("storyworld.theme")).toBe(id);
-  }
-  unmount();
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  expect(document.documentElement.dataset.theme).toBe("sage");
-  fireEvent.click(screen.getByRole("button", { name: "Reading appearance" }));
-  expect(screen.getByRole("radio", { name: /Charcoal & sage/ })).toBeChecked();
-});
-
-it("does not request the old chapter from an empty world during a background job", async () => {
-  sessionStorage.setItem(
-    "activeChapterJob",
-    JSON.stringify({ slug: "Harbor", jobId: "saved-job" }),
-  );
-  const getWorld = vi.mocked(api.getWorld).getMockImplementation()!;
-  vi.mocked(api.getWorld).mockImplementation(async (slug) => {
-    const detail = await getWorld(slug);
-    return slug === "Forest" ? { ...detail, chapters: [] } : detail;
   });
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
-  fireEvent.click(screen.getByRole("button", { name: /Forest.*1 chapter/ }));
-  await screen.findByRole("heading", { name: "Forest", level: 1 });
-  expect(api.getChapterContent).not.toHaveBeenCalledWith("Forest", 1);
-  expect(
-    screen.getByRole("button", { name: /Writing elsewhere/ }),
-  ).toBeDisabled();
-  expect(
-    screen.getByRole("region", { name: "Writing in Harbor" }),
-  ).toBeInTheDocument();
-});
 
-it("starts the next chapter with the reader's generation options", async () => {
-  vi.mocked(api.startChapterGeneration).mockResolvedValue({
-    job_id: "next-job",
-  });
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  fireEvent.click(screen.getByText("Story options"));
-  fireEvent.change(screen.getByLabelText("Chapter length"), {
-    target: { value: "short" },
-  });
-  fireEvent.click(screen.getByLabelText("Include an illustration"));
-  fireEvent.click(screen.getByRole("button", { name: /Continue story/ }));
-  await waitFor(() =>
-    expect(api.startChapterGeneration).toHaveBeenCalledWith("Harbor", {
-      chapter_length: "short",
-      no_images: true,
-    }),
-  );
-  expect(
-    await screen.findByRole("region", { name: "Writing the next chapter" }),
-  ).toBeInTheDocument();
-  expect(sessionStorage.getItem("activeChapterJob")).toContain("next-job");
-});
-
-describe("a chapter being written", () => {
-  const stream = (stage: "text" | "image", draft: string) =>
-    vi.mocked(useEventStream).mockImplementation((path) => ({
-      status: path ? "streaming" : "idle",
-      progress: path
-        ? { stage, percent: 40, message: "312 words", number: 2 }
-        : null,
-      draft: path ? draft : "",
-      error: null,
-    }));
-  const start = async () => {
-    window.scrollTo = vi.fn();
-    vi.mocked(api.startChapterGeneration).mockResolvedValue({ job_id: "job" });
+  it("offers a way back from a world that can't be loaded", async () => {
+    vi.mocked(api.getWorld).mockRejectedValue(new Error("World not found"));
+    go({ page: "read", slug: "Gone" });
     render(<App />);
-    await screen.findByText("Only the Harbor story.");
-    fireEvent.click(screen.getByRole("button", { name: /Continue story/ }));
-  };
-  const finish = () => vi.mocked(useEventStream).mock.lastCall![1]!;
-  afterEach(() =>
-    vi.mocked(useEventStream).mockImplementation(() => ({
-      status: "idle",
-      progress: null,
-      draft: "",
-      error: null,
-    })),
-  );
-
-  it("appears in the reader and leaves the saved chapters within reach", async () => {
-    stream("text", "# Chapter 2: The Lantern\n\nBryn climbed the pier.");
-    await start();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "World not found",
+    );
+    click("button", "Library");
     expect(
-      await screen.findByRole("heading", { name: "The Lantern", level: 1 }),
+      await screen.findByRole("heading", { name: "Harbor", level: 1 }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Bryn climbed the pier.")).toBeInTheDocument();
-    expect(screen.getByText("312 words")).toBeInTheDocument();
-    // Sticks to the window only as a direct child of the chapter.
-    expect(
-      screen.getByRole("region", { name: "Writing the next chapter" }).parentElement,
-    ).toHaveClass("reader");
-    expect(screen.queryByText(/Continue story|min read/)).toBeNull();
+  });
+});
 
-    fireEvent.click(screen.getByRole("button", { name: /Opening/ }));
-    expect(screen.getByText("Only the Harbor story.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Read along" }));
-    expect(screen.getByText("Bryn climbed the pier.")).toBeInTheDocument();
+describe("changing how the text looks", () => {
+  it("shows the change at once and keeps it", async () => {
+    await open("Harbor");
+    click("button", "Text and colors");
+    click("radio", "Light");
+    const { style } = document.documentElement;
+    expect(style.colorScheme).toBe("light");
+    expect(style.getPropertyValue("--ground")).toBe("#fff");
+    expect(api.updateSettings).toHaveBeenCalledWith({ reader_colors: "light" });
+    expect(await screen.findByRole("radio", { name: "Light" })).toBeChecked();
   });
 
-  it("can be stopped", async () => {
-    stream("text", "# The Lantern\n\nBryn climbed.");
-    vi.mocked(api.stopChapterJob).mockResolvedValue({ message: "Stopping" });
-    await start();
-    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job");
-    expect(
-      await screen.findByRole("button", { name: "Stopping..." }),
-    ).toBeDisabled();
-    act(() => finish().onStopped!());
-    expect(await screen.findByText("Only the Harbor story.")).toBeVisible();
-    expect(screen.getByText(/not saved/)).toBeInTheDocument();
+  it("takes it back when it can't be saved", async () => {
+    vi.mocked(api.updateSettings).mockRejectedValue(new Error("Disk is full"));
+    await open("Harbor");
+    click("button", "Text and colors");
+    click("radio", "Large");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Disk is full");
+    expect(screen.getByRole("radio", { name: "Medium" })).toBeChecked();
   });
 
-  it("gives way to the saved chapter and keeps its warning", async () => {
-    stream("image", "# The Lantern\n\nBryn climbed.");
-    await start();
-    expect(
-      await screen.findByRole("button", { name: "Skip illustration" }),
-    ).toBeInTheDocument();
-    const chapter = {
-      number: 2,
-      title: "The Lantern",
-      filename: "chapter-0002.md",
-      characters_in_scene: [],
-      choices: [],
+  it("doesn't fall back to the change before the latest one", async () => {
+    await open("Harbor");
+    click("button", "Text and colors");
+    let answer = () => {};
+    vi.mocked(api.getSettings).mockImplementationOnce(() => {
+      const before = { ...saved };
+      return new Promise((resolve) => (answer = () => resolve(before)));
+    });
+    await act(async () => click("radio", "Large"));
+    vi.mocked(api.updateSettings).mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => click("radio", "Extra large"));
+    await act(async () => answer());
+    expect(screen.getByRole("radio", { name: "Extra large" })).toBeChecked();
+  });
+
+  it("works while browser storage is blocked", async () => {
+    const blocked = () => {
+      throw new Error("Blocked");
     };
-    const getWorld = vi.mocked(api.getWorld).getMockImplementation()!;
-    vi.mocked(api.getWorld).mockImplementation(async (slug) => {
-      const detail = await getWorld(slug);
-      return { ...detail, chapters: [...detail.chapters, chapter] };
-    });
-    vi.mocked(api.getChapterContent).mockResolvedValue({
-      content: "# The Lantern\n\nBryn climbed, saved.",
-    });
-    await act(async () =>
-      finish().onComplete!({ ...chapter, warning: "Its illustration failed." }),
-    );
-    expect(screen.getByText("Bryn climbed, saved.")).toBeInTheDocument();
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Its illustration failed.",
-    );
-    expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled();
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    try {
+      await open("Harbor");
+      click("button", "Text and colors");
+      click("radio", "Dark");
+      expect(document.documentElement.style.colorScheme).toBe("dark");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
+});
 
-  it("shows a failure in the world it belongs to", async () => {
-    stream("text", "");
-    await start();
-    await screen.findByText("312 words");
-    fireEvent.click(screen.getByRole("button", { name: "Living Storyworld library" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Forest.*1 chapter/ }));
-    await screen.findByText("Only the Forest story.");
-    act(() => finish().onError!("The model server stopped."));
-    expect(screen.getByText("Harbor: The model server stopped.")).toBeVisible();
-    expect(document.querySelector(".inline-error")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Living Storyworld library" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Harbor.*1 chapter/ }));
-    await screen.findByText("Only the Harbor story.");
-    expect(document.querySelector(".inline-error")).toHaveTextContent(
-      "The model server stopped.",
-    );
-  });
-
-  it("does not keep the old text of a rewritten chapter it could not load", async () => {
-    stream("text", "# Opening\n\nNew words.");
-    await start();
-    await screen.findByText("New words.");
-    vi.mocked(api.getChapterContent)
-      .mockRejectedValueOnce(new Error("Connection lost"))
-      .mockResolvedValue({ content: "# Opening\n\nNew words, saved." });
-    await act(async () =>
-      finish().onComplete!({
-        number: 1,
-        title: "Opening",
-        filename: "chapter-0001-new.md",
-        characters_in_scene: [],
-        choices: [],
+describe("writing", () => {
+  const choices = [
+    { id: "stay", text: "Stay" },
+    { id: "run", text: "Run" },
+  ];
+  const progress = (stage: string, message: string, number = 3) =>
+    act(() =>
+      FakeStream.latest.emit("progress", {
+        stage,
+        percent: 40,
+        message,
+        number,
       }),
     );
-    expect(await screen.findByText("New words, saved.")).toBeInTheDocument();
-    expect(screen.queryByText("Only the Harbor story.")).toBeNull();
-  });
-});
-
-it("waits for a choice before continuing the story", async () => {
-  const choice = (id: string, text: string) => ({ id, text, description: null });
-  let selected: string | null = null;
-  const getWorld = vi.mocked(api.getWorld).getMockImplementation()!;
-  vi.mocked(api.getWorld).mockImplementation(async (slug) => {
-    const detail = await getWorld(slug);
-    return {
-      ...detail,
-      config: { ...detail.config, enable_choices: true },
-      chapters: detail.chapters.map((chapter) => ({
-        ...chapter,
-        choices: [choice("stay", "Stay"), choice("run", "Run")],
-        selected_choice_id: selected,
-      })),
+  const write = (text: string) =>
+    act(() => FakeStream.latest.emit("draft", { text, append: true }));
+  /** The app has saved the chapter. */
+  const store = (slug: string, next: ChapterSummary) => {
+    const { chapters, state } = details[slug];
+    details[slug] = {
+      ...details[slug],
+      state: { ...state, next_chapter: next.number + 1 },
+      chapters: [...chapters.filter((item) => item.number !== next.number), next],
     };
-  });
-  vi.mocked(api.selectChoice).mockImplementation(async () => {
-    selected = "run";
-    return { success: true };
-  });
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  expect(screen.getByRole("button", { name: /Continue story/ })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Pick for me" }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled(),
-  );
-  expect(api.selectChoice).toHaveBeenCalledWith("Harbor", 1, "auto");
-  expect(screen.getByRole("radio", { name: "Run" })).toBeChecked();
-});
+  };
+  const finish = (next: ChapterSummary & { warning?: string }) =>
+    act(async () => FakeStream.latest.emit("complete", next));
+  const start = async () => {
+    details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
+    await open("Harbor", 2);
+    click("button", "Run");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+  };
 
-it("keeps the theme picker usable when browser storage is unavailable", async () => {
-  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-    throw new Error("Unavailable");
+  it("starts with the picked choice and follows the new chapter", async () => {
+    await start();
+    expect(api.startChapterGeneration).toHaveBeenCalledWith("Harbor", {
+      no_images: false,
+      chapter_length: "medium",
+      choice_id: "run",
+      own_choice: undefined,
+    });
+    expect(window.location.hash).toBe("#/worlds/Harbor/3");
+    progress("text", "4 words");
+    write("# Chapter 3: The Lantern\n\nBryn climbed the pier.");
+    expect(
+      screen.getByRole("heading", { name: "The Lantern", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Bryn climbed the pier.")).toBeInTheDocument();
+    expect(screen.getByText("4 words")).toBeInTheDocument();
   });
-  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new Error("Unavailable");
+
+  it("writes on with the reader's own words", async () => {
+    await open("Harbor", 2);
+    click("radio", "Short");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Write what happens next" }),
+      { target: { value: " The bell rings. " } },
+    );
+    click("button", "Write");
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenCalledWith(
+        "Harbor",
+        expect.objectContaining({
+          own_choice: "The bell rings.",
+          chapter_length: "short",
+        }),
+      ),
+    );
   });
-  try {
+
+  it("shows the chapter with its choices while its picture is drawn", async () => {
+    await start();
+    write("# The Lantern\n\nBryn climbed.");
+    store("Harbor", chapter(3, { title: "The Lantern", choices }));
+    progress("image", "Drawing the scene");
+    expect(await screen.findByText("Text 3 of Harbor.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stay" })).toBeEnabled();
+    click("button", "Skip picture");
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", false);
+  });
+
+  it("puts a choice made during the picture in line", async () => {
+    await start();
+    store("Harbor", chapter(3, { choices }));
+    progress("image", "Drawing the scene");
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    expect(screen.getByText("Next chapter is waiting")).toBeInTheDocument();
+    expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);
+    await finish(chapter(3, { choices }));
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+        "Harbor",
+        expect.objectContaining({ choice_id: "stay" }),
+      ),
+    );
+    expect(api.startChapterGeneration).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the warning of a chapter that was saved", async () => {
+    await start();
+    const next = chapter(3, { title: "The Lantern" });
+    store("Harbor", next);
+    await finish({ ...next, warning: "Its picture failed." });
+    expect(screen.getByText("Text 3 of Harbor.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Its picture failed.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("goes back to the last chapter after a stop without text", async () => {
+    await start();
+    progress("text", "Planning");
+    click("button", "Stop");
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", false);
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    act(() => FakeStream.latest.emit("stopped", {}));
+    expect(await screen.findByText("Text 2 of Harbor.")).toBeInTheDocument();
+    expect(screen.getByText(/Nothing was saved/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+  });
+
+  it("can keep what is there when it is stopped", async () => {
+    await start();
+    progress("text", "200 words");
+    write("# The Lantern\n\nBryn climbed.");
+    click("button", "Stop");
+    expect(api.stopChapterJob).not.toHaveBeenCalled();
+    click("button", "Keep this much");
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", true);
+  });
+
+  it("reports on every page and leads to the finished chapter", async () => {
+    await start();
+    progress("text", "200 words");
+    click("link", "Library");
+    expect(
+      await screen.findByRole("button", { name: /Harbor.*200 words/ }),
+    ).toBeInTheDocument();
+    const next = chapter(3, { title: "The Lantern" });
+    store("Harbor", next);
+    await finish(next);
+    expect(screen.getByText("The Lantern is ready.")).toBeInTheDocument();
+    click("button", "Read");
+    expect(await screen.findByText("Text 3 of Harbor.")).toBeInTheDocument();
+  });
+
+  it("names the world of a failure and can try the same again", async () => {
+    await start();
+    click("link", "Library");
+    fireEvent.click(await screen.findByRole("link", { name: "Forest" }));
+    await screen.findByText("Text 1 of Forest.");
+    act(() => FakeStream.latest.emit("error", { error: "The server stopped" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Harbor: The server stopped",
+    );
+    click("button", "Try again");
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenCalledTimes(2),
+    );
+    expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+      "Harbor",
+      expect.objectContaining({ choice_id: "run" }),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Text 1 of Forest.")).toBeInTheDocument();
+  });
+
+  it("follows a chapter that was already being written", async () => {
+    worlds = [summary("Harbor", { writing: true }), summary("Forest")];
+    vi.mocked(api.getCurrentChapterJob).mockResolvedValue({
+      job_id: "earlier",
+      status: "running",
+      progress: { stage: "text", percent: 20, message: "80 words", number: 3 },
+      text: "",
+      chapter: null,
+      error: null,
+    });
     render(<App />);
-    await screen.findByText("Only the Harbor story.");
-    fireEvent.click(screen.getByRole("button", { name: "Reading appearance" }));
-    fireEvent.click(screen.getByRole("radio", { name: /Sepia & copper/ }));
-    expect(document.documentElement.dataset.theme).toBe("sepia");
-  } finally {
-    read.mockRestore();
-    save.mockRestore();
-  }
-});
-
-it("keeps failed settings changes and shows a persistent error", async () => {
-  vi.mocked(api.updateSettings).mockRejectedValue(
-    new Error("Connection unavailable"),
-  );
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-  fireEvent.click(screen.getByText(/Writing instructions/));
-  fireEvent.change(
-    screen.getByRole("textbox", { name: /Instructions for every world/ }),
-    { target: { value: "More dialogue" } },
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Connection unavailable",
-  );
-  expect(
-    screen.getByRole("textbox", { name: /Instructions for every world/ }),
-  ).toHaveValue("More dialogue");
-  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  expect(
-    screen.getByRole("dialog", { name: "Leave without saving?" }),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
-  expect(
-    screen.getByRole("textbox", { name: /Instructions for every world/ }),
-  ).toHaveValue("More dialogue");
-});
-
-it("blocks other work while a portrait is drawn and reports a failure after Lore is closed", async () => {
-  vi.mocked(api.getSettings).mockResolvedValue({
-    image_provider: "comfyui",
-  } as Awaited<ReturnType<typeof api.getSettings>>);
-  const { config, chapters, is_current } = await api.getWorld("Harbor");
-  const bryn = { id: "bryn", name: "Bryn", looks: "a tall person" };
-  vi.mocked(api.getWorld).mockResolvedValue({
-    config,
-    chapters,
-    is_current,
-    state: {
-      tick: 0,
-      next_chapter: 2,
-      characters: { bryn },
-      locations: {},
-    },
+    await waitFor(() =>
+      expect(FakeStream.latest?.url).toBe(
+        "/api/worlds/Harbor/chapters/stream/earlier",
+      ),
+    );
+    click("button", "More for Harbor");
+    expect(screen.getByRole("button", { name: "Delete world" })).toBeDisabled();
   });
+
+  it("rewrites the latest chapter with what should change", async () => {
+    vi.mocked(api.rerollChapter).mockResolvedValue({ job_id: "again" });
+    await open("Harbor", 2);
+    click("button", "Rewrite");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "What should change?" }),
+      { target: { value: "More rain" } },
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Rewrite" })[1]);
+    await waitFor(() =>
+      expect(api.rerollChapter).toHaveBeenCalledWith("Harbor", 2, {
+        no_images: false,
+        chapter_length: "medium",
+        change: "More rain",
+      }),
+    );
+    write("# Chapter 2\n\nIt poured.");
+    expect(screen.getByText("It poured.")).toBeInTheDocument();
+    expect(screen.queryByText("Text 2 of Harbor.")).toBeNull();
+  });
+
+  it("replaces the old text of a rewritten chapter", async () => {
+    vi.mocked(api.rerollChapter).mockResolvedValue({ job_id: "again" });
+    await open("Harbor", 2);
+    click("button", "Rewrite");
+    click("button", "Start over");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    const next = chapter(2, { filename: "chapter-0002-new.md" });
+    store("Harbor", next);
+    vi.mocked(api.getChapterContent).mockResolvedValue({ content: "It poured." });
+    await finish(next);
+    expect(await screen.findByText("It poured.")).toBeInTheDocument();
+    expect(screen.queryByText("Text 2 of Harbor.")).toBeNull();
+  });
+});
+
+it("shows another version of a chapter", async () => {
+  details.Harbor.chapters = [
+    chapter(1),
+    chapter(2, { version: 2, version_count: 2 }),
+  ];
+  vi.mocked(api.chooseVersion).mockImplementation(async () => {
+    details.Harbor = {
+      ...details.Harbor,
+      chapters: [
+        chapter(1),
+        chapter(2, { filename: "first.md", version: 1, version_count: 2 }),
+      ],
+    };
+    return details.Harbor.chapters[1];
+  });
+  await open("Harbor", 2);
+  vi.mocked(api.getChapterContent).mockResolvedValue({ content: "It was dry." });
+  click("button", "Earlier version");
+  expect(await screen.findByText("It was dry.")).toBeInTheDocument();
+  expect(api.chooseVersion).toHaveBeenCalledWith("Harbor", 2, 1);
+  expect(screen.getByText("Version 1 of 2")).toBeInTheDocument();
+});
+
+it("only deletes a chapter after asking", async () => {
+  vi.mocked(api.deleteChapter).mockImplementation(async () => {
+    details.Harbor = { ...details.Harbor, chapters: [chapter(1)] };
+    return { success: true, message: "" };
+  });
+  await open("Harbor", 2);
+  click("button", "More for this chapter");
+  click("button", "Delete chapter");
+  expect(api.deleteChapter).not.toHaveBeenCalled();
+  const question = screen.getByRole("dialog", { name: "Delete Chapter 2?" });
+  fireEvent.click(
+    within(question).getByRole("button", { name: "Delete chapter" }),
+  );
+  expect(await screen.findByText("Text 1 of Harbor.")).toBeInTheDocument();
+});
+
+it("reports a portrait that failed and lets the writing go on", async () => {
+  saved.image_provider = "comfyui";
+  details.Harbor.state.characters = {
+    bryn: { id: "bryn", name: "Bryn", looks: "a tall person" },
+  };
   let fail = (_: Error) => {};
   vi.mocked(api.drawPortrait).mockReturnValue(
     new Promise((_, reject) => (fail = reject)),
   );
-  render(<App />);
-  await screen.findByText("Only the Harbor story.");
-  const lore = screen.getByRole("button", { name: "Open lore" });
-  fireEvent.click(lore);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Draw portrait of Bryn" }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Draw portrait" }));
+  await open("Harbor", 2);
+  click("button", "People");
+  click("button", "Draw portrait of Bryn");
+  click("button", "Draw");
   expect(api.drawPortrait).toHaveBeenCalledWith(
     "Harbor",
     "bryn",
     "a tall person",
   );
-  expect(screen.getByRole("button", { name: /Working/ })).toBeDisabled();
-  fireEvent.click(lore);
-  expect(screen.queryByText("Bryn")).not.toBeInTheDocument();
+  expect(screen.getByText("Drawing Bryn")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Rewrite" })).toBeDisabled();
   await act(async () => fail(new Error("ComfyUI is not answering")));
-  expect(screen.getByText("ComfyUI is not answering")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Continue story/ })).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "ComfyUI is not answering",
+  );
+  expect(screen.getByRole("textbox", { name: "Looks" })).toHaveValue(
+    "a tall person",
+  );
+  expect(screen.getByRole("button", { name: "Rewrite" })).toBeEnabled();
 });
 
-describe("listening to a chapter", () => {
+describe("the library", () => {
+  it("deletes a world after asking", async () => {
+    vi.mocked(api.deleteWorld).mockImplementation(async () => {
+      worlds = [summary("Harbor")];
+      return { message: "" };
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More for Forest" }),
+    );
+    click("button", "Delete world");
+    const question = screen.getByRole("dialog", { name: "Delete Forest?" });
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Delete world" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("link", { name: "Forest" })).toBeNull(),
+    );
+    expect(api.deleteWorld).toHaveBeenCalledWith("Forest");
+  });
+
+  it("exports a world that isn't open", async () => {
+    vi.mocked(api.checkExport).mockResolvedValue(undefined);
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More for Forest" }),
+    );
+    click("button", "Export");
+    expect(
+      await screen.findByRole("img", { name: "Cover of Forest" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("searching", () => {
+  const search = async (words: string) => {
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    fireEvent.change(screen.getByRole("combobox", { name: /Search/ }), {
+      target: { value: words },
+    });
+  };
+
+  it("opens the chapter with the words", async () => {
+    vi.mocked(api.search).mockResolvedValue([
+      {
+        kind: "text",
+        slug: "Forest",
+        world: "Forest",
+        name: "Chapter 2",
+        chapter: 2,
+        passage: "Text 2 of Forest.",
+      },
+    ]);
+    await open("Harbor");
+    await search("2 of");
+    fireEvent.click(await screen.findByRole("option", { name: /Chapter 2/ }));
+    expect(await screen.findByText("Text 2 of Forest.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/worlds/Forest/2?find=2%20of");
+  });
+
+  it("asks before it leaves a half-filled form", async () => {
+    vi.mocked(api.search).mockResolvedValue([]);
+    go({ page: "new" });
+    render(<App />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), {
+      target: { value: "The Ferry" },
+    });
+    await search("");
+    fireEvent.click(screen.getByRole("option", { name: /Forest/ }));
+    const question = screen.getByRole("dialog", {
+      name: "Leave without saving?",
+    });
+    fireEvent.click(
+      within(question).getByRole("button", { name: "Keep editing" }),
+    );
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue(
+      "The Ferry",
+    );
+
+    await search("");
+    fireEvent.click(screen.getByRole("option", { name: /Forest/ }));
+    click("button", "Discard changes");
+    expect(await screen.findByText("Text 1 of Forest.")).toBeInTheDocument();
+  });
+});
+
+describe("a new world", () => {
+  const create = async (button: string) => {
+    vi.mocked(api.createWorld).mockImplementation(async (input) => {
+      worlds = [summary("Ferry", { chapter_count: 0 }), ...worlds];
+      details.Ferry = detail("Ferry", {
+        chapters: [],
+        reading: null,
+        state: { tick: 0, next_chapter: 1, characters: {}, locations: {} },
+      });
+      return { ...worlds[0], title: input.title };
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("link", { name: "New world" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Ferry" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Premise" }), {
+      target: { value: "A ferry with a greenhouse." },
+    });
+    click("button", button);
+  };
+
+  it("starts with its first chapter", async () => {
+    await create("Write the first chapter");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    expect(api.startChapterGeneration).toHaveBeenCalledWith(
+      "Ferry",
+      expect.anything(),
+    );
+    act(() =>
+      FakeStream.latest.emit("draft", {
+        text: "# Low Water\n\nThe ramp dropped.",
+        append: true,
+      }),
+    );
+    expect(screen.getByText("The ramp dropped.")).toBeInTheDocument();
+  });
+
+  it("can wait", async () => {
+    await create("Only create");
+    expect(
+      await screen.findByRole("button", { name: "Write the first chapter" }),
+    ).toBeInTheDocument();
+    expect(api.startChapterGeneration).not.toHaveBeenCalled();
+    // Back leads to the page before the form.
+    act(() => window.history.back());
+    expect(
+      await screen.findByRole("link", { name: "New world" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("listening", () => {
   const speech = {
     name: "Kokoro",
-    base_url: "http://127.0.0.1:8880/v1",
+    base_url: settings.speech_base_url,
     voices: [
       { id: "af_heart", name: "Heart", group: "American women" },
       { id: "bm_george", name: "George", group: "British men" },
     ],
   };
+  const player = () => screen.findByRole("region", { name: "Narration" });
+  const listen = async () => {
+    await open("Harbor");
+    click("button", "Listen");
+    const bar = await player();
+    await within(bar).findByRole("button", { name: "Pause" });
+    return bar;
+  };
+
   beforeEach(() => {
-    vi.stubGlobal("Audio", FakeAudio);
     vi.mocked(api.checkSpeech).mockResolvedValue(speech);
     vi.mocked(api.getNarration).mockResolvedValue({
-      parts: [{ paragraph: 0, sentences: ["Only the Harbor story."] }],
+      parts: [{ paragraph: 0, sentences: ["Text 1 of Harbor."] }],
     });
     vi.mocked(api.speak).mockResolvedValue({ audio: "1.mp3", starts: [0] });
   });
-  afterEach(() => vi.unstubAllGlobals());
 
-  it("plays until another world is opened", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
-    expect(
-      await screen.findByRole("button", { name: "Pause" }),
-    ).toBeInTheDocument();
+  it("pauses on other pages and ends in another chapter", async () => {
+    await listen();
     expect(api.speak).toHaveBeenCalledWith("Harbor", "chapter-0001.md", 0);
-    expect(screen.getByRole("button", { name: "Pause" })).toHaveFocus();
-    expect(
-      screen.queryByRole("button", { name: "Listen" }),
-    ).not.toBeInTheDocument();
     const audio = FakeAudio.latest;
-    fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
-    expect(audio.paused).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: /Harbor.*1 chapter/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Play" }));
+    act(() => go({ page: "library" }));
+    await waitFor(() => expect(audio.paused).toBe(true));
+    act(() => go({ page: "read", slug: "Harbor", chapter: 1 }));
+    fireEvent.click(
+      within(await player()).getByRole("button", { name: "Play" }),
+    );
     expect(audio.paused).toBe(false);
-
-    fireEvent.click(screen.getByRole("button", { name: /^‹ Library$/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Forest.*1 chapter/ }));
-    expect(
-      await screen.findByRole("button", { name: "Listen" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("region", { name: "Narration" }),
-    ).not.toBeInTheDocument();
+    act(() => go({ page: "read", slug: "Harbor", chapter: 2 }));
+    await screen.findByText("Text 2 of Harbor.");
+    expect(screen.queryByRole("region", { name: "Narration" })).toBeNull();
     await waitFor(() => expect(audio.src).toBe(""));
   });
 
-  it("reads on with a voice chosen in Settings", async () => {
-    vi.mocked(api.getLocalServers).mockResolvedValue({
-      text: [],
-      comfyui: [],
-      speech: [speech],
-    });
-    vi.mocked(api.getSettings).mockResolvedValue({
-      default_text_model: "test",
-      default_image_model: "test",
-      speech_base_url: speech.base_url,
-      speech_voice: "",
-    } as Awaited<ReturnType<typeof api.getSettings>>);
-    vi.mocked(api.updateSettings).mockResolvedValue({ message: "Saved" });
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
-    await screen.findByRole("button", { name: "Pause" });
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.change(await screen.findByRole("combobox", { name: "Voice" }), {
-      target: { value: "bm_george" },
-    });
-    expect(api.speak).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(api.speak).toHaveBeenCalledTimes(2));
+  it("can be paused from the top of the page", async () => {
+    await listen();
+    fireEvent.click(screen.getAllByRole("button", { name: "Pause" })[0]);
+    expect(FakeAudio.latest.paused).toBe(true);
+    click("button", "Listen");
+    expect(FakeAudio.latest.paused).toBe(false);
   });
 
-  it("gives the focus back to Listen when it is closed", async () => {
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Stop listening" }),
-    );
+  it("gives the focus back when it is closed", async () => {
+    const bar = await listen();
+    expect(within(bar).getByRole("button", { name: "Pause" })).toHaveFocus();
+    click("button", "Stop listening");
     expect(screen.getByRole("button", { name: "Listen" })).toHaveFocus();
   });
 
-  it("saves another voice and reads on with it", async () => {
-    vi.mocked(api.updateSettings).mockResolvedValue({ message: "Saved" });
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
+  it("reads on with another voice", async () => {
+    await listen();
     fireEvent.change(await screen.findByRole("combobox", { name: "Voice" }), {
       target: { value: "bm_george" },
     });
@@ -611,19 +723,17 @@ describe("listening to a chapter", () => {
     );
   });
 
-  it("says why it cannot play and leads to Settings", async () => {
-    vi.mocked(api.speak).mockRejectedValue(
-      new Error("No speech server is answering."),
-    );
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
-    const bar = await screen.findByRole("region", { name: "Narration" });
+  it("says why it can't play and leads to its settings", async () => {
+    vi.mocked(api.speak).mockRejectedValue(new Error("No server answers."));
+    await open("Harbor");
+    click("button", "Listen");
+    const bar = await player();
     expect(await within(bar).findByRole("alert")).toHaveTextContent(
-      "No speech server is answering.",
+      "No server answers.",
     );
     fireEvent.click(within(bar).getByRole("button", { name: "Settings" }));
     expect(
-      await screen.findByRole("heading", { name: "Settings" }),
+      await screen.findByRole("heading", { name: "Narration" }),
     ).toBeInTheDocument();
   });
 });

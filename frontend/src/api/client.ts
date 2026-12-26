@@ -1,12 +1,14 @@
 import type {
   ChapterJobStatus,
+  ChapterOptions,
+  ChapterSummary,
   Character,
   LocalServer,
   LocalServers,
   NarrationPart,
   ProviderCatalog,
-  GenerationRequest,
   RandomWorldResponse,
+  SearchHit,
   SettingsResponse,
   SettingsUpdateRequest,
   SpeechServer,
@@ -56,6 +58,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** The address of a short recording in one voice. */
+export const voiceSample = (voice: string) =>
+  `/api/settings/speech/sample?voice=${encodeURIComponent(voice)}`;
+
 export const api = {
   listWorlds: () => request<WorldSummary[]>("/api/worlds"),
   getWorld: (slug: string) => request<WorldDetail>(`/api/worlds/${slug}`),
@@ -74,9 +80,14 @@ export const api = {
     ),
   deleteWorld: (slug: string) =>
     request<{ message: string }>(`/api/worlds/${slug}`, { method: "DELETE" }),
-  setCurrentWorld: (slug: string) =>
-    request<{ message: string }>(`/api/worlds/${slug}/current`, {
+  search: (wanted: string) =>
+    request<SearchHit[]>(`/api/search?q=${encodeURIComponent(wanted)}`),
+  saveReading: (slug: string, chapter: number, place: number) =>
+    request<void>(`/api/worlds/${slug}/reading`, {
       method: "PUT",
+      body: JSON.stringify({ chapter, place }),
+      // Also arrives when the page is being closed.
+      keepalive: true,
     }),
   getSettings: () => request<SettingsResponse>("/api/settings"),
   getProviders: () => request<ProviderCatalog>("/api/settings/providers"),
@@ -122,12 +133,15 @@ export const api = {
     request<ChapterJobStatus | null>(
       `/api/worlds/${slug}/chapters/jobs/current`,
     ),
-  stopChapterJob: (slug: string, jobId: string) =>
+  stopChapterJob: (slug: string, jobId: string, keep = false) =>
     request<{ message: string }>(
       `/api/worlds/${slug}/chapters/jobs/${jobId}/stop`,
-      { method: "POST" },
+      { method: "POST", body: JSON.stringify({ keep }) },
     ),
-  startChapterGeneration: (slug: string, input: GenerationRequest) =>
+  startChapterGeneration: (
+    slug: string,
+    input: ChapterOptions & { choice_id?: string; own_choice?: string },
+  ) =>
     request<{ job_id: string }>(`/api/worlds/${slug}/chapters`, {
       method: "POST",
       body: JSON.stringify(input),
@@ -135,7 +149,7 @@ export const api = {
   rerollChapter: (
     slug: string,
     chapterNumber: number,
-    input: GenerationRequest,
+    input: ChapterOptions & { change?: string },
   ) =>
     request<{ job_id: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/reroll`,
@@ -144,24 +158,31 @@ export const api = {
         body: JSON.stringify(input),
       },
     ),
-  selectChoice: (slug: string, chapterNumber: number, choiceId: string) =>
-    request<{ success: boolean }>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/select-choice`,
-      {
-        method: "POST",
-        body: JSON.stringify({ choice_id: choiceId }),
-      },
+  chooseVersion: (slug: string, chapterNumber: number, version: number) =>
+    request<ChapterSummary>(
+      `/api/worlds/${slug}/chapters/${chapterNumber}/version`,
+      { method: "PUT", body: JSON.stringify({ version }) },
     ),
   regenerateImage: (slug: string, chapterNumber: number) =>
     request<{ scene: string; chapter: number }>(`/api/worlds/${slug}/images`, {
       method: "POST",
       body: JSON.stringify({ chapter: chapterNumber }),
     }),
+  usePreviousImage: (slug: string, chapterNumber: number) =>
+    request<{ scene: string; chapter: number }>(
+      `/api/worlds/${slug}/images/${chapterNumber}/previous`,
+      { method: "PUT" },
+    ),
   checkExport: (slug: string) => request<void>(`/api/worlds/${slug}/export`),
   drawPortrait: (slug: string, characterId: string, looks: string) =>
     request<Character>(
       `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait`,
       { method: "POST", body: JSON.stringify({ looks }) },
+    ),
+  usePreviousPortrait: (slug: string, characterId: string) =>
+    request<Character>(
+      `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait/previous`,
+      { method: "PUT" },
     ),
   deleteChapter: (slug: string, chapterNumber: number) =>
     request<{ success: boolean; message: string }>(

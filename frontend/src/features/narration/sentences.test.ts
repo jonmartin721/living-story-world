@@ -1,4 +1,4 @@
-import { findSentences } from "./sentences";
+import { findPassage, findSentences } from "./sentences";
 
 it("finds sentences across formatting and line breaks", () => {
   const body = document.createElement("div");
@@ -21,4 +21,14 @@ it("finds sentences across formatting and line breaks", () => {
   expect(ranges[3]!.startContainer).toBe(
     body.querySelectorAll("p")[1].firstChild,
   );
+});
+
+it("finds words in upper or lower case and across formatting", () => {
+  const body = document.createElement("div");
+  body.innerHTML = "<p>The tin <em>of\nBiscuits</em> was open.</p>";
+  expect(findPassage(body, "TIN of  biscuits")?.toString()).toBe(
+    "tin of\nBiscuits",
+  );
+  expect(findPassage(body, "tin of tea")).toBeUndefined();
+  expect(findPassage(body, " ")).toBeUndefined();
 });

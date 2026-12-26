@@ -1,0 +1,384 @@
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  LayoutGrid,
+  Pause,
+  Play,
+  Search,
+  Users,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type {
+  ChapterOptions,
+  ChapterSummary,
+  SettingsResponse,
+  SettingsUpdateRequest,
+  WorldDetail,
+} from "../../api/types";
+import { Confirmation } from "../../components/Dialog";
+import { IconButton } from "../../components/IconButton";
+import { Link } from "../../components/Link";
+import { go } from "../../hooks/useRoute";
+import { isForPage } from "../../shared/keys";
+import { PeoplePanel } from "../people/PeoplePanel";
+import { hasProviderKey } from "../settings/connections";
+import { ChapterOptionsRow } from "../writing/ChapterOptionsRow";
+import type { Writer, WritingRequest } from "../writing/useWriter";
+import { WhatNext } from "../writing/WhatNext";
+import { ChapterMenu } from "./ChapterMenu";
+import { ChapterPage } from "./ChapterPage";
+import { ChapterTools } from "./ChapterTools";
+import { DisplayMenu } from "./DisplayMenu";
+import { PictureViewer, type Picture } from "./PictureViewer";
+import { draftChapter } from "./storyText";
+import { useScrolled } from "./useScrolled";
+
+export type WorldActions = {
+  chooseVersion: (number: number, version: number) => void;
+  newPicture: (number: number) => void;
+  previousPicture: (number: number) => void;
+  drawPortrait: (id: string, looks: string) => Promise<boolean>;
+  previousPortrait: (id: string) => void;
+  deleteChapter: (number: number) => void;
+};
+
+/** Takes one more than is there while the latest chapter is being written. */
+export function draftOf(world: WorldDetail, writer: Writer) {
+  const { current } = writer;
+  return current && !current.saved && current.slug === world.config.slug
+    ? draftChapter(current.number ?? world.state.next_chapter, writer.draft)
+    : null;
+}
+
+export function Reader({
+  world,
+  number,
+  text,
+  textError,
+  atEnd,
+  find,
+  settings,
+  writer,
+  options,
+  busy,
+  drawing,
+  people,
+  listening,
+  actions,
+  onReload,
+  onOptions,
+  onDisplay,
+  onPeople,
+  onListen,
+  onSearch,
+  onExport,
+}: {
+  world: WorldDetail;
+  /** The chapter to show. Undefined in a world without chapters. */
+  number?: number;
+  text?: string;
+  textError: string;
+  /** Show the end of the chapter instead of where reading stopped. */
+  atEnd: boolean;
+  find?: string;
+  settings: SettingsResponse;
+  writer: Writer;
+  options: ChapterOptions;
+  /** A picture or a chapter of this world is being changed. */
+  busy: boolean;
+  /** Whose portrait is being drawn. */
+  drawing?: string;
+  people: { wanted?: string } | null;
+  /** Whether the chapter is being read aloud. Undefined while the player is closed. */
+  listening?: boolean;
+  actions: WorldActions;
+  onReload: () => void;
+  onOptions: (options: ChapterOptions) => void;
+  onDisplay: (change: SettingsUpdateRequest) => void;
+  onPeople: (people: { wanted?: string } | null) => void;
+  onListen: (chapter: ChapterSummary) => void;
+  onSearch: () => void;
+  onExport: () => void;
+}) {
+  const { slug, title } = world.config;
+  const { chapters } = world;
+  const scrolled = useScrolled();
+  const [picture, setPicture] = useState<Picture | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const opened = useRef(number);
+  const moved = useRef(false);
+  const peopleButton = useRef<HTMLButtonElement>(null);
+  if (number !== opened.current) moved.current = true;
+
+  const draft = draftOf(world, writer);
+  const live = !!draft && draft.number === number;
+  const index = chapters.findIndex((item) => item.number === number);
+  const chapter = live ? draft : (chapters[index] ?? null);
+  const latest = chapters[chapters.length - 1];
+  const isLatest = !live && !!chapter && chapter === latest;
+  const before = live
+    ? chapters.filter((item) => item.number < draft.number).pop()
+    : chapters[index - 1];
+  const after =
+    chapters[index + 1] ??
+    (draft && !live && draft.number > (number ?? 0) ? draft : undefined);
+  const working = busy || writer.current?.slug === slug;
+  const canDraw = settings.image_provider !== "none";
+  const queued =
+    writer.queued?.slug === slug && writer.queued.kind === "next"
+      ? writer.queued
+      : undefined;
+
+  const closePeople = () => {
+    onPeople(null);
+    peopleButton.current!.focus();
+  };
+  const open = (item?: ChapterSummary) =>
+    item && go({ page: "read", slug, chapter: item.number });
+  const write = (
+    request:
+      | { kind: "next"; choice_id?: string; own_choice?: string }
+      | { kind: "rewrite"; change?: string },
+  ) =>
+    writer.start({
+      ...request,
+      slug,
+      number:
+        request.kind === "rewrite" ? number! : world.state.next_chapter,
+    } as WritingRequest);
+
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (!isForPage(event)) return;
+      if (event.key === "ArrowLeft") open(before);
+      if (event.key === "ArrowRight") open(after);
+      if (event.key === "Escape" && people) closePeople();
+    };
+    document.addEventListener("keydown", press);
+    return () => document.removeEventListener("keydown", press);
+  });
+
+  useEffect(() => {
+    document.title = chapter ? `${chapter.title}, ${title}` : title;
+    return () => {
+      document.title = "Living Storyworld";
+    };
+  }, [chapter?.title, title]);
+
+  const reading = world.reading;
+  const start = atEnd
+    ? 1
+    : !moved.current && reading && reading.chapter === number
+      ? reading.place
+      : 0;
+  const needsKey = canDraw &&
+    !options.no_images &&
+    settings.image_provider !== "comfyui" &&
+    !hasProviderKey(settings, settings.image_provider) && (
+      <p className="note">
+        Pictures need an API key.{" "}
+        <Link
+          className="link"
+          to={{ page: "settings", section: "pictures" }}
+        >
+          Add one in Settings
+        </Link>
+      </p>
+    );
+
+  let page: ReactNode;
+  if (!chapter)
+    page = (
+      <article className="chapter chapter--bare beginning">
+        <h1>{title}</h1>
+        <p>{world.config.theme}</p>
+        <div className="beginning__row">
+          <button
+            type="button"
+            className="cta"
+            disabled={!!queued}
+            onClick={() => write({ kind: "next" })}
+          >
+            Write the first chapter
+          </button>
+          <ChapterOptionsRow
+            options={options}
+            canDraw={canDraw}
+            onChange={onOptions}
+          />
+        </div>
+        {needsKey}
+      </article>
+    );
+  else
+    page = (
+      <ChapterPage
+        key={chapter.number}
+        slug={slug}
+        chapter={chapter}
+        text={live ? writer.draft : text}
+        live={live}
+        start={start}
+        find={find}
+        settings={settings}
+        onPicture={setPicture}
+      >
+        {isLatest ? (
+          <>
+            <WhatNext
+              slug={slug}
+              chapter={chapter}
+              queued={queued}
+              options={options}
+              canDraw={canDraw}
+              onOptions={onOptions}
+              onNext={(next) => write({ kind: "next", ...next })}
+            />
+            {needsKey}
+          </>
+        ) : (
+          <Picked chapter={chapter} />
+        )}
+        {!live && (
+          <ChapterTools
+            chapter={chapter}
+            latest={isLatest}
+            busy={working}
+            options={options}
+            canDraw={canDraw}
+            onOptions={onOptions}
+            onRewrite={(change) =>
+              write({ kind: "rewrite", change: change || undefined })
+            }
+            onVersion={(version) =>
+              actions.chooseVersion(chapter.number, version)
+            }
+            onNewPicture={() => actions.newPicture(chapter.number)}
+            onPreviousPicture={() => actions.previousPicture(chapter.number)}
+            onDelete={() => setDeleting(true)}
+          />
+        )}
+        {(before || after) && !live && (
+          <nav className="pager" aria-label="Previous and next chapter">
+            {before && (
+              <Link to={{ page: "read", slug, chapter: before.number }}>
+                <ArrowLeft />
+                <span>{before.title}</span>
+              </Link>
+            )}
+            {after && (
+              <Link
+                className="pager__next"
+                to={{ page: "read", slug, chapter: after.number }}
+              >
+                <span>{after.title}</span>
+                <ArrowRight />
+              </Link>
+            )}
+          </nav>
+        )}
+      </ChapterPage>
+    );
+
+  return (
+    <div className={people ? "reader reader--people" : "reader"}>
+      <header className={scrolled ? "bar bar--solid" : "bar"}>
+        <Link
+          className="icon-button pill bar__library"
+          to={{ page: "library" }}
+          aria-label="Library"
+          title="Library"
+        >
+          <LayoutGrid />
+        </Link>
+        <ChapterMenu
+          slug={slug}
+          title={title}
+          chapters={chapters}
+          draft={draft}
+          number={number}
+          onSearch={onSearch}
+          onExport={onExport}
+        />
+        <span className="grow" />
+        {chapter && !live && text !== undefined && (
+          <button
+            type="button"
+            className={`pill listen ${listening === undefined ? "" : "pill--on"}`}
+            aria-label={listening ? "Pause" : "Listen"}
+            onClick={() => onListen(chapter)}
+          >
+            {listening ? <Pause /> : <Play />}
+            <span>{listening ? "Pause" : "Listen"}</span>
+          </button>
+        )}
+        <IconButton
+          ref={peopleButton}
+          icon={Users}
+          label="People"
+          className={people ? "pill pill--on" : "pill"}
+          aria-pressed={!!people}
+          onClick={() => onPeople(people ? null : {})}
+        />
+        <DisplayMenu settings={settings} onChange={onDisplay} />
+        <IconButton
+          icon={Search}
+          label="Search (Ctrl+K)"
+          className="pill bar__search"
+          onClick={onSearch}
+        />
+      </header>
+      <main>{page}</main>
+      {textError && (
+        <div className="problem" role="alert">
+          <p>{textError}</p>
+          <button type="button" className="button" onClick={onReload}>
+            Try again
+          </button>
+        </div>
+      )}
+      {people && (
+        <PeoplePanel
+          world={world}
+          chapter={live ? null : chapter}
+          latest={live || isLatest}
+          wanted={people.wanted}
+          busy={working}
+          drawing={drawing}
+          canDraw={canDraw}
+          onDraw={actions.drawPortrait}
+          onPrevious={actions.previousPortrait}
+          onPicture={setPicture}
+          onClose={closePeople}
+        />
+      )}
+      {picture && (
+        <PictureViewer picture={picture} onClose={() => setPicture(null)} />
+      )}
+      {deleting && chapter && (
+        <Confirmation
+          title={`Delete ${chapter.title}?`}
+          action="Delete chapter"
+          onClose={() => setDeleting(false)}
+          onConfirm={() => actions.deleteChapter(chapter.number)}
+        >
+          Its picture and all its versions are deleted too.
+        </Confirmation>
+      )}
+    </div>
+  );
+}
+
+/** What the reader chose at the end of an earlier chapter. */
+function Picked({ chapter }: { chapter: ChapterSummary }) {
+  const choice =
+    chapter.own_choice ??
+    chapter.choices.find(({ id }) => id === chapter.selected_choice_id)?.text;
+  return choice ? (
+    <p className="picked">
+      <Check />
+      <span>{choice}</span>
+    </p>
+  ) : null;
+}
