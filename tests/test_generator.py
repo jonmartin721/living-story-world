@@ -25,7 +25,14 @@ from living_storyworld.settings import UserSettings
 
 NOTES = {
     "summary": "Bryn finds the lantern.",
-    "characters": [{"name": "Bryn", "description": "A lamplighter.", "status": "At the pier with the lantern."}],
+    "characters": [
+        {
+            "name": "Bryn",
+            "description": "A lamplighter.",
+            "looks": "A tall woman with cropped red hair and a tarred coat.",
+            "status": "At the pier with the lantern.",
+        }
+    ],
     "locations": [{"name": "The Pier", "description": "Half of it is under water."}],
     "image_prompt": "A lamplighter lifts a lantern from dark water.",
     "choices": [

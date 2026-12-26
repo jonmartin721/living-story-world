@@ -125,7 +125,7 @@ TEXT = {"type": "string"}
 def notes_schema(with_choices: bool) -> dict:
     fields = {
         "summary": TEXT,
-        "characters": {"type": "array", "items": _object(name=TEXT, description=TEXT, status=TEXT)},
+        "characters": {"type": "array", "items": _object(name=TEXT, description=TEXT, looks=TEXT, status=TEXT)},
         "locations": {"type": "array", "items": _object(name=TEXT, description=TEXT)},
         "image_prompt": TEXT,
     }
@@ -149,12 +149,15 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     fields = [
         "summary: 3 to 5 sentences covering every event, discovery, promise and change that later chapters must "
         "respect. Name the people involved.",
-        "characters: everyone who takes part. If someone is already in the notes, use the name written there. "
-        "description says who they are and what they look like, in one sentence. status says where they are and what "
-        "is true for them when the chapter ends.",
+        "characters: everyone who takes part. If someone is already in the notes, use the name and looks written "
+        "there. description says who they are, in one sentence. looks is for an illustrator, such as \"a stocky man in "
+        "his fifties with a shaved head, a grey moustache and a long blue coat\". Only write what the eye can see, "
+        "with colors and without comparisons, and make up what the chapter does not say. Leave looks empty for people "
+        "who are only mentioned. status says where they are and what is true for them when the chapter ends.",
         "locations: each place where a scene happens, with a one-sentence description.",
-        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Describe people by their looks "
-        "and clothes instead of their names, and include the setting and the light.",
+        "image_prompt: one moment from the chapter as a picture, in 1 or 2 sentences. Only write what the eye can "
+        "see, without comparisons. Use people's names, say what they are doing, and include the setting and the "
+        "light. Their looks are added later. Pick a moment that works without readable writing in it.",
     ]
     if cfg.enable_choices:
         fields.append(
@@ -165,7 +168,10 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     shape = json.dumps(_example(notes_schema(cfg.enable_choices)))
     user = "".join(
         [
-            section("Characters already in the notes", ", ".join(item.name for item in state.characters.values())),
+            section(
+                "Characters already in the notes",
+                "\n".join(f"- {item.name}" + (f". Looks: {item.looks}" if item.looks else "") for item in state.characters.values()),
+            ),
             section("Places already in the notes", ", ".join(item.name for item in state.locations.values())),
             section("Chapter", markdown),
             section("Fill in this JSON object", f"{shape}\n\n" + "\n".join(f"- {field}" for field in fields)),

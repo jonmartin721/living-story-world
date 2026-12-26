@@ -20,6 +20,7 @@ from .generator import (
     write_chapter,
 )
 from .image import generate_scene_result
+from .memory import with_looks
 from .models import ChapterNotes, WorldState
 from .prompts import target_words
 from .settings import load_user_settings
@@ -135,7 +136,7 @@ async def run_chapter_job(
                 dirs["base"],
                 resolve_image_model(cfg, settings),
                 cfg.style_pack,
-                chapter.image_prompt,
+                with_looks(chapter.image_prompt, state),
                 chapter.number,
                 bypass_cache=bool(replaced),
                 revision=True,
