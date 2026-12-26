@@ -19,14 +19,15 @@ from PIL import Image
 from .cover import DEFAULT_COLORS, TITLE_FONT, draw_cover, panel_colors, to_jpeg
 from .exceptions import LivingStoryworldError
 from .generator import find_chapter_scene_path
-from .memory import without_heading
+from .memory import without_title
 from .models import Chapter, WorldConfig, WorldState
 
 FORMATS = {"epub": "application/epub+zip", "html": "text/html; charset=utf-8"}
 
-_markdown = MarkdownIt("commonmark", {"html": False, "xhtmlOut": True})
+# Text in lists below the deepest level is dropped, and a countdown such as "10. 9. 8." has a level for each number.
+_markdown = MarkdownIt("commonmark", {"html": False, "xhtmlOut": True, "maxNesting": 100})
 # These can't be in an XML file.
-_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 @dataclass
@@ -60,8 +61,8 @@ def _text(value: str) -> str:
     return escape(_CONTROL.sub("", value))
 
 
-def _html(markdown: str) -> str:
-    tokens = _markdown.parse(_CONTROL.sub("", without_heading(markdown)))
+def _html(markdown: str, title: str) -> str:
+    tokens = _markdown.parse(without_title(markdown, title))
     for token in tokens:
         if token.type in ("heading_open", "heading_close"):
             # The chapter title is the only heading above these.
@@ -70,13 +71,14 @@ def _html(markdown: str) -> str:
         token.children = [
             child for child in token.children or () if child.type not in ("link_open", "link_close", "image")
         ]
-    return _markdown.renderer.render(tokens, _markdown.options, {})
+    return _CONTROL.sub("", _markdown.renderer.render(tokens, _markdown.options, {}))
 
 
 def _open(path: Path) -> Optional[Image.Image]:
     try:
         return Image.open(path).convert("RGB")
-    except OSError:
+    # What Pillow does with a damaged file depends on where the damage is.
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         return None
 
 
@@ -93,6 +95,19 @@ def _cover_picture(base_dir: Path, state: WorldState, chapter_num: Optional[int]
     return None
 
 
+def read_chapters(base_dir: Path, state: WorldState) -> list[str]:
+    """The Markdown of every chapter, or an error if there can't be a book."""
+    if not state.chapters:
+        raise LivingStoryworldError("This world has no chapters yet")
+    texts = []
+    for chapter in state.chapters:
+        try:
+            texts.append((base_dir / "chapters" / chapter.filename).read_text("utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            raise LivingStoryworldError(f"The file of chapter {chapter.number} could not be read") from exc
+    return texts
+
+
 def book_cover(base_dir: Path, cfg: WorldConfig, state: WorldState, cover_chapter: Optional[int] = None) -> bytes:
     return draw_cover(cfg.title, _cover_picture(base_dir, state, cover_chapter))
 
@@ -100,16 +115,10 @@ def book_cover(base_dir: Path, cfg: WorldConfig, state: WorldState, cover_chapte
 def read_book(
     base_dir: Path, cfg: WorldConfig, state: WorldState, cover_chapter: Optional[int] = None, characters: bool = True
 ) -> Book:
-    if not state.chapters:
-        raise LivingStoryworldError("This world has no chapters yet")
     chapters = []
-    for chapter in state.chapters:
-        try:
-            text = (base_dir / "chapters" / chapter.filename).read_text("utf-8")
-        except OSError as exc:
-            raise LivingStoryworldError(f"The file of chapter {chapter.number} could not be read") from exc
-        scene = _scene(base_dir, chapter)
-        chapters.append(BookChapter(chapter.title, _html(text), to_jpeg(scene) if scene else None))
+    for chapter, text in zip(state.chapters, read_chapters(base_dir, state)):
+        scene, title = _scene(base_dir, chapter), chapter.title.strip() or f"Chapter {chapter.number}"
+        chapters.append(BookChapter(title, _html(text, title), to_jpeg(scene) if scene else None))
     people = []
     for person in state.characters.values() if characters else ():
         portrait = _open(base_dir / "media" / "portraits" / person.portrait) if person.portrait else None
@@ -130,21 +139,22 @@ def read_book(
 
 
 EPUB_STYLE = """
-body { margin: 0 5%; line-height: 1.5; }
+body { margin: 0 5%; line-height: 1.5; overflow-wrap: break-word; }
 h1, h2, h3 { font-weight: normal; line-height: 1.2; text-align: left; hyphens: none; }
 h1 { font-size: 2.2em; margin: 25% 0 0.6em; }
 h2 { font-size: 1.7em; margin: 2em 0 1em; }
 h3 { font-size: 1.2em; margin: 1.5em 0 0.5em; }
 p { margin: 0; text-indent: 1.3em; }
-.premise p, .person p, figure + p, h2 + p, h3 + p, hr + p { text-indent: 0; }
+.premise p, .person p, figure + p, h2 + p, h3 + p, hr + p, pre + p { text-indent: 0; }
 hr { width: 20%; margin: 1.5em auto; border: 0; border-top: 1px solid; }
 blockquote { margin: 1em 1.3em; }
+pre { white-space: pre-wrap; }
 figure { margin: 0 0 1.5em; text-align: center; }
 img { max-width: 100%; }
 nav ol { padding-left: 1.5em; }
 nav li { margin: 0.5em 0; }
 .cover { margin: 0; text-align: center; }
-.cover img { height: 100vh; }
+.cover img { max-height: 100vh; }
 .person { margin: 0 0 2em; page-break-inside: avoid; break-inside: avoid; }
 .person img { width: 45%; }
 .person h3 { margin-top: 0.5em; }
@@ -217,7 +227,7 @@ def make_epub(book: Book) -> bytes:
 <dc:identifier id="book-id">{book.id}</dc:identifier>
 <dc:title>{_text(book.title)}</dc:title>
 <dc:language>en</dc:language>
-<dc:description>{_text(book.premise)}</dc:description>
+<dc:description>{_text(book.premise) or "A story"}</dc:description>
 <meta property="dcterms:modified">{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>
 <meta property="schema:accessMode">textual</meta>
 <meta property="schema:accessMode">visual</meta>
@@ -262,7 +272,8 @@ HTML_STYLE = """
 :root { color-scheme: light dark; --paper: #f8f5ee; --ink: #26231f; --muted: #6b655b; --line: #ddd6c8; }
 @media (prefers-color-scheme: dark) { :root { --paper: #1f211f; --ink: #e8e4d9; --muted: #a5a294; --line: #3c403c; } }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 1.2rem/1.75 Georgia, "Times New Roman", serif; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1.2rem/1.75 Georgia, "Times New Roman", serif;
+  overflow-wrap: anywhere; }
 img { display: block; max-width: 100%; }
 h1, h2, h3 { margin: 0; font-weight: normal; line-height: 1.1; text-wrap: balance; }
 h1, h2 { font-family: Title, Georgia, serif; }
@@ -279,10 +290,11 @@ nav ol { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--li
 nav a { display: block; padding: 0.6rem 0; border-bottom: 1px solid var(--line); text-decoration: none; }
 nav a:hover { text-decoration: underline; }
 article { padding-block: 3rem; }
-h2 { font-size: clamp(2.2rem, 6vw, 3.2rem); }
+h2 { margin-bottom: 2rem; font-size: clamp(2.2rem, 6vw, 3.2rem); }
 figure { max-width: 60rem; margin: 2rem auto; }
 .text h3 { margin: 2.5rem 0 1rem; font-size: 1.4rem; }
-.text p { margin: 0 0 1.3em; overflow-wrap: break-word; }
+.text p, .text pre { margin: 0 0 1.3em; }
+.text pre { white-space: pre-wrap; font-size: 1rem; }
 .text hr { width: 6rem; margin: 2.5rem auto; border: 0; border-top: 1px solid var(--muted); }
 blockquote { margin: 0 0 1.3em; padding-left: 1.3rem; border-left: 1px solid var(--muted); }
 .people { padding-bottom: 5rem; }
@@ -367,7 +379,9 @@ def export_book(book: Book, kind: str) -> bytes:
 
 def file_name(title: str, kind: str) -> str:
     """The title as a file name that every system accepts."""
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "", title).strip(" .")[:120]
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "", title)
+    # Systems count the length in bytes.
+    name = name.encode(errors="ignore")[:200].decode(errors="ignore").strip(" .")
     if re.fullmatch(r"(?i)con|prn|aux|nul|(com|lpt)\d", name):
         name += "_"
     return f"{name or 'story'}.{kind}"

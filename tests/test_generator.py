@@ -149,6 +149,7 @@ class TestWriteChapter:
             ("Here is the chapter:\n\n# The Gate\n\nIt opened.", "The Gate", "# The Gate\n\nIt opened."),
             ("# Chapter 1:\n\nIt opened.", "Chapter 1", "# Chapter 1\n\nIt opened."),
             ("# The Gate\nIt opened.\nThen it closed.", "The Gate", "# The Gate\n\nIt opened.\n\nThen it closed."),
+            ("# The Gate\n\n3. 2. 1. Go.\n\n1. A lamp", "The Gate", "# The Gate\n\n3\\. 2. 1. Go.\n\n1. A lamp"),
         ],
     )
     def test_tidies_what_models_put_around_a_chapter(self, model, reply, title, markdown):

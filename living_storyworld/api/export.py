@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from ..book import FORMATS, book_cover, export_book, file_name, read_book
+from ..book import FORMATS, book_cover, export_book, file_name, read_book, read_chapters
 from ..exceptions import LivingStoryworldError, describe_error
 from ..world import load_world
 from .dependencies import get_validated_world_slug
@@ -14,6 +14,16 @@ from .dependencies import get_validated_world_slug
 router = APIRouter(prefix="/api/worlds/{slug}/export", tags=["export"])
 
 CoverChapter = Query(None, ge=1, description="Take the cover from this chapter's illustration instead of the latest one")
+
+
+@router.get("", status_code=204)
+def check_export(world: tuple[str, Path] = Depends(get_validated_world_slug)) -> None:
+    """Answers with the reason if the world can't be exported."""
+    _, state, dirs = load_world(world[0])
+    try:
+        read_chapters(dirs["base"], state)
+    except LivingStoryworldError as exc:
+        raise HTTPException(status_code=409, detail=describe_error(exc, "")) from exc
 
 
 @router.get("/cover", response_class=Response)

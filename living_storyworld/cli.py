@@ -158,8 +158,11 @@ def cmd_export(args: argparse.Namespace) -> None:
     if not slug:
         raise SystemExit("[yellow]No world chosen.[/] Use --world or `story use <slug>`. ")
     cfg, state, dirs = load_world(slug)
-    path = Path(args.output or file_name(cfg.title, args.format))
-    path.write_bytes(export_book(read_book(dirs["base"], cfg, state), args.format))
+    ending = Path(args.output or "").suffix[1:].lower()
+    kind = args.format or (ending if ending in FORMATS else "epub")
+    path = Path(args.output or file_name(cfg.title, kind))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(export_book(read_book(dirs["base"], cfg, state), kind))
     print(f"Exported -> [green]{path}[/]")
 
 
@@ -251,7 +254,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     sp = sub.add_parser("export", help="Save a world as an EPUB or a web page")
     sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.add_argument("--format", choices=list(FORMATS), default="epub")
+    sp.add_argument("--format", choices=list(FORMATS), help="Defaults to the ending of --output, or epub")
     sp.add_argument("--output", help="File to write (optional; defaults to the title)")
     sp.set_defaults(func=cmd_export)
 

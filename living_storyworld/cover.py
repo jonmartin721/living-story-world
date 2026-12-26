@@ -1,6 +1,7 @@
 """Draws a book cover from an illustration and a title."""
 
 import colorsys
+import unicodedata
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional
@@ -43,10 +44,20 @@ def _without_border(picture: Image.Image) -> Image.Image:
     return picture.crop(box) if narrow else picture
 
 
-def _can_write(title: str) -> bool:
+def _printable(title: str) -> str:
+    """The title without what the font can't write, or nothing if that would leave out letters."""
     font = ImageFont.truetype(str(TITLE_FONT), 40)
     missing = bytes(font.getmask("\uffff"))
-    return all(char.isspace() or bytes(font.getmask(char)) != missing for char in title)
+    printable = ""
+    for char in unicodedata.normalize("NFC", title):
+        kind = unicodedata.category(char)
+        if char.isspace() or (kind[0] != "C" and bytes(font.getmask(char)) != missing):
+            printable += char
+        elif kind == "Pd":
+            printable += "-"
+        elif kind[0] not in "CMS":  # invisible characters, marks and symbols such as emoji
+            return ""
+    return printable.strip()
 
 
 def _lines(title: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
@@ -74,16 +85,16 @@ def _write_title(cover: Image.Image, title: str, top: int, height: int, color: C
 
 
 def draw_cover(title: str, picture: Optional[Image.Image]) -> bytes:
-    """A cover in JPEG format. The title is left out if the font can't write it."""
+    """A cover in JPEG format. A title in letters the font doesn't have is left out."""
     dark, light = panel_colors(picture) if picture else DEFAULT_COLORS
     cover = Image.new("RGB", (WIDTH, HEIGHT), dark)
-    written = _can_write(title)
+    title = _printable(title)
     top = 0
     if picture:
-        top = HEIGHT - PANEL if written else HEIGHT
+        top = HEIGHT - PANEL if title else HEIGHT
         art = _without_border(picture.convert("RGB"))
         cover.paste(ImageOps.fit(art, (WIDTH, top), Image.Resampling.LANCZOS), (0, 0))
-    if written:
+    if title:
         _write_title(cover, title, top, HEIGHT - top, light)
     return to_jpeg(cover)
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import cuts_previous_chapter, remember, story_so_far, without_comments
+from .memory import cuts_previous_chapter, remember, story_so_far, without_comments, without_number
 from .models import (
     Chapter,
     ChapterNotes,
@@ -240,7 +240,9 @@ def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     if heading:
         text = rest.strip()
         named = (heading.group(1) or heading.group(2)).strip("*_ ")
-        title = re.sub(r"^chapter\s+\w+\s*[:.–—-]\s*", "", named, flags=re.IGNORECASE) or title
+        title = without_number(named) or title
+    # A countdown such as "10. 9. 8." would become a list in a list.
+    text = re.sub(r"^(\d+)([.)])(?= +\d+[.)])", r"\1\\\2", text, flags=re.MULTILINE)
     if "\n\n" not in text:
         text = re.sub(r"\n+", "\n\n", text)  # Markdown would join these into one paragraph.
     return title, f"# {title}\n\n{text}" if heading else text
