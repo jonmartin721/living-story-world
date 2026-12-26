@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Export a world as an EPUB or as a web page in one file, with its illustrations, characters and a cover made from the illustration you choose. It's under World details, and on the command line it's `export`
+
+### Removed
+- The `build` command, which only made a list of chapters. Use `export --format html` instead
+
 ## [2.1.0] - 2026-12-26
 
 ### Added

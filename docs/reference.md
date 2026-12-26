@@ -87,8 +87,10 @@ python3 -m living_storyworld.cli image scene \
   --world world-slug \
   --chapter 1
 
-# Static HTML build (shareable export)
-python3 -m living_storyworld.cli build --world world-slug
+# Export as an EPUB, or as a web page with --format html
+python3 -m living_storyworld.cli export \
+  --world world-slug \
+  --output book.epub
 
 # Configuration management
 python3 -m living_storyworld.cli setup

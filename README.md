@@ -63,6 +63,17 @@ Click **Listen** to have a chapter read aloud by a voice model on your computer.
   <img src="docs/images/listen-light.webp" alt="A chapter being read aloud, with the current sentence marked and the player at the bottom">
 </picture>
 
+### Export a book
+
+Save a world as an EPUB for e-readers, or as a single web page you can send to someone, print or save as a PDF. Both include your illustrations, and the app makes a cover from the one you choose.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/export-dark.webp">
+    <img src="docs/images/export-light.webp" alt="The Export window with the finished cover and the options for format and cover picture" width="640">
+  </picture>
+</p>
+
 ### Twelve art styles
 
 <table>
@@ -226,7 +237,6 @@ The first version could only use hosted services. Local models have gotten a lot
 ## What's next
 
 - Music
-- Export to EPUB and HTML
 
 ## Contributing
 
