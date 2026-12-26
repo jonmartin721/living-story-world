@@ -279,7 +279,7 @@ h1, h2, h3 { margin: 0; font-weight: normal; line-height: 1.1; text-wrap: balanc
 h1, h2 { font-family: Title, Georgia, serif; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 header { background: DARK; color: LIGHT; }
-header img { width: 100%; height: min(56vh, 57vw); object-fit: cover; }
+header img { width: 100%; height: min(56vh, 57vw); object-fit: cover; object-position: 50% 26%; }
 header div { max-width: 60rem; margin: auto; padding: clamp(2rem, 6vw, 4.5rem) 1.5rem; }
 h1 { font-size: clamp(2.8rem, 9vw, 6rem); }
 header p { max-width: 36rem; margin: 1.5rem 0 0; }
