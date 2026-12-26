@@ -1,6 +1,7 @@
 """Chapter writing: what the model is asked, how its replies are read and what is saved."""
 
 import json
+import re
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -106,6 +107,14 @@ class TestChapterPrompt:
         user = prompt(world(), state)[1]
         assert "This is the first chapter" not in user
         assert "Write chapter 2" in user and "Continue from the moment" in user
+
+    def test_new_people_get_different_initials_in_each_world_and_chapter(self):
+        def initials(slug, chapter):
+            user = prompt(world(slug=slug), WorldState(next_chapter=chapter))[1]
+            return re.search(r"The first starts with (\w), the next ones with ([\w, ]+)\.", user).groups()
+
+        assert initials("harbor", 1) == initials("harbor", 1)
+        assert len({initials("harbor", 1), initials("harbor", 2), initials("orchard", 1)}) == 3
 
     def test_the_readers_choice_leads_the_chapter(self):
         choices = [Choice(id="a", text="Open the gate", description="The water waits."), Choice(id="b", text="Turn back")]

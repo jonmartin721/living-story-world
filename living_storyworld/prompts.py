@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 from typing import Optional
 
 from .models import Choice, WorldConfig, WorldState
@@ -27,10 +28,16 @@ MATURITY = {
 WRITER = """\
 You are a novelist writing a serialized story one chapter at a time. Reply with the chapter itself and nothing else: no notes, no summary, no comments on the writing.
 
-- Keep the story moving. Characters act, travel and decide, and they talk while doing it.
+- Keep the story moving. Characters act, travel and decide.
+- Use plain, exact sentences. Name the thing and say what it does. One comparison in the whole chapter is plenty.
+- Put two or more people in a scene who want different things, and let them talk. About half of the chapter is dialogue.
+- Show a feeling through what someone does or says, and trust the reader to understand it without a comment.
+- Pick odd, specific details that belong only to this place and these people.
+- Use full stops and commas instead of dashes. Finish paragraphs on an action or a line of speech.
+- Now and then something is funny, petty or goes wrong in a small way.
 - Stay true to what has happened: who has met whom, where people are and what they know.
 - Characters have flaws, mixed motives and things they hide. Not everyone is redeemed.
-- Give new characters distinctive names that fit the world. Never use Elara, Lyra, Aria, Kira, Zara, Seraphina, Theron, Kael, Alaric, Aiden, Eira or Orion."""
+- Give new characters distinctive names that fit the world. Never use Elara, Lyra, Aria, Kira, Zara, Seraphina, Theron, Kael, Alaric, Aiden, Eira, Orion, Maren or Voss."""
 
 FIRST_CHAPTER = (
     "This is the first chapter. Open on one character in the middle of a specific situation and show who they are "
@@ -89,6 +96,13 @@ def chapter_messages(
         "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
         f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
         f"{target_words(chapter_length):,} words, and stop. Keep to this length even if earlier chapters were longer."
+    )
+
+    # Left alone, a model gives the main character of nearly every world the same name.
+    first, *others = random.Random(f"{cfg.slug} {state.next_chapter}").sample("ABCDEFGHIJLMNOPRSTVW", 5)
+    task.append(
+        f"Anyone new who has no name yet gets one that fits this world. The first starts with {first}, "
+        f"the next ones with {', '.join(others)}."
     )
 
     choice = readers_choice(state)

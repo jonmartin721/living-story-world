@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New reader, library and settings
 - Each new chapter is written with the latest chapters in full, plus summaries and passages from older ones
 - Chapters are written as plain prose first. The summary, choices and character updates are read from the finished chapter
+- Chapters use plainer language with more dialogue, and the main character no longer has the same name in most worlds
 - Continuing a story waits for you to pick a choice
 - Worlds follow the model in Settings unless you give them their own, and a world's own model is only used with providers that offer it
 - The app stays on the provider you chose. It used to switch to another one with a saved key when a request failed

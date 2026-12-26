@@ -40,7 +40,7 @@ PRESETS: Dict[str, Preset] = {
         ),
         text_instructions=(
             "Feature a reversible clue and a reveal that raises more questions. "
-            "Use precise, image-rich metaphors; keep momentum taut."
+            "Allow one dry, exact metaphor; keep momentum taut."
         ),
     ),
     "epic-fantasy": Preset(
