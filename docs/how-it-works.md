@@ -72,12 +72,12 @@ A chapter is read in parts of up to 300 characters, cut between sentences. The f
 
 | Request | Response |
 | --- | --- |
-| `GET /api/worlds/{slug}/chapters/{number}/narration` | `{"parts":[{"paragraph":0,"sentences":["..."]}]}` |
-| `POST /api/worlds/{slug}/chapters/{number}/narration/{index}` | `{"audio":"/worlds/...","starts":[0.0,4.2]}` for one part, with the second each sentence starts at |
+| `GET /api/worlds/{slug}/narration/{chapter file}` | `{"parts":[{"paragraph":0,"sentences":["..."]}]}` |
+| `POST /api/worlds/{slug}/narration/{chapter file}/{index}` | `{"audio":"/worlds/...","starts":[0.0,4.2]}` for one part, with the second each sentence starts at |
 
 Kokoro reports when it says each word, and the sentence times come from that. Other servers don't, so `starts` is `null` and the page estimates the times from the length of the sentences.
 
-A recording's file name is a hash of its voice and text, so it's used again until either one changes. The recordings of a chapter are deleted when you change the voice, rewrite the chapter or delete it.
+A recording's file name is a hash of its server, voice and text, so it's used again until one of them changes, even when the server is off. The recordings of a chapter are replaced when you listen in another voice, and deleted when you rewrite or delete the chapter.
 
 ## Providers
 

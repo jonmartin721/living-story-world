@@ -517,7 +517,8 @@ describe("listening to a chapter", () => {
     expect(
       await screen.findByRole("button", { name: "Pause" }),
     ).toBeInTheDocument();
-    expect(api.speak).toHaveBeenCalledWith("Harbor", 1, 0);
+    expect(api.speak).toHaveBeenCalledWith("Harbor", "chapter-0001.md", 0);
+    expect(screen.getByRole("button", { name: "Pause" })).toHaveFocus();
     expect(
       screen.queryByRole("button", { name: "Listen" }),
     ).not.toBeInTheDocument();
@@ -537,6 +538,40 @@ describe("listening to a chapter", () => {
       screen.queryByRole("region", { name: "Narration" }),
     ).not.toBeInTheDocument();
     await waitFor(() => expect(audio.src).toBe(""));
+  });
+
+  it("reads on with a voice chosen in Settings", async () => {
+    vi.mocked(api.getLocalServers).mockResolvedValue({
+      text: [],
+      comfyui: [],
+      speech: [speech],
+    });
+    vi.mocked(api.getSettings).mockResolvedValue({
+      default_text_model: "test",
+      default_image_model: "test",
+      speech_base_url: speech.base_url,
+      speech_voice: "",
+    } as Awaited<ReturnType<typeof api.getSettings>>);
+    vi.mocked(api.updateSettings).mockResolvedValue({ message: "Saved" });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
+    await screen.findByRole("button", { name: "Pause" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Voice" }), {
+      target: { value: "bm_george" },
+    });
+    expect(api.speak).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.speak).toHaveBeenCalledTimes(2));
+  });
+
+  it("gives the focus back to Listen when it is closed", async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Listen" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Stop listening" }),
+    );
+    expect(screen.getByRole("button", { name: "Listen" })).toHaveFocus();
   });
 
   it("saves another voice and reads on with it", async () => {

@@ -44,6 +44,8 @@ export function SpeechFields({
             const found = await api.checkSpeech(address);
             // The server may answer at a longer address than the one typed in.
             onChange("speech_base_url", found.base_url);
+            if (!found.voices.some(({ id }) => id === voice))
+              onChange("speech_voice", "");
             onChecked(found);
           } catch (e) {
             onChecked(undefined);

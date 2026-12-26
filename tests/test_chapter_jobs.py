@@ -114,7 +114,7 @@ async def test_failed_reroll_save_keeps_previous_readable_revision(stored_world)
 async def test_rewriting_a_chapter_deletes_its_recordings(stored_world):
     cfg, state, base = stored_world
     state.chapters = [Chapter(number=number, title="Old", filename=f"chapter-000{number}.md") for number in (1, 2)]
-    folders = [narration_dir(base, number) for number in (1, 2)]
+    folders = [narration_dir(base, chapter.filename) for chapter in state.chapters]
     for folder in folders:
         folder.mkdir(parents=True)
     await _run_reroll(cfg, state, base, target=2)

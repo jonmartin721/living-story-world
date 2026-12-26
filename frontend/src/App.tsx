@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api } from "./api/client";
 import type {
   ChapterSummary,
@@ -118,6 +119,7 @@ export function App() {
     chapter: string;
     narrator: Narrator;
   } | null>(null);
+  const listenButton = useRef<HTMLButtonElement>(null);
   const [initializing, setInitializing] = useState(true);
   const [loadError, setLoadError] = useState("");
   const { toasts, pushToast, dismissToast } = useToastQueue();
@@ -359,6 +361,8 @@ export function App() {
       await api.updateSettings(input);
       pushToast("Settings saved.", "success");
       await loadSettings();
+      if ("speech_voice" in input || "speech_base_url" in input)
+        narrator?.changeVoice();
     } catch (error) {
       throw error;
     } finally {
@@ -387,10 +391,10 @@ export function App() {
     }
   }
 
-  function handleListen(slug: string, chapterNumber: number) {
+  function handleListen(slug: string, filename: string) {
     const next = new Narrator({
-      getParts: async () => (await api.getNarration(slug, chapterNumber)).parts,
-      speak: (part) => api.speak(slug, chapterNumber, part),
+      getParts: async () => (await api.getNarration(slug, filename)).parts,
+      speak: (part) => api.speak(slug, filename, part),
     });
     setListening({ chapter: readerChapter, narrator: next });
     void next.open();
@@ -906,8 +910,9 @@ export function App() {
                     <button
                       type="button"
                       className="listen-button"
+                      ref={listenButton}
                       onClick={() =>
-                        handleListen(selectedSlug!, selectedChapter.number)
+                        handleListen(selectedSlug!, selectedChapter.filename)
                       }
                     >
                       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1093,7 +1098,10 @@ export function App() {
               settings={settings}
               onVoice={(voice) => void handleVoiceChange(voice)}
               onSettings={() => setSettingsOpen(true)}
-              onClose={() => setListening(null)}
+              onClose={() => {
+                flushSync(() => setListening(null));
+                listenButton.current?.focus({ preventScroll: true });
+              }}
             />
           )}
         </main>

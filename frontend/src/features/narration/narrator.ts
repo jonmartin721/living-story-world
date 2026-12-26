@@ -148,7 +148,9 @@ export class Narrator {
   changeVoice() {
     this.take++;
     this.recordings = [];
-    if (this.parts.length)
+    if (!this.parts.length) return;
+    if (this.audio.ended && !this.start) this.load(0);
+    else
       this.load(this.current, {
         sentence: this.state.sentence - this.sentencesBefore(this.current),
       });
@@ -185,7 +187,12 @@ export class Narrator {
       // Some browsers only play right after a click, and then Play has to be clicked again.
       if (error.name === "NotAllowedError") this.setPlaying(false);
       // Loading another part interrupts the one before.
-      else if (error.name !== "AbortError") this.fail(error);
+      else if (error.name !== "AbortError") {
+        // Its file is gone or broken, so Play asks for it again.
+        this.start = { seconds: this.audio.currentTime };
+        this.recordings[this.current] = this.loaded = undefined;
+        this.fail(new Error("The recording could not be played."));
+      }
     });
   }
 

@@ -110,15 +110,14 @@ export const api = {
     request<{ content: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/content`,
     ),
-  getNarration: (slug: string, chapterNumber: number) =>
+  getNarration: (slug: string, filename: string) =>
     request<{ parts: NarrationPart[] }>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/narration`,
+      `/api/worlds/${slug}/narration/${filename}`,
     ),
-  speak: (slug: string, chapterNumber: number, part: number) =>
-    request<SpokenPart>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/narration/${part}`,
-      { method: "POST" },
-    ),
+  speak: (slug: string, filename: string, part: number) =>
+    request<SpokenPart>(`/api/worlds/${slug}/narration/${filename}/${part}`, {
+      method: "POST",
+    }),
   getCurrentChapterJob: (slug: string) =>
     request<ChapterJobStatus | null>(
       `/api/worlds/${slug}/chapters/jobs/current`,

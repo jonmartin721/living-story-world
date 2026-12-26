@@ -434,7 +434,10 @@ it("offers the voices of a running speech server", async () => {
 
 it("checks a speech server on another computer", async () => {
   vi.mocked(api.checkSpeech).mockRejectedValueOnce(new Error("Not answering"));
-  const onSave = open({ speech_base_url: kokoro.base_url });
+  const onSave = open({
+    speech_base_url: kokoro.base_url,
+    speech_voice: "bm_george",
+  });
   expect(
     await screen.findByRole("link", { name: "How to get Kokoro" }),
   ).toBeInTheDocument();
@@ -449,7 +452,11 @@ it("checks a speech server on another computer", async () => {
     screen.queryByRole("combobox", { name: "Voice" }),
   ).not.toBeInTheDocument();
 
-  const other = { ...kokoro, base_url: "http://192.168.1.20:8880/v1" };
+  const other = {
+    name: "Speech server",
+    base_url: "http://192.168.1.20:8880/v1",
+    voices: [{ id: "alloy", name: "alloy", group: "" }],
+  };
   vi.mocked(api.checkSpeech).mockResolvedValueOnce(other);
   fireEvent.click(check);
   expect(
@@ -458,6 +465,9 @@ it("checks a speech server on another computer", async () => {
   expect(address).toHaveValue(other.base_url);
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
-    expect(onSave).toHaveBeenCalledWith({ speech_base_url: other.base_url }),
+    expect(onSave).toHaveBeenCalledWith({
+      speech_base_url: other.base_url,
+      speech_voice: "",
+    }),
   );
 });

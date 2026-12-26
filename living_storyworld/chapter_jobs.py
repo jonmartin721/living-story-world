@@ -22,7 +22,7 @@ from .generator import (
 from .image import delete_unused_portraits, illustrate
 from .memory import keep_appearances
 from .models import ChapterNotes, WorldState
-from .narration import delete_narration
+from .narration import delete_unused_narration
 from .prompts import target_words
 from .settings import load_user_settings
 from .world import load_world, save_world
@@ -171,7 +171,7 @@ async def run_chapter_job(
                 warnings.append(f"The chapter is saved, but its illustration failed. {reason}")
         if replaced:
             await in_thread(delete_unused_portraits, dirs["base"], state)
-            await in_thread(delete_narration, dirs["base"], chapter.number)
+            await in_thread(delete_unused_narration, dirs["base"], state)
 
         scene = find_chapter_scene_path(dirs["base"], slug, chapter)
         chapter_data = serialize_chapter_response(slug, chapter, scene=scene)

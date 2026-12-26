@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type Ref,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { api } from "../../api/client";
 import type { SettingsResponse, Voice } from "../../api/types";
 import type { Narrator } from "./narrator";
@@ -34,15 +40,18 @@ function IconButton({
   icon,
   label,
   className = "",
+  buttonRef,
   onClick,
 }: {
   icon: keyof typeof icons;
   label: string;
   className?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
   onClick: () => void;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={`narration__button ${className}`}
       aria-label={label}
@@ -75,8 +84,12 @@ export function NarrationBar({
   const [speed, setSpeed] = useState(savedSpeed);
   const [voices, setVoices] = useState<Voice[]>([]);
   const previous = useRef<Range | undefined>(undefined);
+  const playButton = useRef<HTMLButtonElement>(null);
   const parts = narrator.getParts();
   const failed = !!state.error;
+
+  // The button that opened the player is gone.
+  useEffect(() => playButton.current?.focus({ preventScroll: true }), []);
 
   useEffect(() => {
     narrator.setSpeed(speed);
@@ -144,6 +157,7 @@ export function NarrationBar({
         onClick={() => narrator.skip(-1)}
       />
       <IconButton
+        buttonRef={playButton}
         icon={state.playing ? "pause" : "play"}
         label={state.playing ? "Pause" : "Play"}
         className={`narration__play ${state.playing && state.waiting ? "narration__play--waiting" : ""}`}

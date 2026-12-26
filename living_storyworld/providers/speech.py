@@ -70,8 +70,12 @@ class SpeechProvider:
         return response
 
     def _is_kokoro(self) -> bool:
-        listed = self._request(f"{self.base_url}/models").json()["data"]
-        return any(model.get("owned_by") == "kokoro" for model in listed)
+        try:
+            listed = self._request(f"{self.base_url}/models").json()["data"]
+            return any(model["owned_by"] == "kokoro" for model in listed)
+        except (KeyError, TypeError, requests.HTTPError, requests.JSONDecodeError):
+            # Other servers may not list their models, or list them another way.
+            return False
 
     def read_server(self) -> SpeechServer:
         try:

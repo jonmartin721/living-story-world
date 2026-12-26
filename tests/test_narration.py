@@ -37,12 +37,13 @@ def test_sentences_are_split_where_they_end(sentences):
 def test_a_chapter_is_read_the_way_the_reader_shows_it():
     chapter = (
         '<!-- {"scene": "no"} -->\n# The First Row\n\nHollis _really_ ran.\nShe **fell**.\n\n***\n\n'
-        "> A note: [the lamp](http://x) is snake_case.\n\n- One \\* lamp\n"
+        "> Dear Hollis,\n>\n> [The lamp](http://x) is snake_case.\n>Yours\n\n- One \\* lamp\n"
     )
     assert [(part.paragraph, part.sentences) for part in split_chapter(chapter)] == [
         (0, ["Hollis really ran.", "She fell."]),
-        (1, ["A note: the lamp is snake_case."]),
-        (2, ["One * lamp"]),
+        (1, ["Dear Hollis,"]),
+        (2, ["The lamp is snake_case.", "Yours"]),
+        (3, ["One * lamp"]),
     ]
 
 
@@ -59,13 +60,20 @@ def test_sentence_starts_come_from_the_words():
     words = [("It", 0.3), ("was", 0.5), ("nineteen", 0.8), ("twelve", 1.1), (".", 1.4), ("See", 1.9), ("?", 2.1)]
     words += [("he", 2.3), ("said", 2.5), (".", 2.8), ("He", 3.1), ("left", 3.3)]
     assert sentence_starts(sentences, words) == [0.0, 1.9, 3.1]
-    assert sentence_starts(sentences, words[:-2]) is None
+    assert sentence_starts(["It was.", "1912.", "He left."], [*words[:5], *words[-2:]]) == [0.0, 0.8, 3.1]
+    assert sentence_starts(["It was 1912.", "\u2026"], words[:5]) == [0.0, 0.8]
+    assert sentence_starts(sentences, words[:5]) is None
     assert sentence_starts(sentences, []) is None
+
+
+def test_words_are_not_found_inside_other_words():
+    words = [("Only", 0.2), ("one", 0.5), ("lamp", 0.9), ("was", 1.3), ("gone", 1.6), ("One", 2.4), ("burned", 2.7)]
+    assert sentence_starts(["Only 1 lamp was gone.", "One burned."], words) == [0.0, 2.4]
 
 
 @pytest.fixture
 def speech_server():
-    """A Kokoro server. Set kokoro to False for another server with the standard API."""
+    """A Kokoro server. Set kokoro to False for another server with the standard API and nothing else."""
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -81,13 +89,14 @@ def speech_server():
         def do_GET(self):
             pages = {
                 "/v1/audio/voices": {"voices": server.voices},
-                "/v1/models": {"data": [{"id": "tts-1", "owned_by": "kokoro" if server.kokoro else "other"}]},
+                "/v1/models": {"data": [{"id": "tts-1", "owned_by": "kokoro"}]} if server.kokoro else server.models,
             }
-            self.send(pages.get(self.path, {}), 200 if self.path in pages else 404)
+            self.send(pages.get(self.path) or {}, 200 if pages.get(self.path) else 404)
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             server.requests.append((self.path, body))
+            server.on_request()
             if server.fails:
                 self.send({"detail": {"message": "Voice not found"}}, 400)
             elif self.path == "/v1/audio/speech":
@@ -101,7 +110,8 @@ def speech_server():
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
-    server.requests, server.kokoro, server.fails = [], True, False
+    server.requests, server.kokoro, server.fails, server.models = [], True, False, None
+    server.on_request = lambda: None
     server.voices = [{"id": id} for id in ("bm_george", "af_bella", "af_v0bella", "af_heart", "zz_other")]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
@@ -119,8 +129,9 @@ class TestSpeechServer:
             ("bm_george", "George", "British English, male"),
         ]
 
-    def test_other_servers_list_their_voices_as_they_are(self, speech_server):
-        speech_server.kokoro, speech_server.voices = False, ["alloy", "echo"]
+    @pytest.mark.parametrize("models", [None, {"models": []}, {"data": [{"id": "tts-1"}]}])
+    def test_other_servers_list_their_voices_as_they_are(self, speech_server, models):
+        speech_server.kokoro, speech_server.voices, speech_server.models = False, ["alloy", "echo"], models
         found = SpeechProvider(speech_server.url).read_server()
         assert found.name == "Speech server" and [voice.id for voice in found.voices] == ["alloy", "echo"]
 
@@ -165,31 +176,34 @@ class TestNarrationApi:
     def chapter(self, stored_world, settings, monkeypatch):
         cfg, state, base = stored_world
         monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
-        state.chapters = [Chapter(number=1, title="One", filename="1.md")]
+        state.chapters = [Chapter(number=1, title="One", filename="one.md")]
         save_world(cfg.slug, cfg, state)
-        path = base / "chapters" / "1.md"
+        path = base / "chapters" / "one.md"
         path.write_text("# One\n\nFirst one. Second one.\n\nThe end.", "utf-8")
         return path
 
     @staticmethod
     def speak(index):
-        return TestClient(app).post(f"/api/worlds/harbor/chapters/1/narration/{index}")
+        return TestClient(app).post(f"/api/worlds/harbor/narration/one.md/{index}")
 
     def recordings(self, chapter):
-        return sorted(path.suffix for path in (chapter.parent.parent / "media/narration/0001").iterdir())
+        return sorted(path.suffix for path in (chapter.parent.parent / "media/narration/one").iterdir())
 
     def test_reads_each_part_once(self, chapter, speech_server):
-        parts = TestClient(app).get("/api/worlds/harbor/chapters/1/narration").json()["parts"]
+        parts = TestClient(app).get("/api/worlds/harbor/narration/one.md").json()["parts"]
         assert parts == [
             {"paragraph": 0, "sentences": ["First one.", "Second one."]},
             {"paragraph": 1, "sentences": ["The end."]},
         ]
         first, again = self.speak(0).json(), self.speak(0).json()
         assert first == again and first["starts"] == [0.0, 2.0] and len(speech_server.requests) == 1
-        assert first["audio"].startswith("/worlds/harbor/media/narration/0001/")
+        assert first["audio"].startswith("/worlds/harbor/media/narration/one/")
         recording = chapter.parent.parent / first["audio"].removeprefix("/worlds/harbor/")
         assert recording.read_bytes() == b"timed First one. Second one."
         assert speech_server.requests[0][1]["voice"] == "af_heart"
+        speech_server.shutdown()
+        speech_server.server_close()
+        assert self.speak(0).json() == first
 
     def test_a_new_voice_or_text_replaces_old_recordings(self, chapter, settings, speech_server):
         self.speak(0), self.speak(1)
@@ -207,9 +221,11 @@ class TestNarrationApi:
         assert response.status_code == 502 and "Voice not found" in response.json()["detail"]
         assert not (chapter.parent.parent / "media/narration").exists()
         assert self.speak(5).status_code == 404 and self.speak(-1).status_code == 404
-        assert TestClient(app).get("/api/worlds/harbor/chapters/9/narration").status_code == 404
+        assert TestClient(app).get("/api/worlds/harbor/narration/two.md").status_code == 404
+        assert TestClient(app).get("/api/worlds/harbor/narration/..%5Cconfig.json").status_code == 422
 
-    def test_deleting_the_chapter_deletes_its_recordings(self, chapter):
+    def test_deleting_the_chapter_while_it_is_read_leaves_no_recordings(self, chapter, speech_server):
         self.speak(0)
-        assert TestClient(app).delete("/api/worlds/harbor/chapters/1").status_code == 200
-        assert not (chapter.parent.parent / "media/narration/0001").exists()
+        speech_server.on_request = lambda: TestClient(app).delete("/api/worlds/harbor/chapters/1")
+        assert "This chapter was deleted" in self.speak(1).json()["detail"]
+        assert not chapter.exists() and not list((chapter.parent.parent / "media/narration").iterdir())

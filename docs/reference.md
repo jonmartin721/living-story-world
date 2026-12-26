@@ -32,7 +32,7 @@ The app looks for Kokoro at `http://127.0.0.1:8880/v1`. If yours is somewhere el
 
 Other servers work if they have the OpenAI speech API (`/v1/audio/speech`) and list their voices at `/v1/audio/voices`. Only Kokoro says when each word is spoken, so with other servers the marked sentence can be a little early or late.
 
-Kokoro also has a version for NVIDIA graphics cards, but the one for processors is fast enough. On a desktop processor it read a 3-minute chapter in 17 seconds.
+Kokoro also has a version for NVIDIA graphics cards, but the one for processors is fast enough. A 16-core desktop processor read a 3-minute chapter in 17 seconds, and in 80 seconds while other programs kept it busy.
 
 ## Hosted services
 

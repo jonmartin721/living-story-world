@@ -167,6 +167,42 @@ it("reads on from the same sentence in another voice", async () => {
   expect(audio.src).toBe("newer.mp3");
 });
 
+it("starts over in another voice once the chapter has ended", async () => {
+  const { audio, asked, narrator, answerAll } = start();
+  await narrator.open();
+  await answerAll();
+  narrator.skip(1);
+  audio.playTo(10);
+  narrator.changeVoice();
+  await asked[3].answer({ audio: "new.mp3" });
+  expect(asked[3].index).toBe(0);
+  expect(audio.paused).toBe(true);
+  narrator.play();
+  expect(audio).toMatchObject({ src: "new.mp3", currentTime: 0 });
+});
+
+it("asks again for a recording that is gone", async () => {
+  const { audio, asked, narrator, answerAll } = start();
+  await narrator.open();
+  await answerAll();
+  audio.pause();
+  const play = audio.play;
+  audio.play = async () => {
+    throw new DOMException("No supported source", "NotSupportedError");
+  };
+  narrator.play();
+  await settle();
+  expect(narrator.getState()).toMatchObject({
+    playing: false,
+    error: "The recording could not be played.",
+  });
+  audio.play = play;
+  narrator.play();
+  expect(asked[3].index).toBe(0);
+  await asked[3].answer({ audio: "again.mp3" });
+  expect(audio).toMatchObject({ src: "again.mp3", paused: false });
+});
+
 it("pauses and stays silent after it is closed", async () => {
   const { audio, asked, narrator } = start();
   await narrator.open();
