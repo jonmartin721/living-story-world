@@ -292,6 +292,11 @@
   font-weight: 600;
 }
 
+/* Not behind the buttons when it gets the focus. */
+.form:has(> .form__footer) :is(input, textarea, select, summary) {
+  scroll-margin-bottom: 110px;
+}
+
 .form__footer {
   position: sticky;
   z-index: 3;
@@ -337,6 +342,40 @@
 
 .export .form {
   align-content: start;
+}
+
+.samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 18px 14px;
+}
+
+.samples span {
+  display: grid;
+  gap: 8px;
+  color: var(--soft);
+}
+
+.samples label:hover span,
+.samples :checked + span {
+  color: var(--ink);
+}
+
+.samples :checked + span {
+  font-weight: 600;
+}
+
+.samples img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.samples :checked + span img {
+  outline: 3px solid var(--glow);
+  outline-offset: 2px;
 }
 
 .covers {

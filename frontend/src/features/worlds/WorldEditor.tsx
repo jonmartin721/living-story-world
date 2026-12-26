@@ -9,7 +9,7 @@ import type {
 import { Page } from "../../components/Page";
 import { Segments } from "../../components/Segments";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
-import { displayName, presets, styles } from "./options";
+import { displayName, presets, styles, styleSample } from "./options";
 
 const audiences = ["general", "teen", "mature", "explicit"];
 const named = (values: string[]) =>
@@ -200,8 +200,16 @@ export function WorldEditor({
           <h2>Art style</h2>
           <Segments
             label="Art style"
-            className="chips"
-            options={named(styles)}
+            className="samples"
+            options={named(styles).map((style) => ({
+              ...style,
+              show: (
+                <span>
+                  <img src={styleSample(style.value)} alt="" loading="lazy" />
+                  {style.label}
+                </span>
+              ),
+            }))}
             value={value.style_pack}
             onChange={(style_pack) => set({ style_pack })}
           />

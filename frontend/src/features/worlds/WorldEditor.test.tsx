@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { api } from "../../api/client";
 import type { WorldDetail } from "../../api/types";
 import { detail, settings } from "../../testing/samples";
+import { styles, styleSample } from "./options";
 import { WorldEditor } from "./WorldEditor";
 
 vi.mock("../../api/client");
@@ -46,6 +47,10 @@ it("starts from the choices in Settings", async () => {
     }),
     true,
   );
+});
+
+it("has a picture for each art style", () => {
+  expect(styles.filter((style) => !styleSample(style))).toEqual([]);
 });
 
 it("needs a title and a premise", () => {
