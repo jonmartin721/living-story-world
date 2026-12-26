@@ -13,6 +13,8 @@ class Character:
     description: Optional[str] = None
     looks: Optional[str] = None  # For illustrations: age, build, hair, face and clothes
     portrait: Optional[str] = None  # File in media/portraits
+    previous_portrait: Optional[str] = None
+    previous_looks: Optional[str] = None  # What the previous portrait was drawn from
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints
@@ -91,28 +93,52 @@ class Chapter:
     characters_in_scene: List[str] = field(default_factory=list)
     choices: List[Choice] = field(default_factory=list)
     selected_choice_id: Optional[str] = None
-    choice_reasoning: Optional[str] = None
+    own_choice: Optional[str] = None  # What the reader wrote should happen next, instead of a choice
     generated_at: Optional[str] = None  # ISO format timestamp
     text_model_used: Optional[str] = None  # Model used for text generation
     image_model_used: Optional[str] = None  # Model used for image generation
     entity_context: Optional[dict] = None  # Entity state immediately before generation
     scene_filename: Optional[str] = None  # None: legacy lookup; empty: no published image
+    previous_scene: Optional[str] = None  # File of the picture before the latest "new picture"
+    previous_image_model: Optional[str] = None  # What the previous picture was drawn with
+    version: int = 1
+    other_versions: List["ChapterVersion"] = field(default_factory=list)  # By version
 
     def __post_init__(self) -> None:
         self.choices = [Choice.from_dict(choice) for choice in self.choices]
+        self.other_versions = [ChapterVersion.from_dict(version) for version in self.other_versions]
 
     @classmethod
     def from_dict(cls, data: "Chapter | dict") -> "Chapter":
         if isinstance(data, Chapter):
             return data
         payload = dict(data)
-        payload["choices"] = [
-            Choice.from_dict(choice) for choice in payload.get("choices", [])
-        ]
+        payload.pop("choice_reasoning", None)  # In worlds from before 2.0
         return cls(**payload)
+
+    @property
+    def chosen(self) -> Optional[Choice]:
+        """What the reader wants to happen after this chapter."""
+        if self.own_choice:
+            return Choice(id="own", text=self.own_choice)
+        return next((choice for choice in self.choices if choice.id == self.selected_choice_id), None)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+@dataclass
+class ChapterVersion:
+    """A version of a chapter that is not in use."""
+
+    chapter: Chapter
+    after: dict  # WorldState.entities() at its end
+
+    @classmethod
+    def from_dict(cls, data: "ChapterVersion | dict") -> "ChapterVersion":
+        if isinstance(data, ChapterVersion):
+            return data
+        return cls(chapter=Chapter.from_dict(data["chapter"]), after=data["after"])
 
 
 @dataclass
@@ -195,10 +221,10 @@ class WorldState:
             ],
         )
 
-    def to_dict(self) -> dict:
+    def entities(self) -> dict:
+        """Everything but the chapters."""
         return {
             "tick": self.tick,
-            "next_chapter": self.next_chapter,
             "characters": {
                 key: character.to_dict() for key, character in self.characters.items()
             },
@@ -206,6 +232,12 @@ class WorldState:
                 key: location.to_dict() for key, location in self.locations.items()
             },
             "items": {key: item.to_dict() for key, item in self.items.items()},
+        }
+
+    def to_dict(self) -> dict:
+        return {
+            **self.entities(),
+            "next_chapter": self.next_chapter,
             "chapters": [chapter.to_dict() for chapter in self.chapters],
         }
 

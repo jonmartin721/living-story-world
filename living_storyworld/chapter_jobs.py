@@ -12,6 +12,7 @@ from typing import Callable, Optional, Protocol
 
 from .exceptions import GenerationStopped, describe_error
 from .generator import (
+    cut_short,
     find_chapter_scene_path,
     persist_generated_chapter,
     resolve_image_model,
@@ -23,8 +24,10 @@ from .image import delete_unused_portraits, illustrate
 from .memory import keep_appearances
 from .models import ChapterNotes, WorldState
 from .narration import delete_unused_narration
-from .prompts import target_words
+from .prompts import Revision, target_words
 from .settings import load_user_settings
+from .storage import read_text
+from .versions import add_version
 from .world import load_world, save_world
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,12 @@ class ProgressSink(Protocol):
         ...
 
 
+class StopSignal(threading.Event):
+    """Ends a job. With keep, what is written so far becomes the chapter."""
+
+    keep = False
+
+
 async def run_chapter_job(
     slug: str,
     request,
@@ -43,14 +52,15 @@ async def run_chapter_job(
     executor,
     *,
     chapter_num: Optional[int] = None,
-    stop: Optional[threading.Event] = None,
+    stop: Optional[StopSignal] = None,
 ) -> None:
     """Write a chapter, save it, then illustrate it. chapter_num rewrites that chapter instead.
 
-    Setting stop discards the chapter, or only skips its illustration once the chapter is saved.
+    Setting stop discards the chapter unless stop.keep is set. Once the chapter is saved, it only
+    skips the illustration.
     """
     loop = asyncio.get_running_loop()
-    stop = stop or threading.Event()
+    stop = stop or StopSignal()
 
     def in_thread(function, *args) -> asyncio.Future:
         return loop.run_in_executor(executor, partial(function, *args))
@@ -59,7 +69,8 @@ async def run_chapter_job(
         cfg, state, dirs = await in_thread(load_world, slug)
         settings = await in_thread(load_user_settings)
 
-        replaced, latest = None, state
+        replaced, latest, revision = None, state, None
+        previous = state.chapters[-1] if state.chapters else None
         if chapter_num is not None:
             replaced = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
             if replaced is None:
@@ -83,9 +94,19 @@ async def run_chapter_job(
                 }
             )
             keep_appearances(state, latest)
-        elif cfg.enable_choices and state.chapters:
-            previous = state.chapters[-1]
-            if previous.choices and not previous.selected_choice_id:
+            if request.change:
+                current = await in_thread(read_text, dirs["base"] / "chapters" / replaced.filename)
+                revision = Revision(current, request.change)
+        elif request.after is not None and request.after != (previous.number if previous else 0):
+            written = previous and previous.number > request.after
+            reason = f"{request.after + 1} is already written" if written else f"{request.after} is no longer there"
+            await queue.put({"stage": "error", "error": f"Chapter {reason}."})
+            return
+        elif previous:
+            previous.own_choice = request.own_choice or None
+            offered = {choice.id for choice in previous.choices}
+            previous.selected_choice_id = request.choice_id if request.choice_id in offered else None
+            if cfg.enable_choices and previous.choices and not previous.chosen:
                 await queue.put(
                     {
                         "stage": "error",
@@ -98,35 +119,54 @@ async def run_chapter_job(
         await queue.put({"stage": "init", "percent": 2, "message": "Starting...", "number": number})
         live = _LiveText(stop)
         writing = _model_call(
-            write_chapter, dirs["base"], cfg, state, chapter_length=request.chapter_length, on_text=live.update
+            write_chapter,
+            dirs["base"],
+            cfg,
+            state,
+            chapter_length=request.chapter_length,
+            revision=revision,
+            on_text=live.update,
         )
-        progress = partial(_writing_progress, live, target_words(request.chapter_length))
-        draft = await _report(queue, writing, progress, stop)
+        words = len(revision.chapter.split()) if revision else target_words(request.chapter_length)
+        try:
+            draft = await _report(queue, writing, partial(_writing_progress, live, words), stop, live)
+        except GenerationStopped:
+            unfinished = cut_short(cfg, state, live.text) if stop.keep else None
+            if unfinished is None:
+                raise
+            draft = unfinished
+            stop.clear()
 
         warnings = [draft.warning] if draft.warning else []
-        reading = _model_call(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
-        reason = ""
-        try:
-            notes = await _report(queue, reading, _timer("post-processing", 82, "Updating summary and characters..."), stop)
-        except GenerationStopped:
-            raise
-        except Exception as exc:
-            logger.warning("No notes for %s", job_id, exc_info=True)
-            notes, reason = ChapterNotes(), describe_error(exc, "")
+        notes, reason = None, ""
+        while notes is None:
+            live = _LiveText(stop)
+            reading = _model_call(take_notes, cfg, state, draft.markdown, on_text=live.update)
+            describe = _timer("post-processing", 82, "Updating summary and characters...")
+            try:
+                notes = await _report(queue, reading, describe, stop, live)
+            except GenerationStopped:
+                if not stop.keep:
+                    raise
+                stop.clear()
+            except Exception as exc:
+                logger.warning("No notes for %s", job_id, exc_info=True)
+                notes, reason = ChapterNotes(), describe_error(exc, "")
         missing = [] if notes.summary else ["summary"]
         if cfg.enable_choices and not notes.choices:
             missing.append("choices")
         if missing:
-            warnings.append(f"The chapter is saved, but it has no {' or '.join(missing)}. {reason}".strip())
+            warnings.append(f"Chapter {number} is saved, but it has no {' or '.join(missing)}. {reason}".strip())
 
-        # Publish a new file, then atomically switch world.json to it. The previous
-        # revision remains readable if saving fails, and is retained after success.
+        # Publish a new file, then atomically switch world.json to it. The previous version
+        # remains readable if saving fails, and the reader can go back to it after success.
         filename = f"chapter-{number:04d}-{uuid.uuid4().hex}.md" if replaced else None
         chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number, filename)
         chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if replaced:
             # Also for people who first appeared in the chapter that is replaced
             keep_appearances(state, latest)
+            add_version(chapter, latest)
             chapter.image_model_used = replaced.image_model_used
             prior_scene = find_chapter_scene_path(dirs["base"], slug, replaced)
             chapter.scene_filename = prior_scene.removeprefix(f"/worlds/{slug}/media/scenes/") if prior_scene else ""
@@ -135,11 +175,11 @@ async def run_chapter_job(
         await in_thread(save_world, slug, cfg, state, dirs)
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
-            subject = "the illustration"
+            subject = "the picture"
 
             def on_portrait(name: Optional[str]) -> None:
                 nonlocal subject
-                subject = name or "the illustration"
+                subject = name or "the picture"
 
             def drawing_progress(seconds: int) -> dict:
                 return {"stage": "image", "percent": 92, "message": f"Drawing {subject}... {seconds}s"}
@@ -168,7 +208,7 @@ async def run_chapter_job(
             except Exception as exc:
                 logger.exception("Illustration failed for %s", job_id)
                 reason = describe_error(exc, "Something went wrong while drawing it.")
-                warnings.append(f"The chapter is saved, but its illustration failed. {reason}")
+                warnings.append(f"Chapter {number} is saved, but its picture failed. {reason}")
         if replaced:
             await in_thread(delete_unused_portraits, dirs["base"], state)
             await in_thread(delete_unused_narration, dirs["base"], state)
@@ -210,15 +250,16 @@ def _model_call(function, *args, **kwargs) -> asyncio.Future:
 
 
 class _LiveText:
-    """The reply so far, written by the model's thread and read by the job."""
+    """The reply so far, written by the model's thread and read by the job until it stops the model."""
 
     def __init__(self, stop: threading.Event) -> None:
         self.text = ""
         self.replying = False
+        self.stopped = False
         self._stop = stop
 
     def update(self, text: str) -> None:
-        if self._stop.is_set():
+        if self.stopped or self._stop.is_set():
             raise GenerationStopped
         self.replying = True
         self.text = text
@@ -241,13 +282,19 @@ def _timer(stage: str, percent: int, message: str) -> Callable[[int], dict]:
 
 
 async def _report(
-    queue: ProgressSink, work: asyncio.Future, describe: Callable[[int], dict], stop: threading.Event
+    queue: ProgressSink,
+    work: asyncio.Future,
+    describe: Callable[[int], dict],
+    stop: threading.Event,
+    live: Optional[_LiveText] = None,
 ):
     """Pass on describe(seconds so far) whenever it changes, until the work is done or stopped."""
     started, latest = time.monotonic(), None
     while True:
         if stop.is_set():
             # A thread cannot be interrupted. It ends at its next piece of text, unwatched.
+            if live:
+                live.stopped = True
             work.add_done_callback(lambda finished: finished.cancelled() or finished.exception())
             raise GenerationStopped
         done = work.done()

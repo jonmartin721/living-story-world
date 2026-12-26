@@ -44,7 +44,7 @@ class TestCoreModules:
         with pytest.raises(SystemExit) as stopped:
             desktop.launch_desktop()
         assert stopped.value.code == 0
-        window.start.assert_called_once()
+        assert window.start.call_args.kwargs["private_mode"] is False
         window.settings.__setitem__.assert_called_once_with("ALLOW_DOWNLOADS", True)
 
     def test_generator_module(self):

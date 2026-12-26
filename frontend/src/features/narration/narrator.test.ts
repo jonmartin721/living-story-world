@@ -1,5 +1,5 @@
 import type { NarrationPart, SpokenPart } from "../../api/types";
-import { FakeAudio } from "./fakeAudio";
+import { FakeAudio } from "../../testing/fakeAudio";
 import { Narrator } from "./narrator";
 
 const parts: NarrationPart[] = [

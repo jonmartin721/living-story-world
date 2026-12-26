@@ -8,6 +8,8 @@ import time
 import uvicorn
 import webview
 
+from living_storyworld.settings import CONFIG_PATH
+
 
 class Server(uvicorn.Server):
     """Custom uvicorn server that runs in a thread."""
@@ -78,11 +80,12 @@ def launch_desktop(port: int = 8001):
         )
         print("Starting webview...")
 
-        # Use edge on Windows, auto-detect on other platforms
-        if sys.platform == "win32":
-            webview.start(gui="edgechromium")
-        else:
-            webview.start()
+        # Without a folder of its own, the window forgets the reader's choices when it closes.
+        webview.start(
+            gui="edgechromium" if sys.platform == "win32" else None,
+            private_mode=False,
+            storage_path=str(CONFIG_PATH.parent / "window"),
+        )
 
     except Exception as e:
         print(f"ERROR: Failed to start webview: {e}")

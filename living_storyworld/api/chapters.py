@@ -5,19 +5,25 @@ import json
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Dict, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
+from ..generator import find_chapter_scene_path, serialize_chapter_response
 from ..image import delete_unused_portraits
 from ..memory import keep_appearances
+from ..models import Chapter, WorldState
 from ..narration import delete_unused_narration
-from ..storage import WORLDS_DIR, validate_slug
+from ..pictures import delete_small_copies
+from ..storage import WORLDS_DIR, delete_file, validate_slug
+from ..versions import use_version
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
+from .dependencies import get_validated_world_slug, load_world_async
 from .world_operations import active_world_operations, check_world_idle, world_operation
 
 router = APIRouter(prefix="/api/worlds/{slug}/chapters", tags=["chapters"])
@@ -29,17 +35,33 @@ _MAX_FINISHED_JOBS = 100
 active_slug_jobs = active_world_operations
 
 
-class ChapterGenerateRequest(BaseModel):
+class ChapterOptions(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     no_images: bool = False
     chapter_length: str = Field(
         default="medium", description="Chapter length: short, medium, or long"
     )
 
 
-class ChoiceSelectionRequest(BaseModel):
-    choice_id: str = Field(
-        ..., description="ID of the selected choice, or 'auto' to pick one at random"
+class ChapterGenerateRequest(ChapterOptions):
+    after: Optional[int] = Field(
+        default=None, ge=0, description="The chapter it follows, 0 for none. Anything but the latest one is refused"
     )
+    choice_id: Optional[str] = Field(default=None, description="ID of the choice made at the end of the previous chapter")
+    own_choice: Optional[str] = Field(default=None, max_length=2000, description="What happens next, instead of a choice")
+
+
+class ChapterRewriteRequest(ChapterOptions):
+    change: Optional[str] = Field(default=None, max_length=2000, description="What to change, or none to start over")
+
+
+class StopRequest(BaseModel):
+    keep: bool = Field(False, description="Make what is written so far the chapter")
+
+
+class VersionRequest(BaseModel):
+    version: int = Field(..., ge=1)
 
 
 def _claim_job_slot(slug: str) -> None:
@@ -48,7 +70,7 @@ def _claim_job_slot(slug: str) -> None:
 
 async def _run_job_with_cleanup(
     slug: str,
-    request: ChapterGenerateRequest,
+    request: ChapterOptions,
     queue: ProgressSink,
     job_id: str,
     *,
@@ -132,9 +154,11 @@ async def chapter_job_status(slug: str, job_id: str):
 
 
 @router.post("/jobs/{job_id}/stop")
-async def stop_chapter_job(slug: str, job_id: str):
-    """Discard the chapter being written, or skip the illustration once the chapter is saved."""
-    _get_job(slug, job_id).stop.set()
+async def stop_chapter_job(slug: str, job_id: str, request: Optional[StopRequest] = None):
+    """End the writing, or skip the illustration once the chapter is saved."""
+    stop = _get_job(slug, job_id).stop
+    stop.keep = bool(request and request.keep)
+    stop.set()
     return {"message": "Stopping"}
 
 
@@ -191,65 +215,31 @@ async def get_chapter_content(slug: str, chapter_num: int):
     return {"content": content}
 
 
-@router.post("/{chapter_num}/select-choice")
-async def select_choice(slug: str, chapter_num: int, request: ChoiceSelectionRequest):
+@router.put("/{chapter_num}/version")
+async def choose_version(
+    chapter_num: int, request: VersionRequest, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+) -> dict:
+    """Go back to another version of the latest chapter."""
+    slug, _ = world_info
     with world_operation(slug):
-        return await _select_choice(slug, chapter_num, request)
-
-
-async def _select_choice(slug: str, chapter_num: int, request: ChoiceSelectionRequest):
-    try:
-        slug = validate_slug(slug)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    if not (WORLDS_DIR / slug).exists():
-        raise HTTPException(status_code=404, detail="World not found")
-
-    loop = asyncio.get_event_loop()
-    cfg, state, dirs = await loop.run_in_executor(executor, load_world, slug)
-
-    chapter = next(
-        (item for item in state.chapters if item.number == chapter_num), None
-    )
-    if chapter is None:
-        raise HTTPException(status_code=404, detail="Chapter not found")
-    if chapter is not state.chapters[-1]:
-        raise HTTPException(
-            status_code=409, detail="Only the latest chapter's choice can be changed."
-        )
-    if not chapter.choices:
-        raise HTTPException(status_code=400, detail="Chapter has no choices")
-
-    choice_id = request.choice_id
-    if choice_id == "auto":
-        import random
-
-        choice_id = random.choice(chapter.choices).id
-
-    selected_choice = next(
-        (choice for choice in chapter.choices if choice.id == choice_id), None
-    )
-    if selected_choice is None:
-        raise HTTPException(status_code=400, detail="Invalid choice ID")
-
-    chapter.selected_choice_id = choice_id
-    chapter.choice_reasoning = None
-    await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
-
-    return {
-        "success": True,
-        "choice": {
-            "id": selected_choice.id,
-            "text": selected_choice.text,
-            "description": selected_choice.description,
-        },
-    }
+        cfg, state, dirs = await load_world_async(slug)
+        if not state.chapters or state.chapters[-1].number != chapter_num:
+            raise HTTPException(
+                status_code=409, detail="Only the latest chapter's version can be changed. Later chapters depend on it."
+            )
+        if request.version != state.chapters[-1].version:
+            try:
+                use_version(state, request.version)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            await asyncio.get_running_loop().run_in_executor(executor, save_world, slug, cfg, state, dirs)
+        chapter = state.chapters[-1]
+        return serialize_chapter_response(slug, chapter, scene=find_chapter_scene_path(dirs["base"], slug, chapter))
 
 
 @router.put("/{chapter_num}/reroll")
 async def reroll_chapter(
-    slug: str, chapter_num: int, request: Optional[ChapterGenerateRequest] = None
+    slug: str, chapter_num: int, request: Optional[ChapterRewriteRequest] = None
 ):
     try:
         slug = validate_slug(slug)
@@ -268,7 +258,7 @@ async def reroll_chapter(
     asyncio.create_task(
         _run_job_with_cleanup(
             slug,
-            request or ChapterGenerateRequest(),
+            request or ChapterRewriteRequest(),
             queue,
             job_id,
             chapter_num=chapter_num,
@@ -314,8 +304,6 @@ async def _delete_chapter(slug: str, chapter_num: int):
     state.chapters.pop(chapter_index)
     state.next_chapter = chapter_num
     if chapter.entity_context is not None:
-        from ..models import WorldState
-
         restored = WorldState.from_dict(chapter.entity_context)
         keep_appearances(restored, state)
         state.characters = restored.characters
@@ -323,21 +311,21 @@ async def _delete_chapter(slug: str, chapter_num: int):
         state.items = restored.items
     await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
     await loop.run_in_executor(
-        executor, _delete_chapter_assets, dirs["base"], chapter.filename, chapter_num
+        executor, _delete_chapter_assets, dirs["base"], chapter
     )
     await loop.run_in_executor(executor, delete_unused_portraits, dirs["base"], state)
     await loop.run_in_executor(executor, delete_unused_narration, dirs["base"], state)
     return {"success": True, "message": f"Chapter {chapter_num} deleted"}
 
 
-def _delete_chapter_assets(base_dir, chapter_filename: str, chapter_num: int) -> None:
-    chapter_path = base_dir / "chapters" / chapter_filename
-    if chapter_path.exists():
-        chapter_path.unlink()
+def _delete_chapter_assets(base_dir: Path, chapter: Chapter) -> None:
+    for version in (chapter, *(other.chapter for other in chapter.other_versions)):
+        delete_file(base_dir / "chapters" / version.filename)
 
     # Most images are in revisions/<id>/, one folder per generated image.
+    delete_small_copies(base_dir, f"scene-{chapter.number:04d}-*")
     scenes_dir = base_dir / "media" / "scenes"
-    for scene_file in list(scenes_dir.rglob(f"scene-{chapter_num:04d}-*.png")):
-        scene_file.unlink()
-        if scene_file.parent.parent.name == "revisions":
+    for scene_file in list(scenes_dir.rglob(f"scene-{chapter.number:04d}-*.png")):
+        delete_file(scene_file)
+        if scene_file.parent.parent.name == "revisions" and not scene_file.exists():
             scene_file.parent.rmdir()

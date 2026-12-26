@@ -146,7 +146,7 @@ class ComfyUIProvider(ImageProvider):
     def generate(self, prompt, output_path, aspect_ratio="16:9", model=None, references=()):
         if model not in {None, "", "workflow"}:
             raise ValueError(
-                "ComfyUI chooses the model in its workflow. Clear this world's illustration model override first."
+                "ComfyUI chooses the model in its workflow. Clear the picture model under Edit world first."
             )
         try:
             if self.workflow is None:
@@ -188,7 +188,7 @@ class ComfyUIProvider(ImageProvider):
         if isinstance(error, requests.ConnectionError):
             return LivingStoryworldError(
                 f"ComfyUI is not answering at {self.base_url}",
-                help_text="Start it, then try the illustration again",
+                help_text="Start it, then try the picture again",
             )
         if isinstance(error, requests.Timeout):
             return LivingStoryworldError("ComfyUI took too long to answer")

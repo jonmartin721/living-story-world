@@ -1,152 +1,135 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { api } from "../../api/client";
 import type { WorldDetail } from "../../api/types";
+import { detail, settings } from "../../testing/samples";
+import { styles, styleSample } from "./options";
 import { WorldEditor } from "./WorldEditor";
 
-it("submits the generated world and preserves edited memory", () => {
-  const onSubmit = vi.fn();
+vi.mock("../../api/client");
+
+const show = (world?: WorldDetail, changes: Partial<typeof settings> = {}) => {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  const onClose = vi.fn();
   render(
     <WorldEditor
-      mode="create"
-      world={null}
-      busy={false}
-      onCancel={vi.fn()}
+      world={world}
+      settings={{ ...settings, ...changes }}
       onSubmit={onSubmit}
-      randomWorld={{
-        title: "Harbor",
-        theme: "A flooded city",
-        style_pack: "noir-sketch",
-        preset: "noir-mystery",
-        maturity_level: "teen",
-        memory: "The gates are locked.",
-      }}
+      onClose={onClose}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Memory and lore"), {
-    target: { value: "The gates open only at dawn." },
+  return { onSubmit, onClose };
+};
+const title = () => screen.getByRole("textbox", { name: "Title" });
+const premise = () => screen.getByRole("textbox", { name: "Premise" });
+const type = (field: HTMLElement, value: string) =>
+  fireEvent.change(field, { target: { value } });
+const press = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+
+beforeEach(() => vi.resetAllMocks());
+
+it("starts from the choices in Settings", async () => {
+  const { onSubmit } = show(undefined, {
+    default_style_pack: "gouache",
+    default_preset: "gothic-horror",
   });
-  fireEvent.click(screen.getByLabelText("Branching choices"));
-  fireEvent.click(screen.getByRole("button", { name: "Create world" }));
+  type(title(), " The Ferry ");
+  type(premise(), "A ferry with a greenhouse.");
+  fireEvent.click(screen.getByRole("switch"));
+  await act(async () => press("Write the first chapter"));
   expect(onSubmit).toHaveBeenCalledWith(
     expect.objectContaining({
-      title: "Harbor",
-      theme: "A flooded city",
-      style_pack: "noir-sketch",
-      memory: "The gates open only at dawn.",
+      title: "The Ferry",
+      style_pack: "gouache",
+      preset: "gothic-horror",
       enable_choices: false,
     }),
+    true,
   );
 });
 
-it("does not submit a whitespace-only title", () => {
-  render(
-    <WorldEditor
-      mode="create"
-      world={null}
-      randomWorld={null}
-      busy={false}
-      onCancel={vi.fn()}
-      onSubmit={vi.fn()}
-    />,
-  );
-  fireEvent.change(screen.getByLabelText("World title"), {
-    target: { value: "   " },
-  });
-  fireEvent.change(screen.getByLabelText("Premise"), {
-    target: { value: "A story" },
-  });
-  expect(screen.getByRole("button", { name: "Create world" })).toBeDisabled();
+it("has a picture for each art style", () => {
+  expect(styles.filter((style) => !styleSample(style))).toEqual([]);
 });
 
-it("uses saved creation defaults without overwriting a form in progress", () => {
-  const props = {
-    mode: "create" as const,
-    world: null,
-    randomWorld: null,
-    busy: false,
-    onCancel: vi.fn(),
-    onSubmit: vi.fn(),
-  };
-  const { rerender } = render(
-    <WorldEditor
-      {...props}
-      settings={{
-        default_style_pack: "noir-sketch",
-        default_preset: "noir-mystery",
-      }}
-    />,
-  );
-  expect(screen.getByLabelText("Art style")).toHaveValue("noir-sketch");
-  expect(screen.getByLabelText("Story tone")).toHaveValue("noir-mystery");
-  fireEvent.change(screen.getByLabelText("World title"), {
-    target: { value: "My story" },
-  });
-  rerender(
-    <WorldEditor
-      {...props}
-      settings={{
-        default_style_pack: "storybook-ink",
-        default_preset: "cozy-adventure",
-      }}
-    />,
-  );
-  expect(screen.getByLabelText("World title")).toHaveValue("My story");
-  expect(screen.getByLabelText("Art style")).toHaveValue("noir-sketch");
+it("needs a title and a premise", () => {
+  show();
+  type(title(), "   ");
+  type(premise(), "A ferry");
+  expect(
+    screen.getByRole("button", { name: "Write the first chapter" }),
+  ).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Only create" })).toBeDisabled();
 });
 
-it("says when a saved model belongs to another provider", () => {
-  const world = {
-    config: {
-      title: "Harbor",
-      theme: "A flooded city",
-      style_pack: "storybook-ink",
-      preset: "cozy-adventure",
-      maturity_level: "general",
-      slug: "harbor",
-      text_model: "gemini-2.5-flash",
-      image_model: "",
-      text_model_providers: ["gemini"],
-      image_model_providers: [],
-    },
-  } as unknown as WorldDetail;
-  const editor = (provider: string) => (
-    <WorldEditor
-      mode="edit"
-      world={world}
-      randomWorld={null}
-      busy={false}
-      onCancel={vi.fn()}
-      onSubmit={vi.fn()}
-      settings={{
-        default_style_pack: "storybook-ink",
-        default_preset: "cozy-adventure",
-        text_provider: provider,
-        image_provider: "none",
-      }}
-    />
-  );
-  const { rerender } = render(editor("ollama"));
-  expect(screen.getAllByText(/belongs to another provider/)).toHaveLength(1);
-  rerender(editor("gemini"));
-  expect(screen.queryByText(/belongs to another provider/)).toBeNull();
-  // Nothing in the app offers this one any more.
-  world.config.text_model_providers = [];
-  rerender(editor("gemini"));
-  expect(screen.getAllByText(/belongs to another provider/)).toHaveLength(1);
+it("keeps the form when it can't be saved", async () => {
+  const { onSubmit } = show();
+  onSubmit.mockRejectedValue(new Error("That title is taken."));
+  type(title(), "The Ferry");
+  type(premise(), "A ferry");
+  await act(async () => press("Only create"));
+  expect(screen.getByRole("alert")).toHaveTextContent("That title is taken.");
+  expect(title()).toHaveValue("The Ferry");
+  expect(title()).toBeEnabled();
 });
 
-it("keeps a half-filled form when the open world changes in the background", () => {
-  const props = {
-    mode: "create" as const,
-    world: { config: { slug: "harbor" } } as WorldDetail,
-    randomWorld: null,
-    busy: false,
-    onCancel: vi.fn(),
-    onSubmit: vi.fn(),
-  };
-  const { rerender } = render(<WorldEditor {...props} />);
-  fireEvent.change(screen.getByLabelText("Premise"), {
-    target: { value: "A town under glass" },
+it("can take back an idea", async () => {
+  vi.mocked(api.getRandomWorld).mockResolvedValue({
+    title: "Harbor",
+    theme: "A flooded city",
+    style_pack: "noir-sketch",
+    preset: "noir-mystery",
+    maturity_level: "teen",
+    memory: "The gates are locked.",
+    is_sample: true,
   });
-  rerender(<WorldEditor {...props} world={{ ...props.world }} />);
-  expect(screen.getByLabelText("Premise")).toHaveValue("A town under glass");
+  show();
+  type(title(), "My own title");
+  await act(async () => press("Random idea"));
+  expect(title()).toHaveValue("Harbor");
+  expect(screen.getByRole("radio", { name: "Teen" })).toBeChecked();
+  expect(screen.getByRole("status")).toHaveTextContent("built-in example");
+  press("Undo");
+  expect(title()).toHaveValue("My own title");
+  expect(screen.queryByRole("status")).toBeNull();
 });
+
+it("asks before it drops changes", () => {
+  const { onClose } = show(detail("Harbor"));
+  type(premise(), "A town under glass");
+  press("Back");
+  press("Keep editing");
+  expect(onClose).not.toHaveBeenCalled();
+  expect(premise()).toHaveValue("A town under glass");
+  press("Back");
+  press("Discard changes");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("leaves an unchanged form without asking", () => {
+  const { onClose } = show(detail("Harbor"));
+  press("Back");
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["ollama", ["gemini"], 1],
+  ["gemini", ["gemini"], 0],
+  // Nothing in the app offers this model any more.
+  ["gemini", [], 1],
+])(
+  "says when a saved model isn't used (%s with a model of %o)",
+  (provider, providers, notes) => {
+    const world = detail("Harbor");
+    world.config = {
+      ...world.config,
+      text_model: "gemini-flash",
+      text_model_providers: providers,
+    };
+    show(world, { text_provider: provider });
+    expect(screen.queryAllByText(/belongs to another service/)).toHaveLength(
+      notes,
+    );
+  },
+);

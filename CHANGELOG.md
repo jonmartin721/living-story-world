@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-26
+
+### Added
+- Write what happens next in your own words instead of picking one of the choices
+- Say what should change when you rewrite a chapter, and go back to any earlier version of it
+- Search for worlds, chapters, people, places and passages with Ctrl+K
+- Each world takes its colors from its own pictures. You can choose dark or light colors instead
+- The library opens a world where you stopped reading, and shows which ones have a chapter you haven't read
+- Go back to the previous picture or portrait after drawing a new one
+- Play a sample of a voice before you choose it
+- Every world and chapter has its own address, so the browser's Back button and bookmarks work
+- The first start uses a model server that's already running on your computer
+
+### Changed
+- New library, reader, world editor and settings, built around the pictures of each world
+- Lore is now People. It opens beside the chapter and starts with the people in it
+- One click on a choice starts the next chapter
+- You can read a finished chapter and pick what happens next while its picture is still being drawn
+- Settings are saved as soon as you change them
+- The world editor shows each art style as a picture
+- Pixel RPG pictures now look like pixel art, and low-poly isometric ones are seen from above
+- New people have more varied names, and chapters end on an event instead of explaining the choice
+- Each choice comes with a short remark, such as "The lock is new", instead of a list of risks
+- Pictures fill the page. The blank paper that some art styles leave around them is cut off
+- The library loads small copies of the pictures, so it opens faster
+
+### Removed
+- "Pick for me". Pick a choice or write your own
+
+### Fixed
+- Portraits show the face up close, even when someone's looks mention trousers or shoes
+- The desktop app remembers the chapter length and whether to draw pictures after you close it
+- Picking a choice in a tab that's out of date no longer continues from the wrong chapter
+- On Windows, saving no longer fails when another program has the file open for a moment
+
 ## [2.2.0] - 2026-12-26
 
 ### Added
@@ -72,7 +107,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/jonmartin721/living-story-world/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/jonmartin721/living-story-world/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/jonmartin721/living-story-world/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/jonmartin721/living-story-world/compare/v1.0.2...v2.0.0

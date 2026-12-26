@@ -1,5 +1,9 @@
 """Tests for settings management."""
 import json
+import os
+from unittest.mock import patch
+
+import pytest
 
 from living_storyworld.settings import (
     UserSettings,
@@ -118,6 +122,13 @@ class TestLoadUserSettings:
         assert (settings.image_provider, settings.default_image_model) == ("none", "")
         assert settings.default_preset == "noir-mystery"
 
+    @pytest.mark.parametrize("saved, now", [("Georgia", "literata"), ("sans-serif", "figtree"), ("georgia", "georgia")])
+    def test_fonts_from_before_the_new_look(self, tmp_path, monkeypatch, saved, now):
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps({"reader_font_family": saved}))
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        assert load_user_settings().reader_font_family == now
+
 
 class TestSaveUserSettings:
     """Test saving user settings."""
@@ -153,6 +164,17 @@ class TestSaveUserSettings:
 
         loaded_data = json.loads(config_path.read_text())
         assert loaded_data["text_provider"] == "new"
+
+    def test_a_failed_save_keeps_the_settings_from_before(self, tmp_path, monkeypatch):
+        config_path = tmp_path / "config.json"
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        save_user_settings(UserSettings(default_preset="noir-mystery"))
+        with patch("living_storyworld.storage.os.replace", side_effect=OSError("disk full")):
+            with pytest.raises(OSError):
+                save_user_settings(UserSettings())
+        assert load_user_settings().default_preset == "noir-mystery"
+        if os.name == "posix":
+            assert config_path.stat().st_mode & 0o777 == 0o600
 
     def test_save_creates_directory(self, tmp_path, monkeypatch):
         """Test saving creates parent directory if needed."""

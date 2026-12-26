@@ -8,8 +8,9 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
+from .chapter_text import without_comments
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import cuts_previous_chapter, remember, story_so_far, without_comments, without_number
+from .memory import cuts_previous_chapter, remember, story_so_far, without_number
 from .models import (
     Chapter,
     ChapterNotes,
@@ -18,7 +19,7 @@ from .models import (
     WorldConfig,
     WorldState,
 )
-from .prompts import chapter_messages, notes_messages, notes_schema, plan_messages, readers_choice, target_words
+from .prompts import Revision, chapter_messages, notes_messages, notes_schema, plan_messages, target_words
 from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
 from .providers.local import USUAL_CONTEXT_TOKENS
@@ -128,12 +129,12 @@ def ask_for_json(
     raise LivingStoryworldError("The model did not reply in the format the app needs")
 
 
-def _story_budget(settings, context: int, chapter_length: str, prompt: Messages) -> int:
+def _story_budget(settings, context: int, words: int, prompt: Messages) -> int:
     """How many characters of the story so far fit next to the rest of the prompt and the reply."""
     local = settings.text_provider in {"local", "ollama"}
     reasoning = context // 4 if local and settings.local_reasoning_effort != "none" else 0
     # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
-    reply = min(int(target_words(chapter_length) * 2.5), context // 2)
+    reply = min(int(words * 2.5), context // 2)
     room = (context - reply - reasoning) * CHARACTERS_PER_TOKEN
     return max(0, int(room) - sum(len(message["content"]) for message in prompt))
 
@@ -145,25 +146,29 @@ def write_chapter(
     *,
     chapter_length: str = "medium",
     focus: Optional[str] = None,
+    revision: Optional[Revision] = None,
     on_text: Optional[OnText] = None,
 ) -> GeneratedChapterDraft:
-    """Write the next chapter's prose."""
+    """Write the next chapter's prose, or a revision of the chapter that is already there."""
     settings = load_user_settings()
 
     def prompt(story: str, plan: str = "") -> Messages:
-        return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions, plan)
+        return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions, plan, revision)
 
-    choice = readers_choice(state)
-    wanted = "\n".join(filter(None, [focus, choice and choice.text, choice and choice.description]))
+    choice = state.chapters[-1].chosen if state.chapters else None
+    wanted = [focus, choice and choice.text, choice and choice.description, *(revision or ())]
     provider = _writing_provider(settings)
     context = provider.context_for(resolve_text_model(cfg, settings))
-    budget = max(0, _story_budget(settings, context, chapter_length, prompt("")) - PLAN_CHARACTERS)
+    words = len(revision.chapter.split()) if revision else target_words(chapter_length)
+    budget = max(0, _story_budget(settings, context, words, prompt("")) - PLAN_CHARACTERS)
     chapters_dir = base_dir / "chapters"
-    story = story_so_far(state, chapters_dir, wanted, budget)
-    # The plan is not shown, but writing it can be stopped.
-    unseen = on_text and (lambda _: on_text(""))
-    planning = plan_messages(cfg, state, story, focus, settings.global_instructions)
-    plan = ask(planning, WRITING_TEMPERATURE, cfg, provider=provider, on_text=unseen).content[:PLAN_CHARACTERS]
+    story = story_so_far(state, chapters_dir, "\n".join(filter(None, wanted)), budget)
+    plan = ""
+    if not revision:
+        # The plan is not shown, but writing it can be stopped.
+        unseen = on_text and (lambda _: on_text(""))
+        planning = plan_messages(cfg, state, story, focus, settings.global_instructions)
+        plan = ask(planning, WRITING_TEMPERATURE, cfg, provider=provider, on_text=unseen).content[:PLAN_CHARACTERS]
     result = ask(prompt(story, plan), WRITING_TEMPERATURE, cfg, provider=provider, on_text=on_text)
     title, markdown = _tidy_chapter(result.content, state.next_chapter)
     warning = ""
@@ -254,6 +259,15 @@ def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     return title, f"# {title}\n\n{text}" if heading else text
 
 
+def cut_short(cfg: WorldConfig, state: WorldState, text: str) -> Optional[GeneratedChapterDraft]:
+    """A chapter from what the model wrote before it was stopped, up to its last full sentence."""
+    ends = [match.end() for match in re.finditer(r"[.!?][*_\"'\u2019\u201d)]*(?=\s|$)", text)]
+    title, markdown = _tidy_chapter(text[: ends[-1]] if ends else "", state.next_chapter)
+    if not markdown.removeprefix(f"# {title}").strip():
+        return None
+    return GeneratedChapterDraft(markdown, title, resolve_text_model(cfg, load_user_settings()) or None)
+
+
 def persist_generated_chapter(
     base_dir: Path,
     state: WorldState,
@@ -262,12 +276,7 @@ def persist_generated_chapter(
     chapter_number: int,
     filename: Optional[str] = None,
 ) -> Chapter:
-    entity_context = {
-        "tick": state.tick,
-        "characters": {key: value.to_dict() for key, value in state.characters.items()},
-        "locations": {key: value.to_dict() for key, value in state.locations.items()},
-        "items": {key: value.to_dict() for key, value in state.items.items()},
-    }
+    entity_context = state.entities()
     remember(state, notes, chapter_number)
 
     chapter_filename = filename or f"chapter-{chapter_number:04d}.md"
@@ -345,10 +354,12 @@ def serialize_chapter_response(
         "characters_in_scene": list(chapter.characters_in_scene),
         "choices": [choice.to_dict() for choice in chapter.choices],
         "selected_choice_id": chapter.selected_choice_id,
-        "choice_reasoning": chapter.choice_reasoning,
+        "own_choice": chapter.own_choice,
+        "version": chapter.version,
+        "version_count": len(chapter.other_versions) + 1,
         "generated_at": chapter.generated_at,
         "text_model_used": chapter.text_model_used,
         "image_model_used": chapter.image_model_used,
         "scene": scene,
-        "ai_summary": chapter.ai_summary,
+        "has_previous_scene": bool(chapter.previous_scene),
     }

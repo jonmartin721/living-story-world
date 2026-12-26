@@ -205,6 +205,15 @@ class TestNarrationApi:
         speech_server.server_close()
         assert self.speak(0).json() == first
 
+    def test_plays_a_sample_of_a_voice(self, settings, speech_server, monkeypatch):
+        monkeypatch.setattr("living_storyworld.api.settings.load_user_settings", lambda: settings)
+        sample = TestClient(app).get("/api/settings/speech/sample?voice=bm_george")
+        assert sample.headers["content-type"] == "audio/mpeg" and b"kettle" in sample.content
+        assert speech_server.requests[-1][1]["voice"] == "bm_george"
+        speech_server.fails = True
+        failed = TestClient(app).get("/api/settings/speech/sample?voice=nobody")
+        assert failed.status_code == 502 and "Voice not found" in failed.json()["detail"]
+
     def test_a_new_voice_or_text_replaces_old_recordings(self, chapter, settings, speech_server):
         self.speak(0), self.speak(1)
         assert self.recordings(chapter) == [".json", ".json", ".mp3", ".mp3"]

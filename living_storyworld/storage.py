@@ -6,9 +6,12 @@ import os
 import re
 import sys
 import tempfile
+import time
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional, TypeVar
+
+T = TypeVar("T")
 
 
 def resolve_storage_root() -> Path:
@@ -25,20 +28,41 @@ WORLDS_DIR = ROOT / "worlds"
 CURRENT_FILE = ROOT / ".lsw_current"
 
 
-def ensure_world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
+def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
     slug = validate_slug(slug)
     base = WORLDS_DIR / slug
     if create_new:
-        base.mkdir(parents=True, exist_ok=False)
-    (base / "chapters").mkdir(parents=True, exist_ok=True)
-    (base / "media" / "scenes").mkdir(parents=True, exist_ok=True)
-    (base / "media" / "characters").mkdir(parents=True, exist_ok=True)
-    (base / "media" / "items").mkdir(parents=True, exist_ok=True)
+        try:
+            base.mkdir(parents=True)
+        except FileExistsError:
+            # Up to 2.2, a world that was read while it was deleted left its empty folders behind.
+            if any(path.is_file() for path in base.rglob("*")):
+                raise
+        (base / "chapters").mkdir(exist_ok=True)
+        (base / "media" / "scenes").mkdir(parents=True, exist_ok=True)
     return {
         "base": base,
         "chapters": base / "chapters",
         "media": base / "media",
     }
+
+
+def when_free(action: Callable[[], T]) -> T:
+    """Do something with a file or folder. Windows refuses while it is open elsewhere, which is soon over."""
+    for wait in (0.01, 0.02, 0.05, 0.1, 0.2, 0.4):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(wait)
+    return action()
+
+
+def delete_file(path: Path) -> None:
+    """Delete a file that nothing needs any more. One that is still open may stay."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logging.debug("%s is in use, so it stays", path)
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -53,8 +77,7 @@ def read_json(path: Path, default: Optional[Any] = None) -> Any:
         return default
 
     try:
-        with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(read_text(path))
     except json.JSONDecodeError as e:
         logging.error(f"Failed to parse JSON from {path}: {e}")
         return default
@@ -64,8 +87,7 @@ def read_json(path: Path, default: Optional[Any] = None) -> Any:
 
 
 def read_text(path: Path) -> str:
-    with path.open("r", encoding="utf-8") as f:
-        return f.read()
+    return when_free(lambda: path.read_text(encoding="utf-8"))
 
 
 def write_text(path: Path, text: str) -> None:
@@ -93,7 +115,8 @@ def _replace_file(path: Path, content: Any, **options: Any) -> None:
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        written = temporary
+        when_free(lambda: os.replace(written, path))
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -139,6 +162,11 @@ def validate_slug(slug: str) -> str:
 
 def set_current_world(slug: str) -> None:
     write_text(CURRENT_FILE, slug)
+
+
+def forget_current_world(slug: str) -> None:
+    if get_current_world() == slug:
+        CURRENT_FILE.unlink(missing_ok=True)
 
 
 def get_current_world() -> Optional[str]:

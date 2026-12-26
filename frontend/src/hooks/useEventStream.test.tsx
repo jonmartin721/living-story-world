@@ -1,33 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { FakeStream } from "../testing/fakeStream";
 import { useEventStream } from "./useEventStream";
-
-class MockEventSource {
-  listeners = new Map<string, Set<(event: Event) => void>>();
-  onerror: (() => void) | null = null;
-
-  constructor(public readonly url: string) {
-    MockEventSource.instances.push(this);
-  }
-
-  static instances: MockEventSource[] = [];
-
-  addEventListener(type: string, listener: (event: Event) => void) {
-    const current = this.listeners.get(type) ?? new Set();
-    current.add(listener);
-    this.listeners.set(type, current);
-  }
-
-  emit(type: string, data: unknown) {
-    const message = { data: JSON.stringify(data) } as MessageEvent<string>;
-    this.listeners.get(type)?.forEach((listener) => listener(message));
-  }
-
-  emitNativeError() {
-    this.listeners.get("error")?.forEach((listener) => listener(new Event("error")));
-  }
-
-  close() {}
-}
 
 function Harness({
   label,
@@ -58,8 +31,8 @@ function Harness({
 
 describe("useEventStream", () => {
   beforeEach(() => {
-    MockEventSource.instances = [];
-    vi.stubGlobal("EventSource", MockEventSource as unknown as typeof EventSource);
+    FakeStream.all = [];
+    vi.stubGlobal("EventSource", FakeStream);
   });
 
   afterEach(() => {
@@ -70,7 +43,7 @@ describe("useEventStream", () => {
     const onComplete = vi.fn();
     render(<Harness label="generation" onComplete={onComplete} />);
 
-    const source = MockEventSource.instances[0];
+    const source = FakeStream.all[0];
     act(() => {
       source.emit("progress", { stage: "text", percent: 45, message: "Writing..." });
       source.emit("complete", { title: "Done" });
@@ -83,7 +56,7 @@ describe("useEventStream", () => {
   it("collects the text of the chapter and reports a stop", async () => {
     const onStopped = vi.fn();
     render(<Harness label="draft" onStopped={onStopped} />);
-    const source = MockEventSource.instances[0];
+    const source = FakeStream.all[0];
     act(() => {
       source.emit("draft", { text: "The ", append: true });
       source.emit("draft", { text: "tide 🌊", append: true });
@@ -100,7 +73,7 @@ describe("useEventStream", () => {
     const onError = vi.fn();
     render(<Harness label="reroll" onError={onError} />);
 
-    const source = MockEventSource.instances[0];
+    const source = FakeStream.all[0];
     act(() => {
       source.emit("progress", { stage: "image", percent: 92, message: "Rerolling..." });
       source.emit("error", { error: "Reroll failed" });
@@ -118,8 +91,8 @@ describe("useEventStream", () => {
     vi.stubGlobal("fetch", fetchStatus);
     render(<Harness label="transport" onError={onError} onComplete={onComplete} />);
     act(() => {
-      MockEventSource.instances[0].emitNativeError();
-      MockEventSource.instances[0].onerror?.();
+      FakeStream.all[0].loseConnection();
+      FakeStream.all[0].onerror?.();
     });
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith({ title: "Recovered" }));
     expect(onError).not.toHaveBeenCalled();
@@ -131,7 +104,7 @@ describe("useEventStream", () => {
     const onError = vi.fn();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 404 }));
     render(<Harness label="expired" onError={onError} />);
-    act(() => MockEventSource.instances[0].emitNativeError());
+    act(() => FakeStream.all[0].loseConnection());
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("no longer available")));
   });
 
@@ -141,7 +114,7 @@ describe("useEventStream", () => {
     const fetchStatus = vi.fn().mockReturnValue(new Promise((done) => { resolve = done; }));
     vi.stubGlobal("fetch", fetchStatus);
     const { unmount } = render(<Harness label="pending" onComplete={onComplete} />);
-    act(() => MockEventSource.instances[0].emitNativeError());
+    act(() => FakeStream.all[0].loseConnection());
     const signal = fetchStatus.mock.calls[0][1].signal;
     unmount();
     await act(async () => resolve({ status: 200, ok: true, json: async () => ({ status: "complete", chapter: { title: "Late" } }) }));

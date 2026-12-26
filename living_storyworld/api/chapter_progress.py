@@ -1,6 +1,7 @@
 import asyncio
-import threading
 import time
+
+from ..chapter_jobs import StopSignal
 
 FINISHED_STAGES = {"complete", "error", "stopped"}
 
@@ -14,7 +15,7 @@ class ChapterProgress:
         self.latest: dict = {"stage": "init", "percent": 0, "message": "Starting..."}
         self.number: int | None = None
         self.text = ""
-        self.stop = threading.Event()
+        self.stop = StopSignal()
         self.version = 1
         self.finished_at: float | None = None
         self.changed = asyncio.Condition()

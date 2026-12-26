@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { LocalServer, SettingsUpdateRequest } from "../../api/types";
+import type { LocalServer } from "../../api/types";
+import { AddressField, type SaveSettings } from "./fields";
 
 const ENOUGH_CONTEXT = 8192;
 const CONTEXT_SIZES = [4096, 8192, 16384, 32768, 65536, 131072];
@@ -59,7 +59,7 @@ export function LocalServerFields({
   contextTokens,
   server,
   onAddress,
-  onChange,
+  onSave,
   onChecked,
 }: {
   provider: string;
@@ -69,46 +69,11 @@ export function LocalServerFields({
   contextTokens: number;
   /** What the server at this address said about itself, once it has answered. */
   server?: LocalServer;
-  onAddress: (value: string) => void;
-  onChange: (key: keyof SettingsUpdateRequest, value: string | number) => void;
+  onAddress: (address: string) => Promise<unknown>;
+  onSave: SaveSettings;
   /** Called without a server when nothing usable answered. */
   onChecked: (address: string, server?: LocalServer) => void;
 }) {
-  const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState({ target: "", text: "" });
-  const target = `${provider} ${address}`;
-  const latest = useRef(target);
-  latest.current = target;
-  useEffect(
-    () => () => {
-      latest.current = "";
-    },
-    [],
-  );
-
-  const check = async () => {
-    setChecking(true);
-    setResult({ target, text: "" });
-    try {
-      const found = await api.checkLocalModels(provider, address);
-      if (latest.current !== target) return;
-      onChecked(found.base_url, found);
-      onAddress(found.base_url);
-      setResult({
-        target: `${provider} ${found.base_url}`,
-        text: found.models.length
-          ? `Connected to ${found.name} · ${modelCount(found)} available`
-          : `Connected to ${found.name}, but it has no models yet.`,
-      });
-    } catch (e) {
-      if (latest.current !== target) return;
-      onChecked(address);
-      setResult({ target, text: (e as Error).message });
-    } finally {
-      setChecking(false);
-    }
-  };
-
   const models = server?.models ?? [];
   // A server with one model answers to any name.
   const chosen =
@@ -126,70 +91,69 @@ export function LocalServerFields({
       ? CONTEXT_SIZES
       : [...CONTEXT_SIZES, contextTokens].sort((a, b) => a - b);
   return (
-    <div className="local-connection field-stack">
-      <label>
-        Server address
-        <input
-          type="url"
-          value={address}
-          onChange={(e) => onAddress(e.target.value)}
-        />
-        <small>This computer or another one on your network.</small>
-      </label>
-      <button
-        className="button button--ghost"
-        type="button"
-        disabled={checking}
-        onClick={() => void check()}
-      >
-        {checking ? "Checking..." : "Check connection"}
-      </button>
-      {result.text && result.target === target && (
-        <p className="field-note" role="status">
-          {result.text}
-        </p>
-      )}
+    <>
+      <AddressField
+        key={provider}
+        label="Server address"
+        value={address}
+        check={async (wanted) => {
+          try {
+            const found = await api.checkLocalModels(provider, wanted);
+            onChecked(found.base_url, found);
+            return {
+              base_url: found.base_url,
+              message: found.models.length
+                ? `Connected to ${found.name}, ${modelCount(found)}`
+                : `Connected to ${found.name}, but it has no models yet.`,
+            };
+          } catch (error) {
+            onChecked(wanted);
+            throw error;
+          }
+        }}
+        onSave={onAddress}
+      />
       <label>
         Reasoning
         <select
           value={reasoning}
-          onChange={(e) => onChange("local_reasoning_effort", e.target.value)}
-        >
-          <option value="none">Off · faster storytelling</option>
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High · slower</option>
-          <option value="default">Use server default</option>
-        </select>
-        <small>
-          If your server does not support reasoning controls, choose its
-          default.
-        </small>
-      </label>
-      <label>
-        Context size
-        <select
-          value={contextTokens}
-          onChange={(e) =>
-            onChange("local_context_tokens", Number(e.target.value))
+          onChange={(event) =>
+            void onSave({ local_reasoning_effort: event.target.value })
           }
         >
-          <option value={0}>
-            Automatic
-            {chosen && ` · ${tokens(chosen.automatic_tokens)}`}
-          </option>
-          {sizes.map((size) => (
-            <option key={size} value={size}>
-              {tokens(size)}
-            </option>
-          ))}
+          <option value="none">Off</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+          <option value="default">Server default</option>
         </select>
-        {note && (
-          <small className={note.warning ? "field-warning" : undefined}>
-            {note.text}
-          </small>
-        )}
       </label>
-    </div>
+      <div className="field">
+        <label>
+          Context size
+          <select
+            value={contextTokens}
+            onChange={(event) =>
+              void onSave({ local_context_tokens: Number(event.target.value) })
+            }
+          >
+            <option value={0}>
+              Automatic
+              {chosen && `, ${tokens(chosen.automatic_tokens)}`}
+            </option>
+            {sizes.map((size) => (
+              <option key={size} value={size}>
+                {tokens(size)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {note && (
+          <p className={note.warning ? "note note--warning" : "note"}>
+            {note.text}
+          </p>
+        )}
+      </div>
+    </>
   );
 }

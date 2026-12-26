@@ -20,14 +20,11 @@ from fastapi import HTTPException
 from living_storyworld.api import chapters, worlds
 from living_storyworld.api.chapters import (
     ChapterGenerateRequest,
-    ChoiceSelectionRequest,
     get_chapter_content,
-    select_choice,
     start_chapter_generation,
 )
 from living_storyworld.api.dependencies import (
     get_validated_world_slug,
-    get_world_data,
     load_world_async,
 )
 from living_storyworld.api.generate import (
@@ -51,7 +48,6 @@ from living_storyworld.api.worlds import (
     delete_world,
     get_world,
     list_worlds,
-    set_current,
     update_world,
 )
 from living_storyworld.models import Chapter, Choice, WorldConfig, WorldState
@@ -103,26 +99,6 @@ class TestAPIDependencies:
             assert state == sample_world_state
             assert dirs == mock_dirs
             mock_load.assert_called_once_with("test-world")
-
-    @pytest.mark.asyncio
-    async def test_get_world_data_success(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """get_world_data validates and loads world."""
-        worlds_dir = tmp_path / "worlds"
-        worlds_dir.mkdir()
-        (worlds_dir / "test-world").mkdir()
-        mock_dirs = {"base": worlds_dir / "test-world"}
-
-        with patch("living_storyworld.api.dependencies.WORLDS_DIR", worlds_dir), patch(
-            "living_storyworld.api.dependencies.load_world"
-        ) as mock_load:
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-            slug, cfg, state, dirs = await get_world_data("test-world")
-
-            assert slug == "test-world"
-            assert cfg == sample_world_config
-            assert state == sample_world_state
 
 
 # ============================================================================
@@ -312,15 +288,12 @@ class TestWorldsAPI:
 
         with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
             "living_storyworld.api.worlds.load_world"
-        ) as mock_load, patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="test-world"
-        ):
-            mock_load.return_value = (sample_world_config, sample_world_state, {})
+        ) as mock_load:
+            mock_load.return_value = (sample_world_config, sample_world_state, {"base": worlds_dir / "test-world"})
             worlds = await list_worlds()
 
             assert len(worlds) == 1
             assert worlds[0].slug == "test-world"
-            assert worlds[0].is_current is True
 
     @pytest.mark.asyncio
     async def test_the_cover_is_the_latest_illustration(self, tmp_path, sample_world_config):
@@ -334,8 +307,8 @@ class TestWorldsAPI:
             ]
         )
         with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch(
-            "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {})
-        ), patch("living_storyworld.api.worlds.get_current_world", return_value=None):
+            "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {"base": tmp_path / "test-world"})
+        ):
             assert (await list_worlds())[0].cover == "/worlds/test-world/media/scenes/two.png"
 
     @pytest.mark.asyncio
@@ -347,7 +320,7 @@ class TestWorldsAPI:
 
         with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
             "living_storyworld.api.worlds.load_world", side_effect=Exception("Load failed")
-        ), patch("living_storyworld.api.worlds.get_current_world", return_value=None):
+        ):
             worlds = await list_worlds()
             assert worlds == []
 
@@ -367,7 +340,7 @@ class TestWorldsAPI:
             "living_storyworld.api.worlds.init_world", return_value="test-world"
         ) as mock_init, patch(
             "living_storyworld.api.worlds.load_world",
-            return_value=(mock_config, mock_state, {}),
+            return_value=(mock_config, mock_state, {"base": tmp_path}),
         ):
             request = WorldCreateRequest(title="Test World", theme="A test world")
             response = await create_world(request)
@@ -419,32 +392,16 @@ class TestWorldsAPI:
         sample_world_state.chapters = [chapter]
 
         with patch("living_storyworld.api.worlds.load_world") as mock_load, patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="test-world"
-        ), patch("living_storyworld.storage.read_json", return_value=[]):
+            "living_storyworld.storage.read_json", return_value=[]
+        ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
             world_info = ("test-world", world_dir)
             response = await get_world(world_info)
 
             assert response["config"]["slug"] == "test-world"
-            assert response["is_current"] is True
             assert len(response["chapters"]) == 1
             assert len(response["chapters"][0]["choices"]) == 1
-
-    @pytest.mark.asyncio
-    async def test_set_current_world(self, tmp_path):
-        """set_current updates current world."""
-        world_dir = tmp_path / "test-world"
-        world_dir.mkdir()
-
-        with patch(
-            "living_storyworld.api.worlds.set_current_world"
-        ) as mock_set_current:
-            world_info = ("test-world", world_dir)
-            response = await set_current(world_info)
-
-            assert "Current world set to test-world" in response["message"]
-            mock_set_current.assert_called_once_with("test-world")
 
     @pytest.mark.asyncio
     async def test_update_world_config(
@@ -476,14 +433,16 @@ class TestWorldsAPI:
         world_dir.mkdir()
         (world_dir / "test.txt").write_text("test")
 
-        with patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="other-world"
-        ):
+        current_file = tmp_path / "current.txt"
+        current_file.write_text("other-world")
+
+        with patch("living_storyworld.storage.CURRENT_FILE", current_file):
             world_info = ("test-world", world_dir)
             response = await delete_world(world_info)
 
             assert "deleted" in response["message"]
             assert not world_dir.exists()
+            assert current_file.read_text() == "other-world"
 
     @pytest.mark.asyncio
     async def test_delete_current_world(self, tmp_path):
@@ -492,9 +451,7 @@ class TestWorldsAPI:
         world_dir.mkdir()
         current_file = tmp_path / "current.txt"
 
-        with patch(
-            "living_storyworld.api.worlds.get_current_world", return_value="test-world"
-        ), patch("living_storyworld.storage.CURRENT_FILE", current_file):
+        with patch("living_storyworld.storage.CURRENT_FILE", current_file):
             current_file.write_text("test-world")
 
             world_info = ("test-world", world_dir)
@@ -589,102 +546,6 @@ class TestChaptersAPI:
             with pytest.raises(HTTPException) as exc:
                 await get_chapter_content("test-world", 999)
             assert exc.value.status_code == 404
-
-    @pytest.mark.asyncio
-    async def test_select_choice_success(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """select_choice records user's choice selection."""
-        world_dir = tmp_path / "test-world"
-        world_dir.mkdir()
-        mock_dirs = {"base": world_dir}
-
-        # Create chapter with choices
-        choice = Choice(id="c1", text="Go left", description="Turn left")
-        chapter = Chapter(
-            number=1,
-            title="Test",
-            filename="chapter-0001.md",
-            summary="A test",
-            scene_prompt="A scene",
-            characters_in_scene=[],
-            choices=[choice],
-        )
-        sample_world_state.chapters = [chapter]
-
-        with patch("living_storyworld.api.chapters.load_world") as mock_load, patch(
-            "living_storyworld.api.chapters.save_world"
-        ) as mock_save:
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-
-            request = ChoiceSelectionRequest(choice_id="c1")
-            response = await select_choice("test-world", 1, request)
-
-            assert response["success"] is True
-            assert response["choice"]["id"] == "c1"
-            mock_save.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_select_choice_auto(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """select_choice handles auto selection."""
-        world_dir = tmp_path / "test-world"
-        world_dir.mkdir()
-        mock_dirs = {"base": world_dir}
-
-        # Create chapter with choices
-        choice = Choice(id="c1", text="Go left", description="Turn left")
-        chapter = Chapter(
-            number=1,
-            title="Test",
-            filename="chapter-0001.md",
-            summary="A test",
-            scene_prompt="A scene",
-            characters_in_scene=[],
-            choices=[choice],
-        )
-        sample_world_state.chapters = [chapter]
-
-        with patch("living_storyworld.api.chapters.load_world") as mock_load, patch(
-            "living_storyworld.world.save_world"
-        ):
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-
-            request = ChoiceSelectionRequest(choice_id="auto")
-            response = await select_choice("test-world", 1, request)
-
-            assert response["success"] is True
-            assert response["choice"]["id"] == "c1"
-
-    @pytest.mark.asyncio
-    async def test_select_choice_invalid_id(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """select_choice raises 400 for invalid choice ID."""
-        world_dir = tmp_path / "test-world"
-        mock_dirs = {"base": world_dir}
-
-        choice = Choice(id="c1", text="Go left", description="Turn left")
-        chapter = Chapter(
-            number=1,
-            title="Test",
-            filename="chapter-0001.md",
-            summary="A test",
-            scene_prompt="A scene",
-            characters_in_scene=[],
-            choices=[choice],
-        )
-        sample_world_state.chapters = [chapter]
-
-        with patch("living_storyworld.api.chapters.load_world") as mock_load:
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-
-            request = ChoiceSelectionRequest(choice_id="invalid")
-            with pytest.raises(HTTPException) as exc:
-                await select_choice("test-world", 1, request)
-            assert exc.value.status_code == 400
-            assert "Invalid choice ID" in exc.value.detail
 
 
 # ============================================================================

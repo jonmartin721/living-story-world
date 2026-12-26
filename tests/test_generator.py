@@ -20,7 +20,7 @@ from living_storyworld.generator import (
     write_chapter,
 )
 from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft, WorldConfig, WorldState
-from living_storyworld.prompts import PLANNER, chapter_messages, notes_messages, notes_schema
+from living_storyworld.prompts import PLANNER, Revision, chapter_messages, notes_messages, notes_schema
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 
@@ -116,13 +116,13 @@ class TestChapterPrompt:
         assert "This is the first chapter" not in user
         assert "Write chapter 2" in user and "Continue from the moment" in user
 
-    def test_new_people_get_different_initials_in_each_world_and_chapter(self):
-        def initials(slug, chapter):
+    def test_new_people_get_different_names_in_each_world_and_chapter(self):
+        def names(slug, chapter):
             user = prompt(world(slug=slug), WorldState(next_chapter=chapter))[1]
-            return re.search(r"The first starts with (\w), the next ones with ([\w, ]+)\.", user).groups()
+            return tuple(re.findall(r"(\w) \((\d) letters\)", user))
 
-        assert initials("harbor", 1) == initials("harbor", 1)
-        assert len({initials("harbor", 1), initials("harbor", 2), initials("orchard", 1)}) == 3
+        assert len(names("harbor", 1)) == 5 and names("harbor", 1) == names("harbor", 1)
+        assert len({names("harbor", 1), names("harbor", 2), names("orchard", 1)}) == 3
 
     def test_the_readers_choice_leads_the_chapter(self):
         choices = [Choice(id="a", text="Open the gate", description="The water waits."), Choice(id="b", text="Turn back")]
@@ -132,7 +132,15 @@ class TestChapterPrompt:
         user = prompt(world(enable_choices=True), state)[1]
         assert "Open the gate\nThe water waits." in user
         assert "Turn back" not in user
-        assert "leave the decision open" in user
+        assert "The reader decides what comes next" in user
+
+
+    def test_the_readers_own_words_replace_the_choice(self):
+        choices = [Choice(id="a", text="Open the gate")]
+        latest = Chapter(number=1, title="One", filename="1.md", choices=choices, own_choice="The bridge falls down.")
+        user = prompt(world(enable_choices=True), WorldState(chapters=[latest], next_chapter=2))[1]
+        assert "The bridge falls down.\nThis happens in this chapter." in user
+        assert "Open the gate" not in user
 
 
 class TestWriteChapter:
@@ -155,6 +163,15 @@ class TestWriteChapter:
         planning["on_text"]("Wants: to light")
         assert seen == [""]
         assert "## Plan for this chapter\nWants: to light the lantern." in writing["messages"][1]["content"]
+
+    def test_a_change_revises_the_chapter_instead_of_planning_a_new_one(self, model):
+        model.replies = ["# The Lantern\n\nBryn climbed the pier in the rain."]
+        current = "# The Lantern\n\nBryn climbed the pier."
+        write_chapter(Path("unused"), world(), WorldState(), revision=Revision(current, "Make it rain."))
+        assert not model.planning
+        user = model.requests[0]["messages"][1]["content"]
+        assert f"## Chapter 1 as it is now\n{current}\n\n## The change the reader asks for\nMake it rain." in user
+        assert "Keep the length about the same" in user and "1,000 words" not in user
 
     def test_a_long_plan_does_not_crowd_out_the_story(self, model):
         model.plan = "Wants: " + "a lantern " * 1000

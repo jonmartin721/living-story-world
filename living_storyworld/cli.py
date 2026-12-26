@@ -70,7 +70,7 @@ def cmd_chapter(args: argparse.Namespace) -> None:
     cfg, state, dirs = load_world(slug)
 
     previous = state.chapters[-1] if state.chapters else None
-    if cfg.enable_choices and previous and previous.choices and not previous.selected_choice_id:
+    if cfg.enable_choices and previous and previous.choices and not previous.chosen:
         choice = random.choice(previous.choices)
         previous.selected_choice_id = choice.id
         print(f"[yellow]No choice was made for chapter {previous.number}.[/] Continuing with: {choice.text}")

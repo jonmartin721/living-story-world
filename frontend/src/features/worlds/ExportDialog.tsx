@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
-import { Dialog } from "../../components/Dialog";
 import type { WorldDetail } from "../../api/types";
-
-const formats = [
-  ["epub", "EPUB for e-readers"],
-  ["html", "Web page"],
-];
+import { Dialog } from "../../components/Dialog";
+import { Segments } from "../../components/Segments";
+import { smallPicture } from "../../shared/pictures";
 
 export function ExportDialog({
   world,
@@ -31,47 +28,56 @@ export function ExportDialog({
   }, [slug]);
 
   return (
-    <Dialog title="Export" onClose={onClose}>
-      <div className="export">
+    <Dialog title="Export" className="export" onClose={onClose}>
+      <div className="export__content">
         <img
           className="export__cover"
           src={`${address}/cover?${options}version=${version}`}
           alt={`Cover of ${title}`}
         />
-        <div className="field-stack">
-          <fieldset className="export__formats">
-            <legend>Format</legend>
-            {formats.map(([value, name]) => (
-              <label key={value}>
-                <input
-                  type="radio"
-                  name="export-format"
-                  checked={format === value}
-                  onChange={() => setFormat(value)}
-                />
-                {name}
-              </label>
-            ))}
-          </fieldset>
+        <div className="form">
+          <h3>Format</h3>
+          <Segments
+            label="Format"
+            className="segments segments--fill"
+            options={[
+              { value: "epub", label: "EPUB for e-readers" },
+              { value: "html", label: "Web page" },
+            ]}
+            value={format}
+            onChange={setFormat}
+          />
           {illustrated.length > 1 && (
-            <label>
-              Cover picture
-              <select
-                value={illustrated.indexOf(cover)}
-                onChange={(event) => setCover(illustrated[+event.target.value])}
-              >
-                {illustrated.map((chapter, index) => (
-                  <option key={chapter.number} value={index}>
-                    {chapter.title}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <>
+              <h3>Cover picture</h3>
+              <Segments
+                label="Cover picture"
+                className="covers"
+                options={illustrated.map((chapter) => ({
+                  value: String(chapter.number),
+                  label: chapter.title,
+                  show: (
+                    <img
+                      src={smallPicture(chapter.scene!)}
+                      alt=""
+                      title={chapter.title}
+                    />
+                  ),
+                }))}
+                value={String(cover.number)}
+                onChange={(number) =>
+                  setCover(
+                    illustrated.find((item) => item.number === +number)!,
+                  )
+                }
+              />
+            </>
           )}
           {!!Object.keys(world.state.characters).length && (
-            <label className="checkbox-row">
+            <label className="switch">
               <input
                 type="checkbox"
+                role="switch"
                 checked={characters}
                 onChange={(event) => setCharacters(event.target.checked)}
               />
@@ -79,12 +85,12 @@ export function ExportDialog({
             </label>
           )}
           {error ? (
-            <p className="inline-error" role="alert">
+            <p className="note note--warning" role="alert">
               {error}
             </p>
           ) : (
             <a
-              className="button"
+              className="cta form__start"
               href={`${address}/${format}?${options}characters=${characters}`}
               download
             >

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import tempfile
 import threading
@@ -13,16 +14,23 @@ from .config import SCENE_FRAMING, STYLE_PACKS
 from .exceptions import GenerationStopped, handle_api_error
 from .memory import people_in, with_looks
 from .models import Character, WorldState
+from .pictures import delete_small_copies, trim_paper
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
 from .settings import get_api_key_for_provider, load_user_settings
-from .storage import write_json
+from .storage import delete_file, write_json
 
 logger = logging.getLogger(__name__)
 
 # FLUX.2 klein takes no more pictures than this.
 MAX_REFERENCES = 4
+
+BELOW_THE_WAIST = re.compile(
+    r"\b(trousers|pants|jeans|slacks|leggings|tights|breeches|shorts|skirt|kilt|socks|stockings"
+    r"|boots?|shoes?|sandals|sneakers|trainers|slippers|heels)\b(?!-)",
+    re.IGNORECASE,
+)
 
 
 def _provider(settings) -> ImageProvider:
@@ -70,12 +78,29 @@ def _portrait_path(base_dir: Path, name: str) -> Path:
     return base_dir / "media" / "portraits" / name
 
 
+def _looks_above_the_waist(looks: str) -> str:
+    """Leave out trousers and shoes, which make a model draw all of a person and not only their face."""
+    # Every other piece is what joins the ones around it.
+    first, *rest = re.split(r"(,\s*(?:and\s+)?|\s+and\s+)", looks)
+    kept, cut = "", False
+    for joint, part in [("", first), *zip(rest[::2], rest[1::2])]:
+        above = part
+        while BELOW_THE_WAIST.search(above):
+            before = re.match(r"(.*)\s(?:wearing|in|with|over|under|tucked into)\s", above)
+            above = before[1] if before else ""
+        if above:
+            kept += (", " if cut and kept else joint if kept else "") + above
+            cut = False
+        cut = cut or above != part
+    return kept or looks
+
+
 def draw_portrait(
     base_dir: Path, image_model: str, style_pack: str, person: Character, stop: Optional[threading.Event] = None
 ) -> None:
     """Draw a person from their looks and make it their portrait."""
     style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
-    looks = (person.looks or "").strip().rstrip(".")
+    looks = _looks_above_the_waist((person.looks or "").strip().rstrip("."))
     prompt = (
         f"{style} Close-up portrait, head and shoulders filling the frame. {looks}, facing the viewer. "
         "Plain light background."
@@ -83,17 +108,22 @@ def draw_portrait(
     # Not after their id: in older worlds that can be anything the model wrote.
     name = f"{uuid.uuid4().hex}.png"
     _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", stop=stop)
-    person.portrait = name
+    person.previous_portrait, person.portrait = person.portrait, name
 
 
 def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
-    used = {person.portrait for person in state.characters.values()}
+    # Someone may look different in another version of a chapter, or only be in that one.
+    versions = [version for chapter in state.chapters for version in chapter.other_versions]
+    used = {
+        name
+        for world in (state, *(WorldState.from_dict(version.after) for version in versions))
+        for person in world.characters.values()
+        for name in (person.portrait, person.previous_portrait)
+    }
     for path in (base_dir / "media" / "portraits").glob("*.png"):
         if path.name not in used:
-            try:
-                path.unlink()
-            except OSError:
-                logger.debug("%s is in use, so it stays until the next time", path.name)
+            delete_small_copies(base_dir, path.stem)
+            delete_file(path)
 
 
 def illustrate(
@@ -140,6 +170,10 @@ def illustrate(
         [_portrait_path(base_dir, person.portrait or "") for person in pictured],
         stop,
     )
+    try:
+        trim_paper(out)
+    except (OSError, ValueError, SyntaxError) as exc:
+        logger.warning("Kept the edges of %s: %s", out.name, exc)
     _append_media_index(
         base_dir,
         {

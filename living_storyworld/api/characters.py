@@ -39,8 +39,9 @@ async def create_portrait(
             raise HTTPException(status_code=404, detail="Character not found")
         settings = load_user_settings()
         if settings.image_provider == "none":
-            raise HTTPException(status_code=400, detail="Choose an illustration service in Settings first.")
-        person.looks = (request.looks or "").strip() or person.looks
+            raise HTTPException(status_code=400, detail="Choose a service for pictures in Settings first.")
+        before = person.looks
+        person.looks = (request.looks or "").strip() or before
         if not person.looks:
             raise HTTPException(status_code=400, detail="Describe what they look like first.")
         in_thread = partial(asyncio.get_running_loop().run_in_executor, executor)
@@ -48,6 +49,25 @@ async def create_portrait(
             await in_thread(draw_portrait, dirs["base"], resolve_image_model(cfg, settings), cfg.style_pack, person)
         except LivingStoryworldError as exc:
             raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
+        person.previous_looks = before if person.previous_portrait else None
         await in_thread(save_world, slug, cfg, state, dirs)
         await in_thread(delete_unused_portraits, dirs["base"], state)
+        return person.to_dict()
+
+
+@router.put("/{character_id:path}/portrait/previous")
+async def use_previous_portrait(
+    character_id: str, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+) -> dict:
+    """Swap a portrait with the one before it."""
+    slug, _ = world_info
+    with world_operation(slug):
+        cfg, state, dirs = await load_world_async(slug)
+        person = state.characters.get(character_id)
+        if person is None or not person.previous_portrait:
+            raise HTTPException(status_code=404, detail="There is no earlier portrait.")
+        person.portrait, person.previous_portrait = person.previous_portrait, person.portrait
+        if person.previous_looks:
+            person.looks, person.previous_looks = person.previous_looks, person.looks
+        save_world(slug, cfg, state, dirs)
         return person.to_dict()

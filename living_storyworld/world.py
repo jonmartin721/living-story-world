@@ -6,10 +6,10 @@ from typing import Optional
 from .models import WorldConfig, WorldState
 from .settings import load_user_settings
 from .storage import (
-    ensure_world_dirs,
     read_json,
     set_current_world,
     slugify,
+    world_dirs,
     write_json,
 )
 
@@ -31,7 +31,7 @@ def init_world(
     settings = load_user_settings()
 
     slug = slug or slugify(title)
-    dirs = ensure_world_dirs(slug, create_new=True)
+    dirs = world_dirs(slug, create_new=True)
     cfg = WorldConfig(
         title=title,
         slug=slug,
@@ -71,7 +71,7 @@ def load_world(slug: str) -> tuple[WorldConfig, WorldState, dict]:
     Raises:
         RuntimeError: If world data is missing or corrupted
     """
-    dirs = ensure_world_dirs(slug)
+    dirs = world_dirs(slug)
 
     # Load and validate config
     cfg_data = read_json(dirs["base"] / "config.json")
@@ -102,7 +102,7 @@ def save_world(
     slug: str, cfg: WorldConfig, state: WorldState, dirs: Optional[dict] = None
 ) -> None:
     if dirs is None:
-        dirs = ensure_world_dirs(slug)
+        dirs = world_dirs(slug)
     write_json(dirs["base"] / "config.json", cfg.to_dict())
     write_json(dirs["base"] / "world.json", state.to_dict())
 

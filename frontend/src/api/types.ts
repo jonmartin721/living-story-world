@@ -4,6 +4,13 @@ export type Choice = {
   description?: string | null;
 };
 
+/** ground, raised, edge, ink, soft, glow and the text color on glow. */
+export type Palette = {
+  dark: string[];
+  light: string[];
+  prefers: "dark" | "light";
+};
+
 export type ChapterSummary = {
   number: number;
   title: string;
@@ -14,12 +21,16 @@ export type ChapterSummary = {
   characters_in_scene: string[];
   choices: Choice[];
   selected_choice_id?: string | null;
-  choice_reasoning?: string | null;
+  /** What the reader wrote instead of picking a choice. */
+  own_choice?: string | null;
+  version?: number;
+  version_count?: number;
+  has_previous_scene?: boolean;
+  words?: number;
   generated_at?: string | null;
   text_model_used?: string | null;
   image_model_used?: string | null;
   scene?: string | null;
-  ai_summary?: string | null;
 };
 
 export type WorldSummary = {
@@ -32,10 +43,14 @@ export type WorldSummary = {
   maturity_level: string;
   preset: string;
   enable_choices: boolean;
-  tick: number;
   chapter_count: number;
-  is_current: boolean;
   cover?: string | null;
+  colors: Palette;
+  last_read?: string | null;
+  /** The chapter to go on with, and the minutes left in it. */
+  resume?: { chapter: number; title: string; minutes: number } | null;
+  new_chapter: boolean;
+  writing: boolean;
   memory?: string | null;
   authors_note?: string | null;
   world_instructions?: string | null;
@@ -64,13 +79,13 @@ export type Character = {
   description?: string | null;
   looks?: string | null;
   portrait?: string | null;
+  previous_portrait?: string | null;
   status?: string | null;
 };
 
 export type WorldDetail = {
   config: WorldConfig;
   state: {
-    tick: number;
     next_chapter: number;
     characters: Record<string, Character>;
     locations: Record<
@@ -79,7 +94,9 @@ export type WorldDetail = {
     >;
   };
   chapters: ChapterSummary[];
-  is_current: boolean;
+  colors: Palette;
+  /** The chapter to go on with, and how much of it is read, from 0 to 1. */
+  reading: { chapter: number; place: number } | null;
 };
 
 export type WorldInput = {
@@ -120,6 +137,7 @@ export type SettingsResponse = {
   default_image_model: string;
   reader_font_family: string;
   reader_font_size: string;
+  reader_colors: string;
 };
 
 export type SettingsUpdateRequest = {
@@ -146,6 +164,7 @@ export type SettingsUpdateRequest = {
   default_image_model?: string;
   reader_font_family?: string;
   reader_font_size?: string;
+  reader_colors?: string;
 };
 
 export type ProviderOption = {
@@ -203,9 +222,20 @@ export type RandomWorldResponse = {
   is_sample?: boolean;
 };
 
-export type GenerationRequest = {
+export type ChapterOptions = {
   no_images: boolean;
   chapter_length: "short" | "medium" | "long";
+};
+
+export type SearchHit = {
+  kind: "world" | "chapter" | "person" | "place" | "text";
+  slug: string;
+  world: string;
+  name: string;
+  /** For a person, the first one they are in. */
+  chapter?: number | null;
+  picture?: string | null;
+  passage?: string | null;
 };
 
 export type JobProgress = {
@@ -214,7 +244,6 @@ export type JobProgress = {
     | "text"
     | "post-processing"
     | "image"
-    | "saving"
     | "complete"
     | "error";
   percent: number;

@@ -48,17 +48,17 @@ STYLE_PACKS: Dict[str, str] = {
         "Cinematic film still, natural skin, shallow depth of field, moody practical lights, fine film grain."
     ),
     "pixel-rpg": (
-        "Low-resolution 16-bit pixel art, big square pixels, limited color palette, dithered shading."
+        "Retro pixel art, every shape built from big square pixels with jagged stair-step edges, 16-bit console "
+        "game, 32 colors, dithering."
     ),
-    "lowpoly-iso": "Low-poly 3D model, simple geometric shapes with flat facets, soft shadows.",
+    "lowpoly-iso": "Low-poly 3D render made of flat shaded triangles, clean colors, soft shadows.",
 }
 
 # The camera for scenes in these styles. Portraits always look straight at the person.
 SCENE_FRAMING: Dict[str, str] = {
     "comic-book": "Dramatic low angle.",
     "cinematic": "Wide shot.",
-    "pixel-rpg": "Tiny blocky figures seen from above at an angle.",
-    "lowpoly-iso": "Isometric diorama with small toy-like figures, seen from above.",
+    "lowpoly-iso": "Isometric view from above at 45 degrees, a small floating diorama.",
 }
 
 

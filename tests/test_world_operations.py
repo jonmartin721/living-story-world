@@ -18,7 +18,7 @@ async def test_world_reservation_blocks_all_competing_writers(stored_world):
         requests = [
             chapters.start_chapter_generation(cfg.slug, chapters.ChapterGenerateRequest()),
             chapters.reroll_chapter(cfg.slug, 1),
-            chapters.select_choice(cfg.slug, 1, chapters.ChoiceSelectionRequest(choice_id="x")),
+            chapters.choose_version(1, chapters.VersionRequest(version=1), (cfg.slug, base)),
             chapters.delete_chapter(cfg.slug, 1),
             worlds.update_world(worlds.WorldUpdateRequest(title="Changed"), (cfg.slug, base)),
             worlds.delete_world((cfg.slug, base)),

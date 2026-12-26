@@ -47,7 +47,7 @@ async def _run_reroll(cfg, state, base, *, target=None, failing_save=False):
     ):
         await run_chapter_job(
             cfg.slug,
-            chapters.ChapterGenerateRequest(no_images=True),
+            chapters.ChapterRewriteRequest(no_images=True) if target else ChapterGenerateRequest(no_images=True),
             queue,
             "test",
             None,
@@ -70,7 +70,6 @@ async def test_reroll_restores_context_and_persists_matching_content(stored_worl
         summary="Must not leak",
         ai_summary="Stale summary",
         selected_choice_id="old",
-        choice_reasoning="Stale reasoning",
         entity_context={"characters": {}, "locations": {}, "items": {}, "tick": 1},
     )
     state.chapters = [first, old]
@@ -169,7 +168,7 @@ async def test_failed_illustration_keeps_the_chapter_and_says_why(stored_world, 
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
     final = _drain_queue(queue)[-1]
     assert final["stage"] == "complete"
-    assert final["chapter"]["warning"] == f"The chapter is saved, but its illustration failed. {reason}"
+    assert final["chapter"]["warning"] == f"Chapter 1 is saved, but its picture failed. {reason}"
     saved = load_world(cfg.slug)[1].chapters
     assert [chapter.title for chapter in saved] == ["New"]
     assert (base / "chapters" / saved[0].filename).read_text(encoding="utf-8") == "# New\nNew story"
@@ -224,7 +223,7 @@ async def test_a_chapter_is_saved_when_its_notes_are_not_complete(stored_world, 
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "job", None)
     final = _drain_queue(queue)[-1]
-    assert final["chapter"]["warning"] == f"The chapter is saved, but {warning}"
+    assert final["chapter"]["warning"] == f"Chapter 1 is saved, but {warning}"
     assert load_world(cfg.slug)[1].chapters[-1].title == "New"
 
 
@@ -320,7 +319,7 @@ async def test_progress_follows_the_words_written(stored_world):
     cfg, _, _ = stored_world
     queue = asyncio.Queue()
 
-    def write(base_dir, cfg, state, *, chapter_length, on_text):
+    def write(base_dir, cfg, state, *, chapter_length, revision, on_text):
         time.sleep(0.25)
         for text in ("", "word " * 250, "word " * 600):
             on_text(text)
@@ -373,7 +372,7 @@ async def _run_job(queue: asyncio.Queue, base_dir: Path, state: WorldState, chap
     ):
         await run_chapter_job(
             "harbor",
-            ChapterGenerateRequest(no_images=True),
+            chapters.ChapterRewriteRequest(no_images=True) if chapter_num else ChapterGenerateRequest(no_images=True),
             queue,
             "job-1",
             None,
@@ -405,7 +404,6 @@ def test_reroll_publishes_new_revision_and_preserves_previous_text(tmp_path):
                 summary="Old summary",
                 scene_prompt="Old scene",
                 selected_choice_id="c1",
-                choice_reasoning="Because",
                 image_model_used="flux-dev",
             )
         ],
@@ -421,7 +419,6 @@ def test_reroll_publishes_new_revision_and_preserves_previous_text(tmp_path):
     assert not (chapters_dir / "chapter-0002.md").exists()
     assert complete["chapter"]["scene"] == "/worlds/harbor/media/scenes/scene-0001-old.png"
     assert complete["chapter"]["selected_choice_id"] is None
-    assert complete["chapter"]["choice_reasoning"] is None
 
 
 def test_create_and_reroll_emit_same_chapter_shape(tmp_path):
@@ -488,7 +485,7 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
         patch("living_storyworld.image.get_image_provider", return_value=provider),
         patch("living_storyworld.chapter_jobs.illustrate", wraps=illustrate),
     ):
-        await run_chapter_job(cfg.slug, ChapterGenerateRequest(), queue, "image-job", None, chapter_num=1)
+        await run_chapter_job(cfg.slug, chapters.ChapterRewriteRequest(), queue, "image-job", None, chapter_num=1)
     final = _drain_queue(queue)[-1]
     saved = load_world(cfg.slug)[1].chapters[0]
     scene = find_chapter_scene_path(base, cfg.slug, saved)

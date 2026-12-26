@@ -8,6 +8,8 @@ export default defineConfig({
     outDir: "../living_storyworld/web",
     emptyOutDir: true,
     assetsDir: "assets",
+    // The app only loads fonts and scripts from its own address.
+    assetsInlineLimit: 0,
   },
   test: {
     environment: "jsdom",

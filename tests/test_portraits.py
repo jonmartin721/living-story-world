@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import threading
 from unittest.mock import MagicMock, patch
 from urllib.parse import quote
 
@@ -10,13 +9,13 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from living_storyworld.api.chapters import ChapterGenerateRequest
-from living_storyworld.chapter_jobs import run_chapter_job
+from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
+from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
 from living_storyworld.config import SCENE_FRAMING, STYLE_PACKS
 from living_storyworld.exceptions import LivingStoryworldError, describe_error
 from living_storyworld.generator import GeneratedChapterDraft
 from living_storyworld.image import MAX_REFERENCES, delete_unused_portraits, draw_portrait, illustrate
-from living_storyworld.models import Chapter, ChapterNotes, Character, WorldState
+from living_storyworld.models import Chapter, ChapterNotes, ChapterVersion, Character, WorldState
 from living_storyworld.providers.image import ImageGenerationResult
 from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider
 from living_storyworld.settings import UserSettings
@@ -119,15 +118,47 @@ class TestIllustrate:
         assert not service.requests[-1]["references"] and "image 1" not in service.requests[-1]["prompt"]
 
 
-def test_only_portraits_in_use_stay_on_disk(tmp_path, service):
+@pytest.mark.parametrize(
+    "looks, drawn",
+    [
+        (
+            "a boy of thirteen with light brown hair, wearing a faded blue shirt, dark trousers, and canvas shoes",
+            "a boy of thirteen with light brown hair, wearing a faded blue shirt",
+        ),
+        (
+            "a tall man with a lined face, and worn brown work trousers and a dark green jacket",
+            "a tall man with a lined face, a dark green jacket",
+        ),
+        ("a man in his forties in dark trousers", "a man in his forties"),
+        ("a woman with a scar, dark trousers with a pen in the pocket", "a woman with a scar"),
+        ("Boots, skirt", "Boots, skirt"),
+        ("salt and pepper beard, and a wool cap", "salt and pepper beard, and a wool cap"),
+        ("boot-black hair, a long blue coat over muddy boots", "boot-black hair, a long blue coat"),
+        ("a red scarf, a white shirt tucked into a skirt and a straw hat", "a red scarf, a white shirt, a straw hat"),
+        ("brown boots and a red scarf", "a red scarf"),
+    ],
+)
+def test_portraits_leave_out_clothes_below_the_waist(tmp_path, service, looks, drawn):
+    bryn = Character(id="bryn", name="Bryn", looks=looks)
+    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    assert f"filling the frame. {drawn}, facing the viewer." in service.requests[0]["prompt"]
+    assert bryn.looks == looks
+
+
+def test_only_the_last_two_portraits_stay_on_disk(tmp_path, service):
     state = WorldState(characters=people("Bryn"))
     bryn = state.characters["bryn"]
-    draw_portrait(tmp_path, "workflow", "gouache", bryn)
-    first = bryn.portrait
-    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    small = tmp_path / "media/small"
+    small.mkdir(parents=True)
+    drawn = []
+    for _ in range(3):
+        draw_portrait(tmp_path, "workflow", "gouache", bryn)
+        drawn.append(bryn.portrait)
+        (small / bryn.portrait.replace(".png", ".jpg")).write_bytes(b"small")
     delete_unused_portraits(tmp_path, state)
-    assert first != bryn.portrait
-    assert [path.name for path in (tmp_path / "media/portraits").iterdir()] == [bryn.portrait]
+    assert [bryn.previous_portrait, bryn.portrait] == drawn[1:]
+    assert {path.name for path in (tmp_path / "media/portraits").iterdir()} == set(drawn[1:])
+    assert {path.stem for path in small.iterdir()} == {name.removesuffix(".png") for name in drawn[1:]}
 
 
 class TestChapters:
@@ -138,7 +169,8 @@ class TestChapters:
             patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
             patch("living_storyworld.chapter_jobs.take_notes", return_value=notes),
         ):
-            await run_chapter_job(slug, ChapterGenerateRequest(), queue, "job", None, stop=stop, **options)
+            request = ChapterRewriteRequest() if options else ChapterGenerateRequest()
+            await run_chapter_job(slug, request, queue, "job", None, stop=stop, **options)
         return [queue.get_nowait() for _ in range(queue.qsize())]
 
     @staticmethod
@@ -157,7 +189,7 @@ class TestChapters:
     @pytest.mark.asyncio
     async def test_a_stop_keeps_the_portraits_already_drawn(self, stored_world, service):
         cfg, _, _ = stored_world
-        stop, draw = threading.Event(), service.generate.side_effect
+        stop, draw = StopSignal(), service.generate.side_effect
 
         def stop_at_the_second(**request):
             if service.requests:
@@ -193,11 +225,11 @@ class TestChapters:
         assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", bryn.portrait)
         assert characters["olin"].looks == "a person with a Olin badge"
         assert sorted(path.name for path in (base / "media/portraits").iterdir()) == sorted(
-            person.portrait for person in characters.values()
+            [bryn.previous_portrait, *(person.portrait for person in characters.values())]
         )
 
     @pytest.mark.asyncio
-    async def test_rewriting_and_deleting_keep_current_portraits_only(self, stored_world, service, monkeypatch):
+    async def test_portraits_stay_for_the_people_of_every_version(self, stored_world, service, monkeypatch):
         cfg, _, base = stored_world
         monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
         await self.write(cfg.slug, self.notes("Bryn"))
@@ -208,15 +240,29 @@ class TestChapters:
         def on_disk():
             return sorted(path.name for path in (base / "media/portraits").iterdir())
 
+        olin = load_world(cfg.slug)[1].characters["olin"].portrait
         await self.write(cfg.slug, self.notes("Bryn", "Tove"), chapter_num=2)
         characters = load_world(cfg.slug)[1].characters
         assert set(characters) == {"bryn", "tove"}
         assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", redrawn["portrait"])
-        assert on_disk() == sorted(person.portrait for person in characters.values())
+        assert on_disk() == sorted([olin, redrawn["previous_portrait"], *(person.portrait for person in characters.values())])
 
         assert client.delete(f"/api/worlds/{cfg.slug}/chapters/2").status_code == 200
         assert load_world(cfg.slug)[1].characters["bryn"].portrait == redrawn["portrait"]
-        assert on_disk() == [redrawn["portrait"]]
+        assert on_disk() == sorted([redrawn["previous_portrait"], redrawn["portrait"]])
+
+
+def test_portraits_that_only_another_version_shows_stay_on_disk(tmp_path):
+    folder = tmp_path / "media/portraits"
+    folder.mkdir(parents=True)
+    for name in ("first.png", "third.png", "nobody.png"):
+        (folder / name).write_bytes(b"image")
+    chapter = Chapter(number=1, title="One", filename="3.md", version=3)
+    for number, everyone in ((1, people("Bryn", portrait="first.png")), (2, {})):
+        old = Chapter(number=1, title="One", filename=f"{number}.md", version=number)
+        chapter.other_versions.append(ChapterVersion(old, WorldState(characters=everyone).entities()))
+    delete_unused_portraits(tmp_path, WorldState(characters=people("Bryn", portrait="third.png"), chapters=[chapter]))
+    assert sorted(path.name for path in folder.iterdir()) == ["first.png", "third.png"]
 
 
 class TestPortraitApi:
@@ -237,11 +283,28 @@ class TestPortraitApi:
         assert "a short person" in service.requests[-1]["prompt"]
         assert load_world("harbor")[1].characters["bryn"].portrait == second["portrait"]
 
+    def test_the_reader_can_go_back_to_the_portrait_before(self, draw, service):
+        first, second = draw("bryn").json()["portrait"], draw("bryn").json()["portrait"]
+        previous = "/api/worlds/harbor/characters/bryn/portrait/previous"
+        assert TestClient(app).put(previous).json()["portrait"] == first
+        assert TestClient(app).put(previous).json()["portrait"] == second
+        assert TestClient(app).put(previous.replace("bryn", "tove")).status_code == 404
+
+    def test_the_looks_go_back_with_the_portrait(self, draw, service):
+        draw("bryn")
+        draw("bryn", looks="a short person")
+        previous = "/api/worlds/harbor/characters/bryn/portrait/previous"
+        for looks in ("a tall person with a Bryn badge", "a short person"):
+            assert TestClient(app).put(previous).json()["looks"] == looks
+        # A portrait redrawn from the same looks
+        draw("bryn")
+        assert TestClient(app).put(previous).json()["looks"] == "a short person"
+
     def test_says_what_is_missing(self, draw, service):
         assert draw("nobody").status_code == 404
         assert draw("tove").json()["detail"] == "Describe what they look like first."
         service.settings.image_provider = "none"
-        assert "illustration service" in draw("bryn").json()["detail"]
+        assert "service for pictures" in draw("bryn").json()["detail"]
 
     @pytest.mark.parametrize("person", ["npc:mara", "../../mara", "mara/vell", "mara#1", 'the "mara"?'])
     def test_ids_from_older_worlds_can_be_anything(self, draw, service, stored_world, person):

@@ -1,38 +1,39 @@
 import { useEffect, useState } from "react";
-import { Dialog } from "../components/Dialog";
+import { Confirmation } from "../components/Dialog";
+import { holdPage } from "./useRoute";
 
+/** Asks before a form with changes is left. */
 export function useUnsavedChanges(dirty: boolean, onClose: () => void) {
-  const [confirming, setConfirming] = useState(false);
+  const [leave, setLeave] = useState<(() => void) | null>(null);
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
+    holdPage((run) => setLeave(() => run));
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    return () => {
+      holdPage(null);
+      window.removeEventListener("beforeunload", warn);
+    };
   }, [dirty]);
-  const close = () => (dirty ? setConfirming(true) : onClose());
-  const confirmation = confirming && (
-    <Dialog title="Leave without saving?" onClose={() => setConfirming(false)}>
-      <p>Your changes have not been saved.</p>
-      <div className="editor__actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() => setConfirming(false)}
-        >
-          Keep editing
-        </button>
-        <button
-          type="button"
-          className="button button--ghost"
-          onClick={onClose}
-        >
-          Discard changes
-        </button>
-      </div>
-    </Dialog>
+  const confirmation = leave && (
+    <Confirmation
+      title="Leave without saving?"
+      action="Discard changes"
+      keep="Keep editing"
+      onClose={() => setLeave(null)}
+      onConfirm={() => {
+        holdPage(null);
+        leave();
+      }}
+    >
+      Your changes have not been saved.
+    </Confirmation>
   );
-  return { close, confirmation };
+  return {
+    close: () => (dirty ? setLeave(() => onClose) : onClose()),
+    confirmation,
+  };
 }

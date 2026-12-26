@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import random
-from typing import Optional
+from typing import NamedTuple, Optional
 
-from .models import Choice, WorldConfig, WorldState
+from .models import WorldConfig, WorldState
 from .presets import DEFAULT_PRESET, PRESETS, Preset
 
 CHAPTER_WORDS = {"short": 500, "medium": 1000, "long": 2000}
@@ -95,21 +95,23 @@ def section(heading: str, body: Optional[str]) -> str:
     return f"## {heading}\n{body.strip()}\n\n" if body and body.strip() else ""
 
 
-def readers_choice(state: WorldState) -> Optional[Choice]:
-    if not state.chapters:
-        return None
-    latest = state.chapters[-1]
-    return next((choice for choice in latest.choices if choice.id == latest.selected_choice_id), None)
+class Revision(NamedTuple):
+    """A chapter to write again with a change, instead of from scratch."""
+
+    chapter: str
+    change: str
 
 
 def _chapter_request(
     cfg: WorldConfig, state: WorldState, story_so_far: str, focus: Optional[str], *more: tuple[str, str]
 ) -> str:
     """Everything the model has to know about a chapter, and last what to do with it."""
-    choice = readers_choice(state)
+    previous = state.chapters[-1] if state.chapters else None
     decision = None
-    if choice:
-        decision = f"{choice.text}\n{choice.description or ''}".strip()
+    if previous and previous.own_choice:
+        decision = f"{previous.own_choice}\nThis happens in this chapter. Get to it early and follow what comes of it."
+    elif previous and previous.chosen:
+        decision = f"{previous.chosen.text}\n{previous.chosen.description or ''}".strip()
         decision += "\nThis chapter begins with that decision and follows its consequences."
     return "".join(
         [
@@ -131,11 +133,13 @@ def _instructions(role: str, cfg: WorldConfig, global_instructions: Optional[str
 
 
 def _new_names(cfg: WorldConfig, state: WorldState) -> str:
-    # Left alone, a model gives the main character of nearly every world the same name.
-    first, *others = random.Random(f"{cfg.slug} {state.next_chapter}").sample("ABCDEFGHIJLMNOPRSTVW", 5)
+    # Left alone, a model gives the main character of nearly every world the same name. With only a letter, it has one
+    # favorite for each.
+    chance = random.Random(f"{cfg.slug} {state.next_chapter}")
+    first, *others = (f"{letter} ({chance.randint(4, 8)} letters)" for letter in chance.sample("ABCDEFGHIJLMNOPRSTVW", 5))
     return (
         "Anyone new who has no name yet gets one that people in this world really have, not one from a novel. "
-        f"The first starts with {first}, the next ones with {', '.join(others)}."
+        f"The first name starts with {first}, the next ones with {', '.join(others)}. The lengths are approximate."
     )
 
 
@@ -166,21 +170,40 @@ def chapter_messages(
     focus: Optional[str] = None,
     global_instructions: Optional[str] = None,
     plan: str = "",
+    revision: Optional[Revision] = None,
 ) -> list[dict[str, str]]:
-    task = [
-        "Continue from the moment the previous chapter ended, without retelling it."
-        if state.chapters
-        else "This is the first chapter. Open on the main character in the middle of doing something. The reader soon "
-        "knows who they are, what they want today and what is in the way.",
-        "Stop at the moment the main character has to decide what to do next, and leave the decision open."
+    title = "Start with the chapter's title on its own line, written as `# Title` without a chapter number."
+    ending = (
+        "Stop at the moment something forces a decision on the main character: a question, an offer, someone at the "
+        "door. The reader decides what comes next, so end on that line or event itself. Don't say that there is a "
+        "decision to make, and don't go through the options."
         if cfg.enable_choices
-        else "Stop when the scene is over, without summing up what it meant.",
-        "Start with the chapter's title on its own line, written as `# Title` without a chapter number. "
-        f"Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
-        f"{target_words(chapter_length):,} words. Keep to this length even if earlier chapters were longer.",
-        _new_names(cfg, state),
-    ]
-    more = [("Plan for this chapter", plan), (f"Write chapter {state.next_chapter}", "\n\n".join(task))]
+        else "Stop when the scene is over, without summing up what it meant."
+    )
+    if revision:
+        task = [
+            "Write this chapter again from beginning to end, with the change the reader asks for. Work the change in "
+            "wherever it makes a difference. Keep the people, events and lines that it does not affect.",
+            f"{title} Keep the length about the same, unless the change is about the length.",
+            ending,
+        ]
+        more = [
+            (f"Chapter {state.next_chapter} as it is now", revision.chapter),
+            ("The change the reader asks for", revision.change),
+        ]
+    else:
+        task = [
+            "Continue from the moment the previous chapter ended, without retelling it."
+            if state.chapters
+            else "This is the first chapter. Open on the main character in the middle of doing something. The reader "
+            "soon knows who they are, what they want today and what is in the way.",
+            ending,
+            f"{title} Then write {CHAPTER_SHAPE.get(chapter_length, CHAPTER_SHAPE['medium'])}, about "
+            f"{target_words(chapter_length):,} words. Keep to this length even if earlier chapters were longer.",
+        ]
+        more = [("Plan for this chapter", plan)]
+    task.append(_new_names(cfg, state))
+    more.append((f"Write chapter {state.next_chapter}", "\n\n".join(task)))
     return [
         {"role": "system", "content": _instructions(WRITER, cfg, global_instructions)},
         {"role": "user", "content": _chapter_request(cfg, state, story_so_far, focus, *more)},
@@ -241,8 +264,9 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     if cfg.enable_choices:
         fields.append(
             f"choices: {CHOICE_COUNT} different things the main character could do next, starting from the last moment "
-            "of the chapter. text is the action, in at most 12 words. description says what it could lead to or cost, "
-            "in one sentence. None of them ends the story."
+            "of the chapter. text is the action, in at most 12 words. description is one short remark on it, in at "
+            "most 10 words: something the main character knows that makes it tempting or hard, such as \"The lock is "
+            "new\" or \"She will want tea first\". Not what could happen. None of them ends the story."
         )
     shape = json.dumps(_example(notes_schema(cfg.enable_choices)))
     user = "".join(

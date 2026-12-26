@@ -119,7 +119,7 @@ class OpenAIImageProvider(ImageProvider):
 
         model_name = model or self.get_default_model()
         if not model_name.startswith("gpt-image-"):
-            raise ValueError("Choose a GPT Image model for OpenAI illustrations in Settings or Edit world.")
+            raise ValueError("Choose a GPT Image model for OpenAI pictures in Settings or under Edit world.")
         size = "1024x1024" if aspect_ratio == "1:1" else "1024x1536" if aspect_ratio in {"3:4", "9:16"} else "1536x1024"
         with OpenAI(api_key=self.api_key, timeout=180, max_retries=0) as client:
             response = client.images.generate(model=model_name, prompt=prompt, size=size, quality="low", n=1)

@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Optional
 
+from .chapter_text import paragraphs
 from .exceptions import LivingStoryworldError
 from .models import WorldState
 from .providers.speech import SpeechProvider
@@ -23,6 +24,8 @@ PART_LENGTH = 300
 ABBREVIATIONS = ("mr", "mrs", "ms", "dr", "st", "prof", "capt", "lt", "sgt", "rev", "jr", "sr", "vs")
 WORD = re.compile(r"\w+(?:['\u2019-]\w+)*")
 SENTENCE_END = re.compile(r"""[.!?\u2026]+["'\u201d\u2019)\]]*\s+(?=[^a-z\s])""")
+
+SAMPLE = '"The kettle is still warm," she said. Somebody had been here, and not long ago.'
 
 # A speech server reads one text at a time.
 _speaking = Lock()
@@ -56,22 +59,9 @@ def split_sentences(paragraph: str) -> list[str]:
     return [*sentences, paragraph[start:].strip()] if paragraph[start:].strip() else sentences
 
 
-def _paragraphs(markdown: str) -> list[str]:
-    """The text of each paragraph as the reader shows it, without the chapter title."""
-    text = re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL).replace("\r\n", "\n").strip()
-    text = re.sub(r"\A#{1,3} [^\n]+\n*", "", text)
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"^(?: {0,3}>[ \t]?)+", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^ {0,3}(?:#{1,6}|[-*+]|\d+\.) +", "", text, flags=re.MULTILINE)
-    text = re.sub(r"\\(?=[^\w\s])", "", re.sub(r"(?<!\\)(?:\*+|`+|(?<!\w)_+|_+(?!\w))", "", text))
-    paragraphs = (" ".join(paragraph.split()) for paragraph in re.split(r"\n\s*\n", text))
-    # Leaves out the lines between scenes, which have nothing to say.
-    return [paragraph for paragraph in paragraphs if re.search(r"\w", paragraph)]
-
-
 def split_chapter(markdown: str) -> list[Part]:
     parts: list[Part] = []
-    for index, paragraph in enumerate(_paragraphs(markdown)):
+    for index, paragraph in enumerate(paragraphs(markdown)):
         first = True
         for sentence in split_sentences(paragraph):
             if first or len(parts[-1].text) + len(sentence) > PART_LENGTH:
@@ -109,6 +99,12 @@ def choose_voice(settings: UserSettings) -> str:
         return settings.speech_voice
     voices = SpeechProvider(settings.speech_base_url, timeout=8).read_server().voices
     return voices[0].id if voices else ""
+
+
+def read_sample(settings: UserSettings, voice: str) -> bytes:
+    """A short recording in one voice."""
+    with _speaking:
+        return SpeechProvider(settings.speech_base_url).speak(SAMPLE, voice or choose_voice(settings)).audio
 
 
 def narration_dir(base_dir: Path, filename: str) -> Path:
