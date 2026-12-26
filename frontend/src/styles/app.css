@@ -1450,6 +1450,37 @@ textarea {
 .lore-content article h4 {
   margin-top: 0;
 }
+.lore-content .lore-person {
+  padding: 0 0 8px;
+  border-left: 0;
+}
+.lore-content .lore-person + .lore-person {
+  margin-top: 32px;
+}
+.lore-person__portrait {
+  display: block;
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 15 / 14;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 8px;
+  margin-bottom: 14px;
+}
+.lore-person form,
+.lore-person label {
+  display: grid;
+  gap: 8px;
+}
+.lore-person form {
+  gap: 14px;
+  margin-top: 14px;
+}
+.lore-person__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
 /* Library */
 .library-toolbar {
   display: flex;

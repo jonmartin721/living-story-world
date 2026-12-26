@@ -26,6 +26,7 @@ import { ToastShelf } from "./components/ToastShelf";
 import { ChapterTimeline } from "./features/chapters/ChapterTimeline";
 import { ChapterReader } from "./features/reader/ChapterReader";
 import { draftChapter } from "./features/reader/storyText";
+import { LorePanel } from "./features/lore/LorePanel";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
 import { WorldEditor } from "./features/worlds/WorldEditor";
 import { WorldList } from "./features/worlds/WorldList";
@@ -478,6 +479,22 @@ export function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleDrawPortrait(characterId: string, looks: string) {
+    const slug = selectedSlug!;
+    const person = await api.drawPortrait(slug, characterId, looks);
+    setWorldDetail((detail) =>
+      detail?.config.slug === slug
+        ? {
+            ...detail,
+            state: {
+              ...detail.state,
+              characters: { ...detail.state.characters, [person.id]: person },
+            },
+          }
+        : detail,
+    );
   }
 
   async function handleDeleteChapter(chapterNumber: number) {
@@ -1024,38 +1041,15 @@ export function App() {
         )}
         {loreOpen && worldDetail && (
           <Inspector title="Lore" onClose={() => setLoreOpen(false)}>
-            <div className="lore-content">
-              <p className="lore-intro">{worldDetail.config.theme}</p>
-              {(
-                [
-                  ["Characters", worldDetail.state.characters],
-                  ["Places", worldDetail.state.locations],
-                ] as [string, WorldDetail["state"]["characters"]][]
-              ).map(([title, entries]) => (
-                <section key={title}>
-                  <h3 className="eyebrow">{title}</h3>
-                  {Object.values(entries).length ? (
-                    Object.values(entries).map((entry) => (
-                      <article key={entry.id}>
-                        <h4>{entry.name}</h4>
-                        {entry.description && <p>{entry.description}</p>}
-                        {entry.status && (
-                          <p className="lore-status">{entry.status}</p>
-                        )}
-                      </article>
-                    ))
-                  ) : (
-                    <p className="muted">No {title.toLowerCase()} yet.</p>
-                  )}
-                </section>
-              ))}
-              {worldDetail.config.memory && (
-                <section>
-                  <h3 className="eyebrow">World memory</h3>
-                  <p>{worldDetail.config.memory}</p>
-                </section>
-              )}
-            </div>
+            <LorePanel
+              key={worldDetail.config.slug}
+              world={worldDetail}
+              onDraw={
+                writing || !settings || settings.image_provider === "none"
+                  ? undefined
+                  : handleDrawPortrait
+              }
+            />
           </Inspector>
         )}
       </div>

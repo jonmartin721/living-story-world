@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import shutil
@@ -8,156 +7,152 @@ import tempfile
 import threading
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional, Sequence
 
-from .config import STYLE_PACKS
+from .config import SCENE_FRAMING, STYLE_PACKS
 from .exceptions import GenerationStopped, handle_api_error
+from .memory import people_in, with_looks
+from .models import Character, WorldState
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
-from .providers.image import ImageGenerationResult
+from .providers.image import ImageGenerationResult, ImageProvider
 from .settings import get_api_key_for_provider, load_user_settings
-from .storage import read_json, write_json
+from .storage import write_json
 
 logger = logging.getLogger(__name__)
 
-
-def _cache_key(
-    kind: str, style: str, prompt: str, aspect_ratio: str, model: str
-) -> str:
-    h = hashlib.sha256()
-    h.update(kind.encode())
-    h.update(style.encode())
-    h.update(prompt.encode())
-    h.update(aspect_ratio.encode())
-    h.update(model.encode())
-    return h.hexdigest()[:16]
+# FLUX.2 klein takes no more pictures than this.
+MAX_REFERENCES = 4
 
 
-def generate_scene_image(
-    base_dir: Path,
-    image_model: str,
-    style_pack: str,
+def _provider(settings) -> ImageProvider:
+    name = settings.image_provider
+    try:
+        return get_image_provider(name, api_key=get_api_key_for_provider(name, settings))
+    except Exception as exc:
+        raise handle_api_error(exc, IMAGE_PROVIDERS[name]["name"]) from exc
+
+
+def _draw(
     prompt: str,
-    chapter_num: Optional[int] = None,
-    aspect_ratio: str = "16:9",
-    bypass_cache: bool = False,
-) -> Path:
-    return generate_scene_result(
-        base_dir, image_model, style_pack, prompt, chapter_num, aspect_ratio, bypass_cache
-    ).image_path
-
-
-def generate_scene_result(
-    base_dir: Path,
-    image_model: str,
-    style_pack: str,
-    prompt: str,
-    chapter_num: Optional[int] = None,
-    aspect_ratio: str = "16:9",
-    bypass_cache: bool = False,
-    *,
-    revision: bool = False,
+    out: Path,
+    model: str,
+    aspect_ratio: str,
+    references: Sequence[Path] = (),
     stop: Optional[threading.Event] = None,
 ) -> ImageGenerationResult:
-    """Generate a scene image using the configured image provider.
-
-    Args:
-        base_dir: World base directory
-        image_model: Model to use (provider-specific)
-        style_pack: Visual style preset key
-        prompt: Scene description
-        chapter_num: Optional chapter number for filename
-        aspect_ratio: Image aspect ratio (default "16:9" for landscape)
-        bypass_cache: If True, generate a new image even if cached version exists
-        stop: Discards the image if set before it is finished
-
-    Returns:
-        Generated image path and the provider/model that actually produced it.
-    """
-    style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
-    full_prompt = f"{style} {prompt}"
-
-    import random
-    import time
-
-    cache_suffix = (
-        f"-{int(time.time())}-{random.randint(1000, 9999)}" if bypass_cache else ""
-    )
-    key = _cache_key("scene", style_pack, full_prompt, aspect_ratio, image_model)
-    out = (
-        base_dir
-        / "media"
-        / "scenes"
-        / (
-            f"scene-{chapter_num:04d}-{key}{cache_suffix}.png"
-            if chapter_num
-            else f"scene-{key}{cache_suffix}.png"
-        )
-    )
-
-    # Revision images stay outside the legacy filename glob until referenced by a chapter.
-    if revision:
-        out = out.parent / "revisions" / uuid.uuid4().hex / out.name
-
-    if not bypass_cache and out.exists():
-        logger.debug("Using cached image: %s", out.name)
-        records = read_json(base_dir / "media" / "index.json", [])
-        record: dict = next(
-            (
-                entry
-                for entry in reversed(records)
-                if str(entry.get("file", "")).replace("\\", "/") == out.relative_to(base_dir).as_posix()
-            ),
-            {},
-        )
-        return ImageGenerationResult(
-            out, record.get("provider", "unknown"), record.get("model", "unknown"), 0.0, cached=True
-        )
-
     settings = load_user_settings()
-    image_provider_name = settings.image_provider
-    api_key = get_api_key_for_provider(image_provider_name, settings)
-
+    provider = _provider(settings)
     # Drawn outside the world's folder, which may be deleted by the time a skipped image is done.
     with tempfile.TemporaryDirectory() as folder:
         drawn = Path(folder) / out.name
         try:
-            provider = get_image_provider(image_provider_name, api_key=api_key)
-            image_result = provider.generate(
-                prompt=full_prompt,
-                output_path=drawn,
-                aspect_ratio=aspect_ratio,
-                model=image_model,
+            result = provider.generate(
+                prompt=prompt, output_path=drawn, aspect_ratio=aspect_ratio, model=model, references=references
             )
         except Exception as exc:
-            logger.warning("Image generation failed with %s: %s", image_provider_name, exc)
-            raise handle_api_error(exc, IMAGE_PROVIDERS[image_provider_name]["name"]) from exc
+            logger.warning("Image generation failed with %s: %s", settings.image_provider, exc)
+            raise handle_api_error(exc, IMAGE_PROVIDERS[settings.image_provider]["name"]) from exc
         logger.info(
             "Generated image using %s (%s), estimated cost in USD: %s",
-            image_result.provider,
-            image_result.model,
-            image_result.estimated_cost,
+            result.provider,
+            result.model,
+            result.estimated_cost,
         )
         if stop and stop.is_set():
             raise GenerationStopped
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(drawn, out)
+    return result
 
+
+def _portrait_path(base_dir: Path, name: str) -> Path:
+    return base_dir / "media" / "portraits" / name
+
+
+def draw_portrait(
+    base_dir: Path, image_model: str, style_pack: str, person: Character, stop: Optional[threading.Event] = None
+) -> None:
+    """Draw a person from their looks and make it their portrait."""
+    style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
+    looks = (person.looks or "").strip().rstrip(".")
+    prompt = (
+        f"{style} Close-up portrait, head and shoulders filling the frame. {looks}, facing the viewer. "
+        "Plain light background."
+    )
+    name = f"{person.id}-{uuid.uuid4().hex[:8]}.png"
+    _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", stop=stop)
+    person.portrait = name
+
+
+def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
+    used = {person.portrait for person in state.characters.values()}
+    for path in (base_dir / "media" / "portraits").glob("*.png"):
+        if path.name not in used:
+            try:
+                path.unlink()
+            except OSError:
+                logger.debug("%s is in use, so it stays until the next time", path.name)
+
+
+def illustrate(
+    base_dir: Path,
+    image_model: str,
+    style_pack: str,
+    scene: str,
+    state: WorldState,
+    chapter_num: Optional[int] = None,
+    *,
+    stop: Optional[threading.Event] = None,
+    on_portrait: Callable[[Optional[str]], None] = lambda name: None,
+) -> ImageGenerationResult:
+    """Draw a scene in which everyone looks the way they did before.
+
+    With a service that can copy people from pictures, whoever is new gets a portrait first.
+    on_portrait gets their name, then None once the scene itself is next.
+    """
+    people = people_in(scene, state)
+    pictured: list[Character] = []
+    if _provider(load_user_settings()).takes_references:
+        there = {person.id for person in people}
+        for person in state.characters.values():
+            new = person.looks and not person.portrait
+            if new and (person.id in there or (chapter_num and person.last_seen == chapter_num)):
+                on_portrait(person.name)
+                draw_portrait(base_dir, image_model, style_pack, person, stop)
+        on_portrait(None)
+        with_portrait = [
+            person for person in people if person.portrait and _portrait_path(base_dir, person.portrait).exists()
+        ]
+        pictured = with_portrait[:MAX_REFERENCES]
+    prompt = with_looks(scene, state, pictured)
+    style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
+    # A folder of its own, so that a new picture never replaces the one a chapter still uses.
+    drawing = uuid.uuid4().hex
+    name = f"scene-{chapter_num:04d}-{drawing[:8]}.png" if chapter_num else f"scene-{drawing[:8]}.png"
+    out = base_dir / "media" / "scenes" / "revisions" / drawing / name
+    result = _draw(
+        " ".join(filter(None, [style, SCENE_FRAMING.get(style_pack), prompt])),
+        out,
+        image_model,
+        "16:9",
+        [_portrait_path(base_dir, person.portrait or "") for person in pictured],
+        stop,
+    )
     _append_media_index(
         base_dir,
         {
             "type": "scene",
             "chapter": chapter_num,
             "file": out.relative_to(base_dir).as_posix(),
-            "key": key,
             "prompt": prompt,
             "style_pack": style_pack,
-            "aspect_ratio": aspect_ratio,
-            "model": image_result.model,
-            "provider": image_result.provider,
+            "aspect_ratio": "16:9",
+            "model": result.model,
+            "provider": result.provider,
         },
     )
-    return ImageGenerationResult(out, image_result.provider, image_result.model, image_result.estimated_cost)
+    return ImageGenerationResult(out, result.provider, result.model, result.estimated_cost)
 
 
 def _append_media_index(base_dir: Path, entry: dict) -> None:

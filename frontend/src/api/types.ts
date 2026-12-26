@@ -58,20 +58,21 @@ export type WorldConfig = {
   world_instructions?: string | null;
 };
 
+export type Character = {
+  id: string;
+  name: string;
+  description?: string | null;
+  looks?: string | null;
+  portrait?: string | null;
+  status?: string | null;
+};
+
 export type WorldDetail = {
   config: WorldConfig;
   state: {
     tick: number;
     next_chapter: number;
-    characters: Record<
-      string,
-      {
-        id: string;
-        name: string;
-        description?: string | null;
-        status?: string | null;
-      }
-    >;
+    characters: Record<string, Character>;
     locations: Record<
       string,
       { id: string; name: string; description?: string | null }

@@ -77,14 +77,14 @@ def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, i
         state.chapters.append(chapter)
         return chapter
 
-    def draw(base, model, style, prompt, **kwargs):
+    def draw(base, model, style, prompt, state, number):
         drawn.append((model, prompt))
         return ImageGenerationResult(base / "media" / "scenes" / "scene-0001.png", image_provider, model, None)
 
     settings = UserSettings(image_provider=image_provider, default_image_model="workflow")
     monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: settings)
     monkeypatch.setattr("living_storyworld.cli.generate_chapter", write)
-    monkeypatch.setattr("living_storyworld.cli.generate_scene_result", draw)
+    monkeypatch.setattr("living_storyworld.cli.illustrate", draw)
     main(["chapter", "--world", "harbor"])
 
     _, state, _ = load_world("harbor")

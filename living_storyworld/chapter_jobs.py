@@ -19,8 +19,8 @@ from .generator import (
     take_notes,
     write_chapter,
 )
-from .image import generate_scene_result
-from .memory import with_looks
+from .image import delete_unused_portraits, illustrate
+from .memory import keep_appearances
 from .models import ChapterNotes, WorldState
 from .prompts import target_words
 from .settings import load_user_settings
@@ -74,13 +74,15 @@ async def run_chapter_job(
                 return
             # Never prompt a reroll with the chapter being replaced or with a future number.
             context = replaced.entity_context or state.to_dict()
+            latest = state
             state = WorldState.from_dict(
                 {
                     **context,
                     "next_chapter": chapter_num,
-                    "chapters": [chapter.to_dict() for chapter in state.chapters[:-1]],
+                    "chapters": [chapter.to_dict() for chapter in latest.chapters[:-1]],
                 }
             )
+            keep_appearances(state, latest)
         elif cfg.enable_choices and state.chapters:
             previous = state.chapters[-1]
             if previous.choices and not previous.selected_choice_id:
@@ -131,28 +133,41 @@ async def run_chapter_job(
         await in_thread(save_world, slug, cfg, state, dirs)
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
+            subject = "the illustration"
+
+            def on_portrait(name: Optional[str]) -> None:
+                nonlocal subject
+                subject = name or "the illustration"
+
+            def drawing_progress(seconds: int) -> dict:
+                return {"stage": "image", "percent": 92, "message": f"Drawing {subject}... {seconds}s"}
+
             drawing = _model_call(
-                generate_scene_result,
+                illustrate,
                 dirs["base"],
                 resolve_image_model(cfg, settings),
                 cfg.style_pack,
-                with_looks(chapter.image_prompt, state),
+                chapter.image_prompt,
+                state,
                 chapter.number,
-                bypass_cache=bool(replaced),
-                revision=True,
                 stop=stop,
+                on_portrait=on_portrait,
             )
             try:
-                image = await _report(queue, drawing, _timer("image", 92, "Drawing the illustration..."), stop)
+                image = await _report(queue, drawing, drawing_progress, stop)
                 chapter.scene_filename = image.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
                 chapter.image_model_used = image.model
                 await in_thread(save_world, slug, cfg, state, dirs)
             except GenerationStopped:
                 logger.info("Illustration skipped for %s", job_id)
+                # Keep the portraits that were finished.
+                await in_thread(save_world, slug, cfg, state, dirs)
             except Exception as exc:
                 logger.exception("Illustration failed for %s", job_id)
                 reason = describe_error(exc, "Something went wrong while drawing it.")
                 warnings.append(f"The chapter is saved, but its illustration failed. {reason}")
+        if replaced:
+            await in_thread(delete_unused_portraits, dirs["base"], state)
 
         scene = find_chapter_scene_path(dirs["base"], slug, chapter)
         chapter_data = serialize_chapter_response(slug, chapter, scene=scene)

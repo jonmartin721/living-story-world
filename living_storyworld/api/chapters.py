@@ -12,6 +12,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
+from ..image import delete_unused_portraits
+from ..memory import keep_appearances
 from ..storage import WORLDS_DIR, validate_slug
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
@@ -314,6 +316,7 @@ async def _delete_chapter(slug: str, chapter_num: int):
         from ..models import WorldState
 
         restored = WorldState.from_dict(chapter.entity_context)
+        keep_appearances(restored, state)
         state.characters = restored.characters
         state.locations = restored.locations
         state.items = restored.items
@@ -321,6 +324,7 @@ async def _delete_chapter(slug: str, chapter_num: int):
     await loop.run_in_executor(
         executor, _delete_chapter_assets, dirs["base"], chapter.filename, chapter_num
     )
+    await loop.run_in_executor(executor, delete_unused_portraits, dirs["base"], state)
     return {"success": True, "message": f"Chapter {chapter_num} deleted"}
 
 

@@ -1,5 +1,6 @@
 import type {
   ChapterJobStatus,
+  Character,
   LocalServer,
   LocalServers,
   ProviderCatalog,
@@ -140,6 +141,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ chapter: chapterNumber }),
     }),
+  drawPortrait: (slug: string, characterId: string, looks: string) =>
+    request<Character>(
+      `/api/worlds/${slug}/characters/${characterId}/portrait`,
+      { method: "POST", body: JSON.stringify({ looks }) },
+    ),
   deleteChapter: (slug: string, chapterNumber: number) =>
     request<{ success: boolean; message: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}`,

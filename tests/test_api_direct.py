@@ -759,11 +759,12 @@ class TestImagesAPI:
 
         with (
             patch("living_storyworld.api.images.load_world_async") as mock_load,
-            patch("living_storyworld.settings.load_user_settings", return_value=mock_settings),
+            patch("living_storyworld.api.images.load_user_settings", return_value=mock_settings),
             patch(
-                "living_storyworld.api.images.generate_scene_result",
+                "living_storyworld.api.images.illustrate",
                 return_value=SimpleNamespace(image_path=mock_image_path, model="flux"),
             ) as mock_gen,
+            patch("living_storyworld.api.images.save_world"),
         ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -803,12 +804,12 @@ class TestImagesAPI:
 
         with (
             patch("living_storyworld.api.images.load_world_async") as mock_load,
-            patch("living_storyworld.settings.load_user_settings", return_value=mock_settings),
+            patch("living_storyworld.api.images.load_user_settings", return_value=mock_settings),
             patch(
-                "living_storyworld.api.images.generate_scene_result",
+                "living_storyworld.api.images.illustrate",
                 return_value=SimpleNamespace(image_path=mock_image_path, model="flux"),
             ) as mock_gen,
-            patch("living_storyworld.world.save_world"),
+            patch("living_storyworld.api.images.save_world"),
         ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -817,7 +818,7 @@ class TestImagesAPI:
             response = await generate_image(request, world_info)
 
             assert "scene" in response
-            # Verify it called generate_scene_image with the chapter's scene_prompt
+            # Verify it called illustrate with the chapter's scene_prompt
             mock_gen.assert_called_once()
             call_args = mock_gen.call_args[0]
             assert call_args[3] == "Chapter scene prompt"  # prompt argument
