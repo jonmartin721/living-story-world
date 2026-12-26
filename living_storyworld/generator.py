@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import CUT, remember, story_so_far, without_comments
+from .memory import cuts_previous_chapter, remember, story_so_far, without_comments
 from .models import (
     Chapter,
     ChapterNotes,
@@ -80,12 +80,13 @@ def ask(
     temperature: float,
     cfg: Optional[WorldConfig] = None,
     *,
+    provider: Optional[TextProvider] = None,
     schema: Optional[dict] = None,
     on_text: Optional[OnText] = None,
 ) -> TextGenerationResult:
     """Send messages to the writing provider chosen in Settings."""
     settings = load_user_settings()
-    provider = _writing_provider(settings)
+    provider = provider or _writing_provider(settings)
     try:
         result = provider.generate(
             messages,
@@ -152,15 +153,17 @@ def write_chapter(
 
     choice = readers_choice(state)
     wanted = "\n".join(filter(None, [focus, choice and choice.text, choice and choice.description]))
-    context = _writing_provider(settings).context_for(resolve_text_model(cfg, settings))
+    provider = _writing_provider(settings)
+    context = provider.context_for(resolve_text_model(cfg, settings))
     budget = _story_budget(settings, context, chapter_length, prompt(""))
-    story = story_so_far(state, base_dir / "chapters", wanted, budget)
-    result = ask(prompt(story), preset_for(cfg).temperature, cfg, on_text=on_text)
+    chapters_dir = base_dir / "chapters"
+    story = story_so_far(state, chapters_dir, wanted, budget)
+    result = ask(prompt(story), preset_for(cfg).temperature, cfg, provider=provider, on_text=on_text)
     title, markdown = _tidy_chapter(result.content, state.next_chapter)
     warning = ""
-    if context < USUAL_CONTEXT_TOKENS and CUT in story:
+    if context < USUAL_CONTEXT_TOKENS and cuts_previous_chapter(state, chapters_dir, story):
         warning = (
-            f"The model runs with a context size of {context:,} tokens, so it only read the end of the "
+            f"The model runs with a context size of {context:,} tokens, so it could not read all of the "
             f"previous chapter. Give it {USUAL_CONTEXT_TOKENS:,} or more to keep the story consistent."
         )
     return GeneratedChapterDraft(markdown=markdown, title=title, text_model_used=result.model, warning=warning)

@@ -13,7 +13,6 @@ from .storage import slugify
 FULL_CHAPTERS = 3
 RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
-CUT = "[...]"
 
 
 def _words(text: str) -> list[str]:
@@ -85,6 +84,11 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
             section("Latest chapters in full" if len(latest) > 1 else "Previous chapter in full", "\n\n".join(latest)),
         ]
     )
+
+
+def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:
+    """Whether story, made by story_so_far, leaves out some or all of the previous chapter."""
+    return bool(state.chapters) and _prose(chapters_dir, state.chapters[-1]) not in story
 
 
 def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) -> list[str]:
@@ -189,7 +193,7 @@ def _ending(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     kept = _within(reversed(re.split(r"\n+", text)), limit)
-    return "\n\n".join([CUT, *reversed(kept)]) if kept else ""
+    return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
 
 
 def _within(texts, limit: int) -> list[str]:

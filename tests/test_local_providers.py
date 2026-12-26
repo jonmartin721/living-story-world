@@ -335,7 +335,7 @@ def test_settings_catalog_and_local_discovery_do_not_return_secrets(model_server
         "provider": "ollama",
         "name": "Ollama",
         "base_url": url,
-        "models": [{"id": "installed-model", "context_tokens": None, "automatic_tokens": 8192, "loaded": False}],
+        "models": [{"id": "installed-model", "context_tokens": 131072, "automatic_tokens": 8192, "loaded": False}],
     }
 
 
@@ -443,6 +443,21 @@ def test_a_chapter_never_uses_more_context_than_the_server_has(
     assert server(base_url=model_server[0]).context_for("story-model") == used
 
 
+def test_a_server_with_one_model_uses_its_size_for_any_name(model_server, pages):
+    pages.update(llama_cpp(context_length=4096))
+    assert LocalProvider(base_url=model_server[0]).context_for("name-from-last-week") == 4096
+
+
+@pytest.mark.parametrize("server, asked", [(LocalProvider, ["/v1/models"]), (OllamaProvider, ["/api/tags", "/api/show"])])
+def test_the_server_is_asked_about_itself_once_per_chapter(model_server, pages, server, asked):
+    url, requests = model_server
+    pages.update(llama_cpp(context_length=16384))
+    provider = server(base_url=url)
+    provider.context_for("")
+    provider.generate(STORY)
+    assert [path for path, _ in requests[:-1]] == asked
+
+
 def test_the_context_size_is_a_guess_when_the_server_is_off():
     assert LocalProvider(base_url="http://127.0.0.1:9/v1").context_for("story-model") == 8192
 
@@ -514,6 +529,13 @@ def test_a_server_is_listed_once_and_under_the_saved_address(model_server, usual
     saved = f"http://localhost:{port}/v1"
     found, _ = discovery.find_servers(UserSettings(**{**OFF, "local_base_url": saved}))
     assert [server.base_url for server in found] == [saved]
+
+
+def test_both_kinds_of_server_are_tried_at_a_shared_address(model_server, pages, usual_ports):
+    url, _ = model_server
+    del pages["/api/tags"]
+    found, _ = discovery.find_servers(UserSettings(ollama_base_url=url, local_base_url=url))
+    assert [server.provider for server in found] == ["local"]
 
 
 @pytest.mark.parametrize("model_server", ["saved-key"], indirect=True)

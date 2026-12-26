@@ -141,15 +141,31 @@ class TestWriteChapter:
         assert (draft.title, draft.markdown) == (title, markdown)
 
 
-    @pytest.mark.parametrize("context, words, warned", [(4096, 4000, True), (4096, 50, False), (8192, 9000, False)])
-    def test_warns_when_a_small_context_cuts_the_last_chapter(self, model, tmp_path, context, words, warned):
+    @pytest.mark.parametrize(
+        "context, paragraphs, warned",
+        [
+            (4096, ["Rain fell. " * 10] * 200, True),
+            (4096, ["Rain fell. " * 1000], True),
+            (4096, ["Rain fell. " * 10], False),
+            (8192, ["Rain fell. " * 10] * 450, False),
+        ],
+    )
+    def test_warns_when_a_small_context_cuts_the_last_chapter(self, model, tmp_path, context, paragraphs, warned):
         (tmp_path / "chapters").mkdir()
-        (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "\n\n".join(["Rain fell. " * 10] * (words // 20)))
+        (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "\n\n".join(paragraphs))
         state = WorldState(next_chapter=2, chapters=[Chapter(number=1, title="One", filename="1.md")])
         model.context_for.return_value = context
         model.replies = ["# Two\n\nBryn rows out."]
         warning = write_chapter(tmp_path, world(), state).warning
         assert ("4,096 tokens" in warning) == warned
+
+
+    def test_the_context_size_is_the_one_of_the_worlds_own_model(self, model):
+        model.settings.default_text_model = "everyday-model"
+        model.replies = ["# One\n\nRain."]
+        write_chapter(Path("unused"), world(text_model="story-model", text_provider="local"), WorldState())
+        model.context_for.assert_called_once_with("story-model")
+        assert model.requests[0]["model"] == "story-model"
 
 
 class TestTakeNotes:

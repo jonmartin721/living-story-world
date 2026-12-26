@@ -179,6 +179,19 @@ async def test_writing_errors_reach_the_reader(stored_world):
 
 
 @pytest.mark.asyncio
+async def test_a_warning_from_the_writing_reaches_the_reader(stored_world):
+    cfg, _, _ = stored_world
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New", warning="The model forgets.")
+    queue = asyncio.Queue()
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary")),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), queue, "job", None)
+    assert _drain_queue(queue)[-1]["chapter"]["warning"] == "The model forgets."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "result, warning",
     [

@@ -47,7 +47,7 @@ def is_comfyui(url: str, timeout=SCAN_TIMEOUT) -> bool:
 
 def find_servers(settings: UserSettings) -> tuple[list[LocalServer], list[str]]:
     """Model servers and ComfyUI addresses that answer, from Settings and the usual ports."""
-    # An API key from Settings only goes to the server it was saved for.
+    # Anything can listen on the usual ports, so only the saved addresses get the saved API key.
     candidates: dict[tuple, tuple[str, str, Optional[str]]] = {}
     for provider, url, api_key in [
         ("ollama", settings.ollama_base_url, None),
@@ -55,7 +55,7 @@ def find_servers(settings: UserSettings) -> tuple[list[LocalServer], list[str]]:
         ("local", settings.local_base_url, None),
         *(("local", f"http://127.0.0.1:{port}/v1", "none") for port in LOCAL_PORTS),
     ]:
-        candidates.setdefault(_address(url), (provider, url, api_key))
+        candidates.setdefault((provider, *_address(url)), (provider, url, api_key))
     comfyui: dict[tuple, str] = {}
     for url in [settings.comfyui_base_url, *(f"http://127.0.0.1:{port}" for port in COMFYUI_PORTS)]:
         comfyui.setdefault(_address(url), url)

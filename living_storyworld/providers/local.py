@@ -2,7 +2,9 @@
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import cached_property
 from ipaddress import ip_address, ip_network
 from typing import Any, Optional, Union
 from urllib.parse import urlparse
@@ -104,6 +106,7 @@ class LocalProvider(OpenAICompatibleProvider):
     timeout = 600
     max_retries = 0
     check_timeout: Union[float, tuple[float, float]] = 8
+    _contexts: dict[str, int]
 
     def __init__(self, api_key=None, *, base_url=None):
         from ..settings import get_api_key_for_provider, load_user_settings
@@ -115,6 +118,7 @@ class LocalProvider(OpenAICompatibleProvider):
         self.api_key = api_key or get_api_key_for_provider(self.provider_id, settings) or "local"
         self.reasoning_effort = settings.local_reasoning_effort
         self.context_tokens = settings.local_context_tokens
+        self._contexts = {}
 
     def request_options(self, model, temperature):
         options = {"temperature": temperature}
@@ -187,9 +191,14 @@ class LocalProvider(OpenAICompatibleProvider):
             model.context_tokens = size
         return ""
 
+    @cached_property
+    def _models(self) -> list[LocalModel]:
+        """Read once, because every request to a localhost address can take two seconds on Windows."""
+        return self.read_server().models
+
     def get_default_model(self) -> str:
         try:
-            models = self.read_server().models
+            models = self._models
         except Exception as exc:
             raise self.explain(exc) from exc
         if not models:
@@ -200,7 +209,7 @@ class LocalProvider(OpenAICompatibleProvider):
 
     def context_limit(self, model: str) -> Optional[int]:
         """The most tokens the server gives a model, if it says."""
-        models = self.read_server().models
+        models = self._models
         # A server with one model answers to any name.
         chosen = models if len(models) == 1 else [entry for entry in models if entry.id == model]
         return chosen[0].context_tokens if chosen else None
@@ -211,13 +220,17 @@ class LocalProvider(OpenAICompatibleProvider):
 
     def context_for(self, model: str) -> int:
         try:
-            limit = self.context_limit(model or self.get_default_model())
+            model = model or self.get_default_model()
+            if model in self._contexts:
+                return self._contexts[model]
+            limit = self.context_limit(model)
         except Exception as exc:
             # The request that follows reports a server that is not answering.
             logger.debug("No context size from %s: %s", self.base_url, exc)
             limit = None
         chosen = self.context_tokens or self.automatic_context(limit)
-        return min(chosen, limit or chosen)
+        self._contexts[model] = min(chosen, limit or chosen)
+        return self._contexts[model]
 
     def explain(self, error):
         import httpx
@@ -259,18 +272,26 @@ class OllamaProvider(LocalProvider):
     provider_name = "Ollama"
 
     def read_server(self):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for model, limit in zip(self._models, pool.map(self.context_limit, [model.id for model in self._models])):
+                model.context_tokens = limit
+        return self._server("Ollama", self._models)
+
+    @cached_property
+    def _models(self):
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
         names = [entry.get("name") for entry in _dicts(listed)]
-        return self._server(
-            "Ollama",
-            [LocalModel(name) for name in names if _writes(name) and not name.endswith(("-cloud", ":cloud"))],
-        )
+        return [LocalModel(name) for name in names if _writes(name) and not name.endswith(("-cloud", ":cloud"))]
 
     def context_limit(self, model):
         """The size the model was made for. Ollama runs it with whatever size it is asked for."""
-        details = _dict(self._read("/api/show", json={"model": model}).get("model_info"))
+        try:
+            details = _dict(self._read("/api/show", json={"model": model}).get("model_info"))
+        except requests.RequestException as exc:
+            logger.debug("Ollama does not say more about %s: %s", model, exc)
+            return None
         return _tokens(details.get(f"{details.get('general.architecture')}.context_length"))
 
     def automatic_context(self, limit):
