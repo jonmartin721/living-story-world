@@ -240,10 +240,6 @@ Most AI story generators are goldfish: write one scene, forget everything, write
 
 The first version could only use hosted services. Local models have gotten a lot better since then, and that's what got me working on this again. The new version is built for running them yourself, so what you make with it stays private.
 
-## What's next
-
-- Music
-
 ## Contributing
 
 Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the setup and code style, and bugs go in [issues](https://github.com/jonmartin721/living-story-world/issues).
