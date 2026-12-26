@@ -108,6 +108,7 @@ export function App() {
     null,
   );
   const [busy, setBusy] = useState(false);
+  const [drawing, setDrawing] = useState<{ slug: string; id: string }>();
   const [generationErrors, setGenerationErrors] = useState<
     Record<string, string>
   >({});
@@ -483,18 +484,29 @@ export function App() {
 
   async function handleDrawPortrait(characterId: string, looks: string) {
     const slug = selectedSlug!;
-    const person = await api.drawPortrait(slug, characterId, looks);
-    setWorldDetail((detail) =>
-      detail?.config.slug === slug
-        ? {
-            ...detail,
-            state: {
-              ...detail.state,
-              characters: { ...detail.state.characters, [person.id]: person },
-            },
-          }
-        : detail,
-    );
+    setBusy(true);
+    setDrawing({ slug, id: characterId });
+    try {
+      const person = await api.drawPortrait(slug, characterId, looks);
+      setWorldDetail((detail) =>
+        detail?.config.slug === slug
+          ? {
+              ...detail,
+              state: {
+                ...detail.state,
+                characters: { ...detail.state.characters, [person.id]: person },
+              },
+            }
+          : detail,
+      );
+      return true;
+    } catch (error) {
+      pushToast((error as Error).message, "error");
+      return false;
+    } finally {
+      setBusy(false);
+      setDrawing(undefined);
+    }
   }
 
   async function handleDeleteChapter(chapterNumber: number) {
@@ -1044,6 +1056,11 @@ export function App() {
             <LorePanel
               key={worldDetail.config.slug}
               world={worldDetail}
+              drawing={
+                drawing?.slug === worldDetail.config.slug
+                  ? drawing.id
+                  : undefined
+              }
               onDraw={
                 writing || !settings || settings.image_provider === "none"
                   ? undefined

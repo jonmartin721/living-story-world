@@ -31,7 +31,7 @@ it("shows a portrait for everyone who has one", () => {
 });
 
 it("draws a portrait again from edited looks", async () => {
-  const onDraw = vi.fn().mockResolvedValue(undefined);
+  const onDraw = vi.fn().mockResolvedValue(true);
   render(<LorePanel world={world} onDraw={onDraw} />);
   fireEvent.click(
     screen.getByRole("button", { name: "Change portrait of Bryn" }),
@@ -45,7 +45,7 @@ it("draws a portrait again from edited looks", async () => {
 });
 
 it("keeps the edited looks when drawing fails", async () => {
-  const onDraw = vi.fn().mockRejectedValue(new Error("Start ComfyUI"));
+  const onDraw = vi.fn().mockResolvedValue(false);
   render(<LorePanel world={world} onDraw={onDraw} />);
   fireEvent.click(
     screen.getByRole("button", { name: "Draw portrait of Olin" }),
@@ -54,8 +54,14 @@ it("keeps the edited looks when drawing fails", async () => {
     target: { value: "a sailor" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Draw portrait" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Start ComfyUI");
+  await waitFor(() => expect(onDraw).toHaveBeenCalled());
   expect(screen.getByLabelText("Looks")).toHaveValue("a sailor");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByLabelText("Looks")).not.toBeInTheDocument();
+});
+
+it("still says who is being drawn after the panel was closed", () => {
+  render(<LorePanel world={world} drawing="olin" />);
+  expect(screen.getByRole("status")).toHaveTextContent("Drawing...");
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });

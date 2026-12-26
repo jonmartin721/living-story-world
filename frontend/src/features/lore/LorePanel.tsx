@@ -1,18 +1,21 @@
 import { useState } from "react";
 import type { Character, WorldDetail } from "../../api/types";
 
+/** Resolves to whether it worked */
+type DrawPortrait = (id: string, looks: string) => Promise<boolean>;
+
 function PersonCard({
   person,
   slug,
+  drawing,
   onDraw,
 }: {
   person: Character;
   slug: string;
-  onDraw?: (id: string, looks: string) => Promise<void>;
+  drawing: boolean;
+  onDraw?: DrawPortrait;
 }) {
   const [looks, setLooks] = useState<string | null>(null);
-  const [drawing, setDrawing] = useState(false);
-  const [error, setError] = useState("");
   return (
     <article className="lore-person">
       {person.portrait && (
@@ -29,16 +32,7 @@ function PersonCard({
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            setDrawing(true);
-            setError("");
-            try {
-              await onDraw?.(person.id, looks);
-              setLooks(null);
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setDrawing(false);
-            }
+            if (await onDraw?.(person.id, looks)) setLooks(null);
           }}
         >
           <label>
@@ -47,17 +41,12 @@ function PersonCard({
               autoFocus
               required
               rows={5}
-              maxLength={500}
+              maxLength={2000}
               value={looks}
               disabled={drawing}
               onChange={(event) => setLooks(event.target.value)}
             />
           </label>
-          {error && (
-            <div role="alert" className="inline-error">
-              {error}
-            </div>
-          )}
           <div className="lore-person__actions">
             <button
               type="submit"
@@ -71,15 +60,14 @@ function PersonCard({
               type="button"
               className="button button--ghost"
               disabled={drawing}
-              onClick={() => {
-                setLooks(null);
-                setError("");
-              }}
+              onClick={() => setLooks(null)}
             >
               Cancel
             </button>
           </div>
         </form>
+      ) : drawing ? (
+        <p role="status">Drawing...</p>
       ) : (
         onDraw && (
           <button
@@ -98,11 +86,14 @@ function PersonCard({
 
 export function LorePanel({
   world,
+  drawing,
   onDraw,
 }: {
   world: WorldDetail;
+  /** Whose portrait is being drawn */
+  drawing?: string;
   /** Left out while portraits cannot be drawn */
-  onDraw?: (id: string, looks: string) => Promise<void>;
+  onDraw?: DrawPortrait;
 }) {
   const people = Object.values(world.state.characters);
   const places = Object.values(world.state.locations);
@@ -117,6 +108,7 @@ export function LorePanel({
               key={person.id}
               person={person}
               slug={world.config.slug}
+              drawing={person.id === drawing}
               onDraw={onDraw}
             />
           ))
