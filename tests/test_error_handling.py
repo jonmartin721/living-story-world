@@ -222,14 +222,14 @@ class TestErrorMessageConsoleOutput:
     """Test that errors are logged to console."""
 
     def test_error_logs_to_console(self, caplog):
-        """Test that creating an error logs to console."""
+        """An error is logged when the reader is told about it, because some are expected and handled."""
         import logging
         caplog.set_level(logging.ERROR)
 
-        RateLimitError("OpenAI")
+        error = RateLimitError("OpenAI")
+        assert not caplog.records
 
-        # Check that error was logged
-        assert len(caplog.records) > 0
+        describe_error(error, "")
         assert any("Rate limit" in record.message for record in caplog.records)
 
     def test_error_includes_help_text_in_logs(self, caplog):
@@ -237,7 +237,7 @@ class TestErrorMessageConsoleOutput:
         import logging
         caplog.set_level(logging.INFO)
 
-        AuthenticationError("OpenAI")
+        describe_error(AuthenticationError("OpenAI"), "")
 
         # Should have both ERROR (user message) and INFO (help text) logs
         assert any(record.levelname == "ERROR" for record in caplog.records)

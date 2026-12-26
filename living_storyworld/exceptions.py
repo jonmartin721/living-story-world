@@ -29,16 +29,6 @@ class LivingStoryworldError(Exception):
         self.user_message = user_message or message
         self.help_text = help_text
 
-        # Log to console with appropriate level
-        self._log_error()
-
-    def _log_error(self):
-        """Log error to console with user-friendly formatting."""
-        logger.error(self.user_message)
-        if self.help_text:
-            logger.info(self.help_text)
-        logger.debug(f"Technical details: {self.message}")
-
 
 class GenerationStopped(Exception):
     """The reader stopped the request."""
@@ -230,9 +220,13 @@ class InvalidModelError(APIError):
 
 
 def describe_error(error: Exception, fallback: str) -> str:
-    """What to tell the reader. Only our own errors are written for them."""
+    """What to tell the reader, which is also logged. Only our own errors are written for them."""
     if not isinstance(error, LivingStoryworldError):
         return fallback
+    logger.error(error.user_message)
+    if error.help_text:
+        logger.info(error.help_text)
+    logger.debug("Technical details: %s", error.message)
     parts = (error.user_message, error.help_text)
     return " ".join(f"{part.strip().rstrip('.')}." for part in parts if part)
 
