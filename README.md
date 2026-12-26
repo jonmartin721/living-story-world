@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#local-illustrations">Local illustrations</a> ·
+  <a href="#narration">Narration</a> ·
   <a href="docs/how-it-works.md">How it works</a> ·
   <a href="docs/reference.md">Reference</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -53,6 +54,15 @@ Each chapter is written with the latest chapters in full, summaries and passages
 
 Chapters end with three choices. Pick one, let the app pick, or turn choices off. You can read along while a chapter is written and stop it if it goes the wrong way.
 
+### Listen to a chapter
+
+Click **Listen** to have a chapter read aloud by a voice model on your computer. The page follows along and marks the sentence being read. You can skip by paragraph and change the voice or the speed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/listen-dark.webp">
+  <img src="docs/images/listen-light.webp" alt="A chapter being read aloud, with the current sentence marked and the player at the bottom">
+</picture>
+
 ### Twelve art styles
 
 <table>
@@ -93,6 +103,7 @@ Every world has its own characters, art style and story type, with its latest il
 | --- | --- | --- |
 | **Writing** | Ollama, LM Studio, llama.cpp, vLLM, KoboldCpp or any other OpenAI-compatible server | OpenAI, Gemini, OpenRouter |
 | **Illustrations** | ComfyUI, with FLUX.2 klein built in or your own workflow | AI Horde, OpenAI |
+| **Narration** | Kokoro or another OpenAI-compatible speech server | |
 
 The app never switches to a hosted service by itself. If you choose one, your story is sent to that company.
 
@@ -180,6 +191,16 @@ Start ComfyUI and click **Use** next to it in Settings. Each new character in an
 
 To use another model, import a workflow in **API format** and select its positive prompt node. Characters then follow their written looks only. [More about workflows](docs/reference.md#comfyui-workflows)
 
+## Narration
+
+Use [Kokoro](https://github.com/remsky/Kokoro-FastAPI), a small voice model with an Apache 2.0 license. It doesn't need a graphics card. With [Docker](https://docs.docker.com/get-started/get-docker/) installed, this starts it and takes about 5 GB of disk space:
+
+```bash
+docker run -d --name kokoro -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:v0.11.0
+```
+
+After a restart, start it again with `docker start kokoro`. The app looks for it at that address, so there's nothing to set up. Click **Listen** next to a chapter's title, and it starts after a few seconds. What was read is saved, so the next time it starts right away. [More about speech servers](docs/reference.md#speech-servers)
+
 ## How a chapter is made
 
 ```mermaid
@@ -204,7 +225,6 @@ The first version could only use hosted services. Local models have gotten a lot
 
 ## What's next
 
-- Narration with a local voice model
 - Music
 - Export to EPUB and HTML
 
