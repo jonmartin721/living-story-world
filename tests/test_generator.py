@@ -116,13 +116,13 @@ class TestChapterPrompt:
         assert "This is the first chapter" not in user
         assert "Write chapter 2" in user and "Continue from the moment" in user
 
-    def test_new_people_get_different_initials_in_each_world_and_chapter(self):
-        def initials(slug, chapter):
+    def test_new_people_get_different_names_in_each_world_and_chapter(self):
+        def names(slug, chapter):
             user = prompt(world(slug=slug), WorldState(next_chapter=chapter))[1]
-            return re.search(r"The first starts with (\w), the next ones with ([\w, ]+)\.", user).groups()
+            return tuple(re.findall(r"(\w) \((\d) letters\)", user))
 
-        assert initials("harbor", 1) == initials("harbor", 1)
-        assert len({initials("harbor", 1), initials("harbor", 2), initials("orchard", 1)}) == 3
+        assert len(names("harbor", 1)) == 5 and names("harbor", 1) == names("harbor", 1)
+        assert len({names("harbor", 1), names("harbor", 2), names("orchard", 1)}) == 3
 
     def test_the_readers_choice_leads_the_chapter(self):
         choices = [Choice(id="a", text="Open the gate", description="The water waits."), Choice(id="b", text="Turn back")]
@@ -132,7 +132,7 @@ class TestChapterPrompt:
         user = prompt(world(enable_choices=True), state)[1]
         assert "Open the gate\nThe water waits." in user
         assert "Turn back" not in user
-        assert "leave the decision open" in user
+        assert "The reader decides what comes next" in user
 
 
     def test_the_readers_own_words_replace_the_choice(self):

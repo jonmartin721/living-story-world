@@ -133,11 +133,13 @@ def _instructions(role: str, cfg: WorldConfig, global_instructions: Optional[str
 
 
 def _new_names(cfg: WorldConfig, state: WorldState) -> str:
-    # Left alone, a model gives the main character of nearly every world the same name.
-    first, *others = random.Random(f"{cfg.slug} {state.next_chapter}").sample("ABCDEFGHIJLMNOPRSTVW", 5)
+    # Left alone, a model gives the main character of nearly every world the same name. With only a letter, it has one
+    # favorite for each.
+    chance = random.Random(f"{cfg.slug} {state.next_chapter}")
+    first, *others = (f"{letter} ({chance.randint(4, 8)} letters)" for letter in chance.sample("ABCDEFGHIJLMNOPRSTVW", 5))
     return (
         "Anyone new who has no name yet gets one that people in this world really have, not one from a novel. "
-        f"The first starts with {first}, the next ones with {', '.join(others)}."
+        f"The first name starts with {first}, the next ones with {', '.join(others)}. The lengths are approximate."
     )
 
 
@@ -172,7 +174,9 @@ def chapter_messages(
 ) -> list[dict[str, str]]:
     title = "Start with the chapter's title on its own line, written as `# Title` without a chapter number."
     ending = (
-        "Stop at the moment the main character has to decide what to do next, and leave the decision open."
+        "Stop at the moment something forces a decision on the main character: a question, an offer, someone at the "
+        "door. The reader decides what comes next, so end on that line or event itself. Don't say that there is a "
+        "decision to make, and don't go through the options."
         if cfg.enable_choices
         else "Stop when the scene is over, without summing up what it meant."
     )
