@@ -2,7 +2,10 @@
 
 These tests ensure that PyInstaller bundles include all necessary dependencies.
 """
+import io
 import sys
+
+import pytest
 
 
 class TestCoreModules:
@@ -27,6 +30,21 @@ class TestCoreModules:
         """Test desktop module can be imported."""
         import living_storyworld.desktop
         assert living_storyworld.desktop is not None
+
+    def test_desktop_starts_when_its_output_goes_to_a_windows_file(self, monkeypatch):
+        """Windows writes redirected output in an encoding without most symbols."""
+        from unittest.mock import MagicMock
+
+        from living_storyworld import desktop
+
+        output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", output)
+        monkeypatch.setattr(desktop, "start_server", lambda port: MagicMock())
+        monkeypatch.setattr(desktop, "webview", window := MagicMock())
+        with pytest.raises(SystemExit) as stopped:
+            desktop.launch_desktop()
+        assert stopped.value.code == 0
+        window.start.assert_called_once()
 
     def test_generator_module(self):
         """Test generator module can be imported."""
