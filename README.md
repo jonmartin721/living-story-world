@@ -9,6 +9,8 @@
 
 >NovelAI but chill
 
+![An illustrated chapter in the reader](screenshots/reading-mode.jpg)
+
 An AI storytelling engine that writes illustrated chapters while maintaining memory. Characters remember past events, locations build history, and your choices actually matter going forward.
 
 I built this to explore whether AI could handle long-form narrative without turning into word salad by Chapter 3. The interesting engineering problems: keeping a knowledge graph consistent across generations, orchestrating multiple AI providers (text + image) with clean abstractions, and streaming progress in real-time without blocking the UI.
@@ -79,9 +81,9 @@ Open Settings to choose generation services, set defaults for new worlds, or man
 
 ### 2. World Management
 
-The main interface shows all your story worlds in one place. Search by title or premise, see chapter counts, and return to a story from its card.
+The library shows all your worlds in one place, each with its latest illustration as the cover. Search by title or premise, see chapter counts, and return to a story from its card.
 
-![Main interface showing world management](screenshots/main-page.jpg)
+![Library with six illustrated worlds](screenshots/main-page.jpg)
 
 ### 3. Creating a New World
 
@@ -93,13 +95,13 @@ Click "New world" to set a title, premise, story tone, art style, audience, and 
 
 A new chapter appears in the reader while the model writes it. You can read along, open another chapter, or stop it, and a stopped chapter is not saved. The reader also shows choices when enabled and an illustration when one has been generated. Chapter navigation, lore, and reading appearance are available beside the story.
 
-![Clean reading interface](screenshots/reading-mode.jpg)
+![A chapter with the lore panel open](screenshots/lore.jpg)
 
 At key moments in the story, you'll be presented with choices that influence how the narrative unfolds. Select an option to guide the direction of the next chapter, or let the app pick one for you.
 
 You can change the latest chapter's choice until you generate the next chapter. Earlier chapters keep their established choices.
 
-![Interactive choice moments](screenshots/make-choices.jpg)
+![Three choices at the end of a chapter](screenshots/make-choices.jpg)
 
 ---
 

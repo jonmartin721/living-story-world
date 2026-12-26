@@ -358,7 +358,7 @@ p {
 }
 .reader__scene {
   width: 100%;
-  max-height: 360px;
+  max-height: 480px;
   object-fit: contain;
   display: block;
   margin: 0 0 30px;
