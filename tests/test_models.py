@@ -66,7 +66,6 @@ class TestDataclassSerialization:
                 Choice(id="c2", text="Leave tavern")
             ],
             selected_choice_id="c1",
-            choice_reasoning="Seemed interesting",
             generated_at="2024-01-01T00:00:00",
             text_model_used="gpt-4",
             image_model_used="flux-dev"

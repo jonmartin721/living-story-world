@@ -20,7 +20,7 @@ from living_storyworld.generator import (
     write_chapter,
 )
 from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft, WorldConfig, WorldState
-from living_storyworld.prompts import PLANNER, chapter_messages, notes_messages, notes_schema
+from living_storyworld.prompts import PLANNER, Revision, chapter_messages, notes_messages, notes_schema
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 
@@ -135,6 +135,14 @@ class TestChapterPrompt:
         assert "leave the decision open" in user
 
 
+    def test_the_readers_own_words_replace_the_choice(self):
+        choices = [Choice(id="a", text="Open the gate")]
+        latest = Chapter(number=1, title="One", filename="1.md", choices=choices, own_choice="The bridge falls down.")
+        user = prompt(world(enable_choices=True), WorldState(chapters=[latest], next_chapter=2))[1]
+        assert "The bridge falls down.\nThis happens in this chapter." in user
+        assert "Open the gate" not in user
+
+
 class TestWriteChapter:
     def test_returns_the_prose_and_its_title(self, model):
         model.replies = ["# The Lantern\n\nBryn climbed the pier."]
@@ -155,6 +163,15 @@ class TestWriteChapter:
         planning["on_text"]("Wants: to light")
         assert seen == [""]
         assert "## Plan for this chapter\nWants: to light the lantern." in writing["messages"][1]["content"]
+
+    def test_a_change_revises_the_chapter_instead_of_planning_a_new_one(self, model):
+        model.replies = ["# The Lantern\n\nBryn climbed the pier in the rain."]
+        current = "# The Lantern\n\nBryn climbed the pier."
+        write_chapter(Path("unused"), world(), WorldState(), revision=Revision(current, "Make it rain."))
+        assert not model.planning
+        user = model.requests[0]["messages"][1]["content"]
+        assert f"## Chapter 1 as it is now\n{current}\n\n## The change the reader asks for\nMake it rain." in user
+        assert "Keep the length about the same" in user and "1,000 words" not in user
 
     def test_a_long_plan_does_not_crowd_out_the_story(self, model):
         model.plan = "Wants: " + "a lantern " * 1000

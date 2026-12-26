@@ -188,9 +188,8 @@ def _places(state: WorldState) -> list[str]:
 
 def _recap(chapter: Chapter) -> str:
     lines = [f"Chapter {chapter.number}: {chapter.title}", chapter.ai_summary or chapter.summary or ""]
-    choice = next((choice for choice in chapter.choices if choice.id == chapter.selected_choice_id), None)
-    if choice:
-        lines.append(f"The reader then chose: {choice.text}")
+    if chapter.chosen:
+        lines.append(f"The reader then chose: {chapter.chosen.text}")
     return "\n".join(line for line in lines if line)
 
 

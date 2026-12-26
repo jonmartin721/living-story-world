@@ -1,0 +1,220 @@
+"""Choosing what happens next, rewriting a chapter and going back to an earlier version."""
+
+import asyncio
+from contextlib import contextmanager
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
+from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
+from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft
+from living_storyworld.webapp import app
+from living_storyworld.world import load_world, save_world
+
+
+def notes(*names):
+    return ChapterNotes(
+        summary=f"About {' and '.join(names)}",
+        characters=[{"name": name, "looks": f"{name}'s looks"} for name in names],
+        choices=[Choice(id="choice-1", text="Stay"), Choice(id="choice-2", text="Leave")],
+    )
+
+
+@contextmanager
+def writing(text, found):
+    title = text.split()[0]
+    draft = GeneratedChapterDraft(markdown=f"# {title}\n\n{text}", title=title)
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft) as write,
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=found),
+    ):
+        yield write
+
+
+async def write(slug, text="Bryn waits.", found=None, *, rewrite=None, stop=None, **options):
+    """Run one chapter job and return its last update and the arguments for the writer."""
+    queue = asyncio.Queue()
+    request = (ChapterRewriteRequest if rewrite else ChapterGenerateRequest)(no_images=True, **options)
+    with writing(text, found or notes("Bryn")) as writer:
+        await run_chapter_job(slug, request, queue, "job", None, chapter_num=rewrite, stop=stop)
+    updates = [queue.get_nowait() for _ in range(queue.qsize())]
+    return updates[-1], writer.call_args and writer.call_args.kwargs
+
+
+@pytest.fixture
+def client(stored_world, monkeypatch):
+    cfg, state, base = stored_world
+    cfg.enable_choices = True
+    save_world(cfg.slug, cfg, state)
+    monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
+    return TestClient(app)
+
+
+class TestVersions:
+    @pytest.mark.asyncio
+    async def test_the_reader_can_go_back_and_forth(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, "First try.", notes("Bryn"))
+        await write(slug, "Second try.", notes("Olin"), rewrite=1)
+        final, _ = await write(slug, "Third try.", notes("Bryn", "Tove"), rewrite=1)
+        assert (final["chapter"]["version"], final["chapter"]["version_count"]) == (3, 3)
+
+        for version, title, people in ((1, "First", {"bryn"}), (2, "Second", {"olin"}), (3, "Third", {"bryn", "tove"})):
+            chapter = client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": version}).json()
+            assert (chapter["title"], chapter["version"], chapter["version_count"]) == (title, version, 3)
+            assert client.get(f"/api/worlds/{slug}/chapters/1/content").json()["content"] == f"# {title}\n\n{title} try."
+            state = load_world(slug)[1]
+            assert set(state.characters) == people
+            assert [other.chapter.version for other in state.chapters[0].other_versions] == [
+                other for other in (1, 2, 3) if other != version
+            ]
+
+    @pytest.mark.asyncio
+    async def test_looks_stay_as_they_are_now(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, "First try.", notes("Bryn"))
+        await write(slug, "Second try.", notes("Bryn"), rewrite=1)
+        cfg, state, dirs = load_world(slug)
+        state.characters["bryn"].looks = "a red coat"
+        save_world(slug, cfg, state, dirs)
+        client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1})
+        assert load_world(slug)[1].characters["bryn"].looks == "a red coat"
+
+    @pytest.mark.asyncio
+    async def test_only_versions_of_the_latest_chapter_can_be_used(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug)
+        await write(slug, rewrite=1)
+        assert client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 3}).status_code == 404
+        await write(slug, choice_id="choice-1")
+        assert client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1}).status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_a_rewrite_after_going_back_gets_a_number_of_its_own(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, "First try.")
+        await write(slug, "Second try.", rewrite=1)
+        client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1})
+        final, _ = await write(slug, "Third try.", rewrite=1)
+        assert (final["chapter"]["version"], final["chapter"]["version_count"]) == (3, 3)
+
+    @pytest.mark.asyncio
+    async def test_deleting_a_chapter_deletes_every_version(self, client, stored_world):
+        slug, base = stored_world[0].slug, stored_world[2]
+        await write(slug)
+        await write(slug, rewrite=1)
+        assert len(list((base / "chapters").iterdir())) == 2
+        assert client.delete(f"/api/worlds/{slug}/chapters/1").status_code == 200
+        assert not list((base / "chapters").iterdir())
+
+    @pytest.mark.asyncio
+    async def test_a_change_goes_to_the_writer_with_the_chapter(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, "First try.")
+        _, asked = await write(slug, "Second try.", rewrite=1)
+        assert asked["revision"] is None
+        _, asked = await write(slug, "Third try.", rewrite=1, change=" Make it rain. ")
+        assert asked["revision"] == ("# Second\n\nSecond try.", "Make it rain.")
+
+
+class TestWhatHappensNext:
+    @pytest.mark.asyncio
+    async def test_the_story_continues_with_the_choice_or_the_readers_own_words(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug)
+        final, _ = await write(slug)
+        assert final["error"] == "Choose what happens next before continuing the story."
+
+        await write(slug, choice_id="choice-2")
+        assert load_world(slug)[1].chapters[0].chosen.text == "Leave"
+        await write(slug, own_choice="  Olin comes back.  ")
+        first, second, _ = client.get(f"/api/worlds/{slug}").json()["chapters"]
+        assert (first["selected_choice_id"], first["own_choice"]) == ("choice-2", None)
+        assert (second["selected_choice_id"], second["own_choice"]) == (None, "Olin comes back.")
+
+    @pytest.mark.asyncio
+    async def test_a_choice_counts_only_once_its_chapter_is_saved(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug)
+        stop = StopSignal()
+        stop.set()
+        final, _ = await write(slug, choice_id="choice-1", stop=stop)
+        assert final["stage"] == "stopped"
+        assert load_world(slug)[1].chapters[0].chosen is None
+
+    def test_worlds_from_before_version_2_still_open(self):
+        chapter = Chapter.from_dict({"number": 1, "title": "One", "filename": "1.md", "choice_reasoning": "It fits."})
+        assert chapter.chosen is None and chapter.version == 1
+
+
+class TestStoppingEarly:
+    @staticmethod
+    async def stop_while_writing(slug, text, *, keep, during_notes=False):
+        """Stop a job once the model has written text, or while it takes notes."""
+        stop, queue, reads = StopSignal(), asyncio.Queue(), []
+
+        def end():
+            stop.keep = keep
+            stop.set()
+
+        def model(*args, on_text, **options):
+            on_text(text)
+            if not during_notes:
+                end()
+                on_text(text)
+            return GeneratedChapterDraft(markdown=f"# Done\n\n{text}", title="Done")
+
+        def read(cfg, state, markdown, *, on_text):
+            reads.append(markdown)
+            if during_notes and len(reads) == 1:
+                end()
+                on_text("{")
+            return notes("Bryn")
+
+        with (
+            patch("living_storyworld.chapter_jobs.write_chapter", side_effect=model),
+            patch("living_storyworld.chapter_jobs.take_notes", side_effect=read),
+        ):
+            await run_chapter_job(slug, ChapterGenerateRequest(no_images=True), queue, "job", None, stop=stop)
+        return [queue.get_nowait() for _ in range(queue.qsize())][-1]
+
+    @pytest.mark.asyncio
+    async def test_what_is_written_can_become_the_chapter(self, client, stored_world):
+        slug = stored_world[0].slug
+        text = '# The Gate\n\nBryn waited.\n\n"Who is it?" She lifted the'
+        final = await self.stop_while_writing(slug, text, keep=True)
+        assert final["stage"] == "complete"
+        assert final["chapter"]["title"] == "The Gate"
+        assert [choice["text"] for choice in final["chapter"]["choices"]] == ["Stay", "Leave"]
+        content = client.get(f"/api/worlds/{slug}/chapters/1/content").json()["content"]
+        assert content == '# The Gate\n\nBryn waited.\n\n"Who is it?"'
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("text", ["", "# Who Goes There?", "# The Gate\n\nBryn lifted the"])
+    async def test_nothing_is_kept_without_a_full_sentence(self, stored_world, text):
+        slug = stored_world[0].slug
+        final = await self.stop_while_writing(slug, text, keep=True)
+        assert final["stage"] == "stopped"
+        assert not load_world(slug)[1].chapters
+
+    @pytest.mark.asyncio
+    async def test_a_finished_chapter_still_gets_its_notes(self, stored_world):
+        slug = stored_world[0].slug
+        final = await self.stop_while_writing(slug, "Bryn waited.", keep=True, during_notes=True)
+        assert final["stage"] == "complete" and "warning" not in final["chapter"]
+        assert final["chapter"]["summary"] == "About Bryn"
+
+    @pytest.mark.asyncio
+    async def test_the_stop_request_says_whether_to_keep_it(self, client, stored_world):
+        from living_storyworld.api import chapters
+        from living_storyworld.api.chapter_progress import ChapterProgress
+
+        slug = stored_world[0].slug
+        job = chapters.active_jobs["job"] = ChapterProgress(slug, "job")
+        url = f"/api/worlds/{slug}/chapters/jobs/job/stop"
+        assert client.post(url, json={"keep": True}).status_code == 200
+        assert job.stop.is_set() and job.stop.keep
+        assert client.post(url).status_code == 200
+        assert not job.stop.keep

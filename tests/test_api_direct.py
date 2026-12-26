@@ -20,9 +20,7 @@ from fastapi import HTTPException
 from living_storyworld.api import chapters, worlds
 from living_storyworld.api.chapters import (
     ChapterGenerateRequest,
-    ChoiceSelectionRequest,
     get_chapter_content,
-    select_choice,
     start_chapter_generation,
 )
 from living_storyworld.api.dependencies import (
@@ -589,102 +587,6 @@ class TestChaptersAPI:
             with pytest.raises(HTTPException) as exc:
                 await get_chapter_content("test-world", 999)
             assert exc.value.status_code == 404
-
-    @pytest.mark.asyncio
-    async def test_select_choice_success(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """select_choice records user's choice selection."""
-        world_dir = tmp_path / "test-world"
-        world_dir.mkdir()
-        mock_dirs = {"base": world_dir}
-
-        # Create chapter with choices
-        choice = Choice(id="c1", text="Go left", description="Turn left")
-        chapter = Chapter(
-            number=1,
-            title="Test",
-            filename="chapter-0001.md",
-            summary="A test",
-            scene_prompt="A scene",
-            characters_in_scene=[],
-            choices=[choice],
-        )
-        sample_world_state.chapters = [chapter]
-
-        with patch("living_storyworld.api.chapters.load_world") as mock_load, patch(
-            "living_storyworld.api.chapters.save_world"
-        ) as mock_save:
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-
-            request = ChoiceSelectionRequest(choice_id="c1")
-            response = await select_choice("test-world", 1, request)
-
-            assert response["success"] is True
-            assert response["choice"]["id"] == "c1"
-            mock_save.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_select_choice_auto(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """select_choice handles auto selection."""
-        world_dir = tmp_path / "test-world"
-        world_dir.mkdir()
-        mock_dirs = {"base": world_dir}
-
-        # Create chapter with choices
-        choice = Choice(id="c1", text="Go left", description="Turn left")
-        chapter = Chapter(
-            number=1,
-            title="Test",
-            filename="chapter-0001.md",
-            summary="A test",
-            scene_prompt="A scene",
-            characters_in_scene=[],
-            choices=[choice],
-        )
-        sample_world_state.chapters = [chapter]
-
-        with patch("living_storyworld.api.chapters.load_world") as mock_load, patch(
-            "living_storyworld.world.save_world"
-        ):
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-
-            request = ChoiceSelectionRequest(choice_id="auto")
-            response = await select_choice("test-world", 1, request)
-
-            assert response["success"] is True
-            assert response["choice"]["id"] == "c1"
-
-    @pytest.mark.asyncio
-    async def test_select_choice_invalid_id(
-        self, tmp_path, sample_world_config, sample_world_state
-    ):
-        """select_choice raises 400 for invalid choice ID."""
-        world_dir = tmp_path / "test-world"
-        mock_dirs = {"base": world_dir}
-
-        choice = Choice(id="c1", text="Go left", description="Turn left")
-        chapter = Chapter(
-            number=1,
-            title="Test",
-            filename="chapter-0001.md",
-            summary="A test",
-            scene_prompt="A scene",
-            characters_in_scene=[],
-            choices=[choice],
-        )
-        sample_world_state.chapters = [chapter]
-
-        with patch("living_storyworld.api.chapters.load_world") as mock_load:
-            mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
-
-            request = ChoiceSelectionRequest(choice_id="invalid")
-            with pytest.raises(HTTPException) as exc:
-                await select_choice("test-world", 1, request)
-            assert exc.value.status_code == 400
-            assert "Invalid choice ID" in exc.value.detail
 
 
 # ============================================================================

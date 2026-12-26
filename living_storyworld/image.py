@@ -87,7 +87,14 @@ def draw_portrait(
 
 
 def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
-    used = {person.portrait for person in state.characters.values()}
+    # People who are only in another version of a chapter keep their portraits.
+    everyone = {
+        person_id: person
+        for chapter in state.chapters
+        for version in chapter.other_versions
+        for person_id, person in WorldState.from_dict(version.after).characters.items()
+    }
+    used = {person.portrait for person in {**everyone, **state.characters}.values()}
     for path in (base_dir / "media" / "portraits").glob("*.png"):
         if path.name not in used:
             try:

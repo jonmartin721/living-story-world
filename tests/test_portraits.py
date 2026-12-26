@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import threading
 from unittest.mock import MagicMock, patch
 from urllib.parse import quote
 
@@ -10,8 +9,8 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from living_storyworld.api.chapters import ChapterGenerateRequest
-from living_storyworld.chapter_jobs import run_chapter_job
+from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
+from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
 from living_storyworld.config import SCENE_FRAMING, STYLE_PACKS
 from living_storyworld.exceptions import LivingStoryworldError, describe_error
 from living_storyworld.generator import GeneratedChapterDraft
@@ -138,7 +137,8 @@ class TestChapters:
             patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
             patch("living_storyworld.chapter_jobs.take_notes", return_value=notes),
         ):
-            await run_chapter_job(slug, ChapterGenerateRequest(), queue, "job", None, stop=stop, **options)
+            request = ChapterRewriteRequest() if options else ChapterGenerateRequest()
+            await run_chapter_job(slug, request, queue, "job", None, stop=stop, **options)
         return [queue.get_nowait() for _ in range(queue.qsize())]
 
     @staticmethod
@@ -157,7 +157,7 @@ class TestChapters:
     @pytest.mark.asyncio
     async def test_a_stop_keeps_the_portraits_already_drawn(self, stored_world, service):
         cfg, _, _ = stored_world
-        stop, draw = threading.Event(), service.generate.side_effect
+        stop, draw = StopSignal(), service.generate.side_effect
 
         def stop_at_the_second(**request):
             if service.requests:
@@ -197,7 +197,7 @@ class TestChapters:
         )
 
     @pytest.mark.asyncio
-    async def test_rewriting_and_deleting_keep_current_portraits_only(self, stored_world, service, monkeypatch):
+    async def test_portraits_stay_for_the_people_of_every_version(self, stored_world, service, monkeypatch):
         cfg, _, base = stored_world
         monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
         await self.write(cfg.slug, self.notes("Bryn"))
@@ -208,11 +208,12 @@ class TestChapters:
         def on_disk():
             return sorted(path.name for path in (base / "media/portraits").iterdir())
 
+        olin = load_world(cfg.slug)[1].characters["olin"].portrait
         await self.write(cfg.slug, self.notes("Bryn", "Tove"), chapter_num=2)
         characters = load_world(cfg.slug)[1].characters
         assert set(characters) == {"bryn", "tove"}
         assert (characters["bryn"].looks, characters["bryn"].portrait) == ("a short person", redrawn["portrait"])
-        assert on_disk() == sorted(person.portrait for person in characters.values())
+        assert on_disk() == sorted([olin, *(person.portrait for person in characters.values())])
 
         assert client.delete(f"/api/worlds/{cfg.slug}/chapters/2").status_code == 200
         assert load_world(cfg.slug)[1].characters["bryn"].portrait == redrawn["portrait"]
