@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { vi } from "vitest";
 
 window.scrollTo = vi.fn();
+window.scrollBy = vi.fn();
 
 // Use the browser's storage, even on Node versions that expose their own global.
 const browserWindow = (
@@ -19,3 +20,6 @@ HTMLDialogElement.prototype.showModal = function () {
 HTMLDialogElement.prototype.close = function () {
   this.removeAttribute("open");
 };
+
+// jsdom has no layout.
+Range.prototype.getBoundingClientRect = () => new DOMRect();

@@ -6,6 +6,7 @@ import type {
   ProviderCatalog,
   SettingsResponse,
   SettingsUpdateRequest,
+  SpeechServer,
 } from "../../api/types";
 import { Workspace } from "../../components/Workspace";
 import { Dialog } from "../../components/Dialog";
@@ -16,6 +17,7 @@ import { ProviderFields } from "./ProviderFields";
 import { ComfyUIFields } from "./ComfyUIFields";
 import { LocalServerFields, modelCount } from "./LocalServerFields";
 import { RunningServers } from "./RunningServers";
+import { SpeechFields } from "./SpeechFields";
 
 type Props = {
   settings: SettingsResponse | null;
@@ -26,7 +28,7 @@ type Props = {
   onAppearance?: () => void;
 };
 
-const NOTHING_RUNNING: LocalServers = { text: [], comfyui: [] };
+const NOTHING_RUNNING: LocalServers = { text: [], comfyui: [], speech: [] };
 
 type Address = Pick<LocalServer, "provider" | "base_url">;
 type CheckedAddress = Address & { server?: LocalServer };
@@ -55,6 +57,7 @@ export function SettingsPanel({
   const [looking, setLooking] = useState(false);
   // The last address someone checked by hand. It wins over the scan.
   const [checked, setChecked] = useState<CheckedAddress | null>(null);
+  const [checkedSpeech, setCheckedSpeech] = useState<SpeechServer>();
   const dirtyCount = Object.keys(changes).length;
   const guard = useUnsavedChanges(dirtyCount > 0, () => {
     if (!busy) onClose();
@@ -73,6 +76,12 @@ export function SettingsPanel({
     (entry) =>
       entry.provider === form.text_provider && entry.base_url === address,
   );
+  const speech = [
+    ...running.speech.filter(
+      (entry) => entry.base_url !== checkedSpeech?.base_url,
+    ),
+    ...(checkedSpeech ? [checkedSpeech] : []),
+  ].map((entry) => ({ ...entry, provider: "speech" }));
   // The scan tries the saved addresses and this computer's usual ports.
   const typedAddress =
     local && address !== settings?.[addressKey(form.text_provider)];
@@ -99,6 +108,8 @@ export function SettingsPanel({
   const lookForServers = () => {
     setLooking(true);
     if (!typedAddress) setChecked(null);
+    if (form.speech_base_url === settings?.speech_base_url)
+      setCheckedSpeech(undefined);
     void api
       .getLocalServers()
       .then(setRunning)
@@ -344,6 +355,48 @@ export function SettingsPanel({
                           </div>
                         </section>
                       ))}
+                    <section className="setting-section">
+                      <div>
+                        <h3>Narration</h3>
+                      </div>
+                      <div>
+                        <RunningServers
+                          servers={speech}
+                          current={{
+                            provider: "speech",
+                            base_url: form.speech_base_url ?? "",
+                          }}
+                          looking={looking}
+                          describe={({ voices }) =>
+                            `${voices.length} ${voices.length === 1 ? "voice" : "voices"}`
+                          }
+                          onUse={(found) => {
+                            change("speech_base_url", found.base_url);
+                            change("speech_voice", "");
+                          }}
+                          onLook={lookForServers}
+                        />
+                        {!speech.length && !looking && (
+                          <a
+                            className="provider-link"
+                            href="https://github.com/jonmartin721/living-story-world#narration"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            How to get Kokoro
+                          </a>
+                        )}
+                        <SpeechFields
+                          address={form.speech_base_url ?? ""}
+                          voice={form.speech_voice ?? ""}
+                          server={speech.find(
+                            (entry) => entry.base_url === form.speech_base_url,
+                          )}
+                          onChange={change}
+                          onChecked={setCheckedSpeech}
+                        />
+                      </div>
+                    </section>
                     <details className="advanced-fields">
                       <summary>
                         Writing instructions <span>Optional</span>

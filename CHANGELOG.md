@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Listen to a chapter with Kokoro or another speech server on your computer or network. The sentence being read is marked, and you can skip by paragraph and change the voice and speed
+
 ## [2.0.0] - 2026-12-26
 
 Local models can now write and illustrate a whole story, so this version is built around them. With local models, your stories and pictures stay on your own machines. Hosted services are optional.

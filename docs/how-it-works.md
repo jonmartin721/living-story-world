@@ -4,6 +4,7 @@
 - [Writing a chapter](#writing-a-chapter)
 - [Progress streaming](#progress-streaming)
 - [Illustrations](#illustrations)
+- [Narration](#narration)
 - [Providers](#providers)
 - [Files](#files)
 - [Design decisions](#design-decisions)
@@ -65,6 +66,19 @@ With FLUX.2 klein in ComfyUI, anyone new gets a portrait first. The scene is the
 
 A person's looks are written down when they first appear and stay the same until you change them in **Lore**.
 
+## Narration
+
+A chapter is read in parts of up to 300 characters, cut between sentences. The first part is ready within a few seconds, and the next ones are made while it plays:
+
+| Request | Response |
+| --- | --- |
+| `GET /api/worlds/{slug}/narration/{chapter file}` | `{"parts":[{"paragraph":0,"sentences":["..."]}]}` |
+| `POST /api/worlds/{slug}/narration/{chapter file}/{index}` | `{"audio":"/worlds/...","starts":[0.0,4.2]}` for one part, with the second each sentence starts at |
+
+Kokoro reports when it says each word, and the sentence times come from that. Other servers don't, so `starts` is `null` and the page estimates the times from the length of the sentences.
+
+A recording's file name is a hash of its server, voice and text, so it's used again until one of them changes, even when the server is off. The recordings of a chapter are replaced when you listen in another voice, and deleted when you rewrite or delete the chapter.
+
 ## Providers
 
 Text providers share a synchronous interface: pass chat messages to `generate()` and receive a `TextGenerationResult` with content, provider, model and an estimated cost. For example, to use the provider and model selected in Settings:
@@ -101,6 +115,7 @@ worlds/<slug>/
 ├── media/
 │   ├── scenes/          # Scene illustrations (PNG)
 │   ├── portraits/       # Character portraits (PNG)
+│   ├── narration/       # Recordings of chapters read aloud (MP3)
 │   └── index.json       # Media metadata registry
 └── web/
     └── index.html       # Static HTML export (via build command)

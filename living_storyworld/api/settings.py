@@ -7,6 +7,7 @@ import requests
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from ..exceptions import LivingStoryworldError
 from ..providers.catalog import (
     IMAGE_PROVIDERS,
     REVIEWED_ON,
@@ -16,6 +17,7 @@ from ..providers.catalog import (
 from ..providers.discovery import SERVERS, find_servers, is_comfyui
 from ..providers.local import LocalServer, validate_local_url
 from ..providers.local_image import find_klein, missing_klein, validate_workflow
+from ..providers.speech import SpeechProvider, SpeechServer
 from ..settings import UserSettings, load_user_settings, save_user_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -120,6 +122,8 @@ class SettingsResponse(BaseModel):
     comfyui_base_url: str
     comfyui_workflow: str
     comfyui_prompt_node: str
+    speech_base_url: str
+    speech_voice: str
     ollama_base_url: str
     local_base_url: str
     local_reasoning_effort: str
@@ -151,6 +155,8 @@ class SettingsUpdateRequest(BaseModel):
     comfyui_base_url: Optional[str] = Field(None, max_length=500)
     comfyui_workflow: Optional[str] = Field(None, max_length=1000000)
     comfyui_prompt_node: Optional[str] = Field(None, max_length=100)
+    speech_base_url: Optional[str] = Field(None, max_length=500)
+    speech_voice: Optional[str] = Field(None, max_length=200)
     ollama_base_url: Optional[str] = Field(None, max_length=500)
     local_base_url: Optional[str] = Field(None, max_length=500)
     local_reasoning_effort: Optional[str] = Field(None, max_length=20)
@@ -195,6 +201,8 @@ async def get_settings():
         comfyui_base_url=settings.comfyui_base_url,
         comfyui_workflow=settings.comfyui_workflow,
         comfyui_prompt_node=settings.comfyui_prompt_node,
+        speech_base_url=settings.speech_base_url,
+        speech_voice=settings.speech_voice,
         **key_status,
         global_instructions=settings.global_instructions,
         default_style_pack=settings.default_style_pack,
@@ -244,7 +252,7 @@ async def update_settings(request: SettingsUpdateRequest):
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
         settings.comfyui_workflow, settings.comfyui_prompt_node = workflow, node
-    for field in ("ollama_base_url", "local_base_url"):
+    for field in ("ollama_base_url", "local_base_url", "speech_base_url"):
         value = getattr(request, field)
         if value is not None:
             try:
@@ -301,6 +309,9 @@ async def update_settings(request: SettingsUpdateRequest):
 
     if request.local_context_tokens is not None:
         settings.local_context_tokens = request.local_context_tokens
+
+    if request.speech_voice is not None:
+        settings.speech_voice = request.speech_voice
 
     if request.global_instructions is not None:
         settings.global_instructions = request.global_instructions
@@ -365,16 +376,28 @@ def check_local_models(request: LocalConnectionRequest) -> LocalServer:
         raise HTTPException(status_code=400, detail=f"{server.explain(exc).user_message}.") from exc
 
 
+@router.post("/speech")
+def check_speech(request: LocalConnectionRequest) -> SpeechServer:
+    """The voices of a speech server."""
+    try:
+        return SpeechProvider(request.base_url, timeout=8).read_server()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LivingStoryworldError as exc:
+        raise HTTPException(status_code=400, detail=f"{exc.user_message}.") from exc
+
+
 class LocalServersResponse(BaseModel):
     text: list[LocalServer]
     comfyui: list[str]
+    speech: list[SpeechServer]
 
 
 @router.get("/local-servers")
 def get_local_servers() -> LocalServersResponse:
-    """The model servers and ComfyUI that are running now."""
-    text, comfyui = find_servers(load_user_settings())
-    return LocalServersResponse(text=text, comfyui=comfyui)
+    """The model servers, ComfyUI and speech servers that are running now."""
+    text, comfyui, speech = find_servers(load_user_settings())
+    return LocalServersResponse(text=text, comfyui=comfyui, speech=speech)
 
 
 @router.post("/clear-keys")

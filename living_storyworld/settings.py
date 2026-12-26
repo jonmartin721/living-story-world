@@ -36,6 +36,8 @@ class UserSettings:
     comfyui_base_url: str = "http://127.0.0.1:8188"
     comfyui_workflow: str = ""
     comfyui_prompt_node: str = ""
+    speech_base_url: str = "http://127.0.0.1:8880/v1"
+    speech_voice: str = ""  # Empty uses the server's first voice
 
     # API keys for various providers
     openai_api_key: Optional[str] = None

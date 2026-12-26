@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ..chapter_jobs import ProgressSink, run_chapter_job
 from ..image import delete_unused_portraits
 from ..memory import keep_appearances
+from ..narration import delete_unused_narration
 from ..storage import WORLDS_DIR, validate_slug
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
@@ -325,6 +326,7 @@ async def _delete_chapter(slug: str, chapter_num: int):
         executor, _delete_chapter_assets, dirs["base"], chapter.filename, chapter_num
     )
     await loop.run_in_executor(executor, delete_unused_portraits, dirs["base"], state)
+    await loop.run_in_executor(executor, delete_unused_narration, dirs["base"], state)
     return {"success": True, "message": f"Chapter {chapter_num} deleted"}
 
 

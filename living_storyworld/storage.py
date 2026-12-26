@@ -72,19 +72,27 @@ def read_text(path: Path) -> str:
 
 def write_text(path: Path, text: str) -> None:
     """Replace one complete file, preserving its previous contents on failure."""
+    _replace_file(path, text, mode="w", encoding="utf-8")
+
+
+def write_bytes(path: Path, data: bytes) -> None:
+    """Replace one complete file, preserving its previous contents on failure."""
+    _replace_file(path, data, mode="wb")
+
+
+def _replace_file(path: Path, content: Any, **options: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
             dir=path.parent,
             prefix=f".{path.name}.",
             suffix=".tmp",
             delete=False,
+            **options,
         ) as handle:
             temporary = Path(handle.name)
-            handle.write(text)
+            handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)

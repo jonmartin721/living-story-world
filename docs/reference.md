@@ -2,6 +2,7 @@
 
 - [Local models](#local-models)
 - [ComfyUI workflows](#comfyui-workflows)
+- [Speech servers](#speech-servers)
 - [Hosted services](#hosted-services)
 - [API keys and settings](#api-keys-and-settings)
 - [Story types](#story-types)
@@ -24,6 +25,14 @@ Local writing never falls back to a cloud service. Ollama's cloud models aren't 
 The app draws with FLUX.2 klein 4B unless you import a workflow. Export yours from ComfyUI in API format. It needs a Save Image node.
 
 After you select its positive prompt node, the app replaces that prompt and the seeds, and leaves the model and image size alone. ComfyUI's cloud API nodes can incur charges.
+
+## Speech servers
+
+The app looks for Kokoro at `http://127.0.0.1:8880/v1`. If yours is somewhere else, enter its address under **Narration** in Settings. It has to be on this computer or your own network.
+
+Other servers work if they have the OpenAI speech API (`/v1/audio/speech`) and list their voices at `/v1/audio/voices`. Only Kokoro says when each word is spoken, so with other servers the marked sentence can be a little early or late.
+
+Kokoro also has a version for NVIDIA graphics cards, but the one for processors is fast enough. A 16-core desktop processor read a 3-minute chapter in 17 seconds, and in 80 seconds while other programs kept it busy.
 
 ## Hosted services
 
@@ -109,6 +118,7 @@ Some basic protections are in place:
 - Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
 - Chapter length is a target. In testing, a 31B local model wrote about 1.6 times the chosen length and a 4B one about three quarters of it
 - ComfyUI and AI Horde pictures time out after five minutes
+- The narrator reads everyone in the same voice
 - There's no overview of the choices you could have made
 - Only the latest chapter can be rewritten or deleted, or have its choice changed, because later chapters build on it
 - Rewriting a chapter keeps the old text file, but the app can't restore it yet

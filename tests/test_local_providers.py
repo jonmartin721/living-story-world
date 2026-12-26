@@ -492,12 +492,17 @@ def usual_ports(monkeypatch):
         monkeypatch.setattr(discovery, "OLLAMA_PORT", ports.get("ollama", 9))
         monkeypatch.setattr(discovery, "LOCAL_PORTS", ports.get("local", ()))
         monkeypatch.setattr(discovery, "COMFYUI_PORTS", ports.get("comfyui", ()))
+        monkeypatch.setattr(discovery, "KOKORO_PORT", 9)
 
     use()
     return use
 
 
-OFF = {"ollama_base_url": "http://127.0.0.1:9/v1", "local_base_url": "http://127.0.0.1:9/v1"}
+OFF = {
+    "ollama_base_url": "http://127.0.0.1:9/v1",
+    "local_base_url": "http://127.0.0.1:9/v1",
+    "speech_base_url": "http://127.0.0.1:9/v1",
+}
 
 
 def test_servers_on_their_usual_ports_are_found(model_server, pages, usual_ports, monkeypatch):
@@ -520,6 +525,7 @@ def test_servers_on_their_usual_ports_are_found(model_server, pages, usual_ports
             }
         ],
         "comfyui": [url.removesuffix("/v1")],
+        "speech": [],
     }
 
 
@@ -527,14 +533,14 @@ def test_a_server_is_listed_once_and_under_the_saved_address(model_server, usual
     port = int(model_server[0].split(":")[2].removesuffix("/v1"))
     usual_ports(local=(port,))
     saved = f"http://localhost:{port}/v1"
-    found, _ = discovery.find_servers(UserSettings(**{**OFF, "local_base_url": saved}))
+    found = discovery.find_servers(UserSettings(**{**OFF, "local_base_url": saved}))[0]
     assert [server.base_url for server in found] == [saved]
 
 
 def test_both_kinds_of_server_are_tried_at_a_shared_address(model_server, pages, usual_ports):
     url, _ = model_server
     del pages["/api/tags"]
-    found, _ = discovery.find_servers(UserSettings(ollama_base_url=url, local_base_url=url))
+    found = discovery.find_servers(UserSettings(**{**OFF, "ollama_base_url": url, "local_base_url": url}))[0]
     assert [server.provider for server in found] == ["local"]
 
 
