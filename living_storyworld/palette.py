@@ -166,7 +166,8 @@ def picture_palette(pictures: Sequence[Image.Image]) -> Palette:
     for pixel in pixels:
         if math.hypot(pixel[1], pixel[2]) > COLORFUL:
             slices[int(math.atan2(pixel[2], pixel[1]) % math.tau / math.tau * HUES) % HUES].append(pixel)
-    if sum(map(len, slices)) < len(pixels) / 50:
+    colored = sum(map(len, slices)) / len(pixels)
+    if colored < 0.02:
         gray = _average(pixels)
         return make_palette(gray, gray, brightness)
 
@@ -176,8 +177,10 @@ def picture_palette(pictures: Sequence[Image.Image]) -> Palette:
     def color(pixel: Lab) -> float:
         return math.hypot(pixel[1], pixel[2])
 
-    # The ground continues the main color. What to click gets the most vivid one, rather a different one.
-    base = _average(max((around(number) for number in range(HUES)), key=lambda group: sum(map(color, group))))
+    # The ground continues the color that covers the most, and stays gray where little of the picture has any.
+    # What to click gets the most vivid color, rather a different one.
+    lightness, chroma, hue = _average(max(map(around, range(HUES)), key=len))
+    base = lightness, chroma * min(1.0, colored * 4), hue
     accent, strength = base, 0.0
     for group in map(around, range(HUES)):
         vivid = sorted(group, key=color)[-max(1, len(group) // 5) :] if len(group) > len(pixels) / 200 else []

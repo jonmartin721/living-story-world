@@ -52,6 +52,14 @@ def test_the_ground_follows_the_main_color_and_the_button_the_vivid_one():
     assert 35 < hue(glow) < 60
 
 
+def test_a_vivid_coat_does_not_outweigh_a_muted_sky():
+    scene = picture("#5a7088")
+    scene.paste("#e0b020", (80, 0, 140, 90))
+    ground, *_, glow, _ = picture_palette([scene]).to_dict()["dark"]
+    assert 190 < hue(ground) < 230
+    assert 35 < hue(glow) < 60
+
+
 def test_every_picture_of_the_world_counts():
     blue, coat = picture("#28486a"), picture("#28486a", "#f0c020")
     assert 190 < hue(picture_palette([blue]).to_dict()["dark"][5]) < 260
@@ -61,6 +69,14 @@ def test_every_picture_of_the_world_counts():
 def test_a_picture_in_black_and_white_gets_no_colors():
     ground, *_, ink, _, glow, on_glow = picture_palette([picture("#404040", "#e0e0e0")]).to_dict()["dark"]
     assert (glow, on_glow) == (ink, ground)
+
+
+def test_a_little_color_does_not_tint_the_ground():
+    scene = picture("#202020")
+    scene.paste("#6a5020", (0, 0, 20, 30))
+    ground, *_, glow, _ = picture_palette([scene]).to_dict()["dark"]
+    assert max(rgb(ground)) - min(rgb(ground)) < 0.04
+    assert 25 < hue(glow) < 60
 
 
 @pytest.mark.parametrize("main, prefers", [("#28486a", "dark"), ("#f0e4c8", "light")])
