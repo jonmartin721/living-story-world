@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { LocalServer, SettingsUpdateRequest } from "../../api/types";
 
@@ -18,6 +18,11 @@ function contextNote(
   limit: number | null | undefined,
   chosen: number,
 ) {
+  if (provider === "ollama" && limit && limit < ENOUGH_CONTEXT)
+    return {
+      warning: true,
+      text: `This model was made for only ${tokens(limit)}, so it forgets earlier parts of the story. Choose one made for ${ENOUGH_CONTEXT.toLocaleString()} or more.`,
+    };
   if (server && limit && limit < ENOUGH_CONTEXT)
     return {
       warning: true,
@@ -26,7 +31,7 @@ function contextNote(
   if (server && limit && chosen > limit)
     return {
       warning: false,
-      text: `${server.name} allows ${tokens(limit)}, so the app uses that.`,
+      text: `This model can use up to ${tokens(limit)}, so the app uses that.`,
     };
   if (chosen && chosen < ENOUGH_CONTEXT)
     return {
@@ -66,13 +71,20 @@ export function LocalServerFields({
   server?: LocalServer;
   onAddress: (value: string) => void;
   onChange: (key: keyof SettingsUpdateRequest, value: string | number) => void;
-  onChecked: (server: LocalServer) => void;
+  /** Called without a server when nothing usable answered. */
+  onChecked: (address: string, server?: LocalServer) => void;
 }) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState({ target: "", text: "" });
   const target = `${provider} ${address}`;
   const latest = useRef(target);
   latest.current = target;
+  useEffect(
+    () => () => {
+      latest.current = "";
+    },
+    [],
+  );
 
   const check = async () => {
     setChecking(true);
@@ -80,7 +92,7 @@ export function LocalServerFields({
     try {
       const found = await api.checkLocalModels(provider, address);
       if (latest.current !== target) return;
-      onChecked(found);
+      onChecked(found.base_url, found);
       onAddress(found.base_url);
       setResult({
         target: `${provider} ${found.base_url}`,
@@ -89,14 +101,20 @@ export function LocalServerFields({
           : `Connected to ${found.name}, but it has no models yet.`,
       });
     } catch (e) {
+      if (latest.current !== target) return;
+      onChecked(address);
       setResult({ target, text: (e as Error).message });
     } finally {
       setChecking(false);
     }
   };
 
-  const used = server?.models.find((entry) => entry.id === model);
-  const chosen = used ?? (model ? undefined : server?.models[0]);
+  const models = server?.models ?? [];
+  // A server with one model answers to any name.
+  const chosen =
+    !model || models.length === 1
+      ? models[0]
+      : models.find((entry) => entry.id === model);
   const note = contextNote(
     provider,
     chosen && server,

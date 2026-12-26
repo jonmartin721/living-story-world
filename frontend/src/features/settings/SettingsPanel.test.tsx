@@ -1,4 +1,10 @@
-﻿import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+﻿import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { SettingsPanel } from "./SettingsPanel";
 import { api } from "../../api/client";
 import type { SettingsResponse } from "../../api/types";
@@ -287,6 +293,99 @@ it("offers a running ComfyUI for illustrations", async () => {
     expect(onSave).toHaveBeenCalledWith({
       image_provider: "comfyui",
       default_image_model: "workflow",
+    }),
+  );
+});
+
+const remote = {
+  provider: "local",
+  name: "vLLM",
+  base_url: "http://192.168.1.20:8000/v1",
+  models: [
+    { ...llamaCpp.models[0], id: "big-model" },
+    { ...llamaCpp.models[0], id: "small-model" },
+  ],
+};
+const onLlamaCpp = {
+  text_provider: "local",
+  local_base_url: llamaCpp.base_url,
+  default_text_model: "story-model",
+};
+const addressField = () =>
+  screen.findByRole("textbox", { name: /Server address/ });
+
+it("keeps a checked server on another computer after looking again", async () => {
+  vi.mocked(api.checkLocalModels).mockResolvedValue(remote);
+  open({ ...onLlamaCpp, local_base_url: "http://127.0.0.1:1234/v1" });
+  fireEvent.change(await addressField(), {
+    target: { value: remote.base_url },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+  await screen.findByText(/Connected to vLLM/);
+  fireEvent.change(screen.getByRole("combobox", { name: "Writing model" }), {
+    target: { value: "small-model" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Look again" }));
+  await screen.findByRole("button", { name: "Look again" });
+  expect(screen.getByText("In use")).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Writing model" })).toHaveValue(
+    "small-model",
+  );
+});
+
+it("stops listing a server that no longer answers", async () => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [llamaCpp],
+    comfyui: [],
+  });
+  vi.mocked(api.checkLocalModels).mockRejectedValue(new Error("Not answering"));
+  open(onLlamaCpp);
+  expect(await screen.findByText("In use")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+  expect(await screen.findByText("Not answering")).toBeInTheDocument();
+  expect(screen.queryByText("In use")).not.toBeInTheDocument();
+});
+
+it("ignores a check that finishes after moving to another section", async () => {
+  let answer = (_: typeof remote) => {};
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [llamaCpp],
+    comfyui: [],
+  });
+  vi.mocked(api.checkLocalModels).mockReturnValue(
+    new Promise((resolve) => (answer = resolve)),
+  );
+  open({ ...onLlamaCpp, local_base_url: "http://192.168.1.20:8000" });
+  await addressField();
+  fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Connections" }));
+  fireEvent.click(screen.getByRole("button", { name: "Story generation" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Use llama.cpp/ }));
+  await act(async () => answer(remote));
+  expect(await addressField()).toHaveValue(llamaCpp.base_url);
+});
+
+it("warns about the only model of a server even when another name is saved", async () => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [llamaCpp],
+    comfyui: [],
+  });
+  open({ ...onLlamaCpp, default_text_model: "last-weeks-model" });
+  expect(await screen.findByText(/forgets earlier parts/)).toBeInTheDocument();
+});
+
+it("sends the model along with a new provider even when its name stays the same", async () => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [{ ...llamaCpp, provider: "ollama", name: "Ollama" }],
+    comfyui: [],
+  });
+  const onSave = open({ ...onLlamaCpp, ollama_base_url: llamaCpp.base_url });
+  fireEvent.click(await screen.findByRole("button", { name: /Use Ollama/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({
+      text_provider: "ollama",
+      default_text_model: "story-model",
     }),
   );
 });
