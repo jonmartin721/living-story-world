@@ -1,0 +1,125 @@
+# How it works
+
+- [Memory](#memory)
+- [Writing a chapter](#writing-a-chapter)
+- [Progress streaming](#progress-streaming)
+- [Illustrations](#illustrations)
+- [Providers](#providers)
+- [Files](#files)
+- [Design decisions](#design-decisions)
+
+## Memory
+
+You write these, and every chapter gets them:
+
+- **Memory:** world lore, background and key facts
+- **Author's note:** style guidance, placed after the story so far
+- **World instructions:** rules for this world only
+- **Story type:** guidance for the genre
+
+The app adds as much of the story as fits the model's context size, in this order:
+
+1. The people and places so far, with each character's current status
+2. The latest chapters in full, up to three
+3. Summaries of earlier chapters, starting with the three most recent and the ones related to what comes next. A chapter whose summary doesn't fit is listed by title
+4. Up to five passages from earlier chapters that share the most distinctive words with the last chapter and the reader's choice
+
+The search for related chapters and passages runs on your computer and doesn't need an embedding model.
+
+## Writing a chapter
+
+Every chapter takes two requests. The first asks for prose only, so the model can concentrate on the story and the reader can follow along. The second reads the finished chapter and takes notes as JSON:
+
+```json
+{
+  "summary": "...",
+  "characters": [{"name": "...", "description": "...", "looks": "...", "status": "..."}],
+  "locations": [{"name": "...", "description": "..."}],
+  "image_prompt": "...",
+  "choices": [{"text": "...", "description": "..."}]
+}
+```
+
+The server is asked to enforce that shape where it supports JSON schemas. If the notes fail twice, the chapter is still saved and the reader shows a warning. Characters and places are merged into `WorldState` by name. A character's `status` (where they are and what's true for them now) is replaced after each chapter they appear in.
+
+## Progress streaming
+
+Chapters are streamed with Server-Sent Events. If the connection drops, the page checks the job's status instead:
+
+| Request | Response |
+| --- | --- |
+| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job |
+| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"..."}`; `stopped` means it was stopped before it was saved |
+| `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, `stopped`, or `error`) plus progress, chapter, and error fields |
+| `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Stops the job. Once the chapter is saved, this skips its illustration |
+
+Listen with `addEventListener("progress", ...)` and `addEventListener("complete", ...)`, rather than `onmessage`, because the stream uses named events. The React [useEventStream hook](../frontend/src/hooks/useEventStream.ts) handles terminal events and status recovery.
+
+Reconnecting readers receive the latest status or completed chapter without starting another generation. Completed jobs stay in memory for up to 10 minutes (at most 100 results). Restarting the server clears them.
+
+## Illustrations
+
+The notes include one moment from the chapter as a picture, with everyone in it by name. Before drawing it, the app adds what each person looks like after their name.
+
+With FLUX.2 klein in ComfyUI, anyone new gets a portrait first. The scene is then drawn with up to four portraits as reference pictures, and the prompt says which picture shows whom. Other services get the written looks only.
+
+A person's looks are written down when they first appear and stay the same until you change them in **Lore**.
+
+## Providers
+
+Text providers share a synchronous interface: pass chat messages to `generate()` and receive a `TextGenerationResult` with content, provider, model and an estimated cost. For example, to use the provider and model selected in Settings:
+
+```python
+from living_storyworld.providers import get_text_provider
+from living_storyworld.settings import get_api_key_for_provider, load_user_settings
+
+settings = load_user_settings()
+provider = get_text_provider(
+    settings.text_provider,
+    api_key=get_api_key_for_provider(settings.text_provider, settings),
+)
+result = provider.generate(
+    [{"role": "user", "content": "Write an opening scene in a clockmaker's workshop."}],
+    model=settings.default_text_model or None,
+)
+print(result.content)
+```
+
+`generate()` also takes `on_text`, a function that receives the reply so far while the model writes, and `schema`, a JSON schema for the reply.
+
+Image providers follow the same pattern. One that can copy people from pictures says so with `takes_references`.
+
+## Files
+
+Worlds are plain files in `worlds/`:
+
+```
+worlds/<slug>/
+├── config.json          # WorldConfig (editable title, theme, models, style)
+├── world.json           # WorldState (mutable: characters, locations, chapters)
+├── chapters/            # Generated markdown content
+├── media/
+│   ├── scenes/          # Scene illustrations (PNG)
+│   ├── portraits/       # Character portraits (PNG)
+│   └── index.json       # Media metadata registry
+└── web/
+    └── index.html       # Static HTML export (via build command)
+```
+
+## Design decisions
+
+### Why Server-Sent Events instead of WebSockets?
+
+Updates only go one way, from the server to the page, so WebSockets would be overkill. Server-Sent Events are simpler on the server and browsers reconnect on their own.
+
+### Why dataclasses instead of SQLAlchemy?
+
+Plain JSON keeps the dependencies light and the world files readable. Being able to `cat world.json` and see every character and place helps a lot when debugging, and an ORM would be overhead for what is really a document store.
+
+### Why FastAPI + PyWebView?
+
+I wanted the web app, desktop app and command line to share one backend. FastAPI's async support made streaming easy, and PyWebView puts the web app in its own window without the size of Electron.
+
+### Why support several providers?
+
+Vendor lock-in sucks, and each one is good at something different. A local model is private and has no API bill, Gemini has a free tier, and OpenRouter reaches many other companies' models with one key.

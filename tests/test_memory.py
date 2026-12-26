@@ -102,6 +102,28 @@ def test_a_story_too_long_for_its_titles_still_fits(story, tmp_path):
 
 
 class TestRemember:
+    @pytest.mark.parametrize(
+        "known, name, same",
+        [
+            ("Hollis", "Hollis Finch", True),
+            ("Hollis Finch", "Hollis", True),
+            ("Hollis", "Hollis of the Orchard", True),
+            ("Hollis's mother", "Mother", True),
+            ("Hollis", "Hollis's mother", False),
+            ("Hollis", "Hollis\u2019 mother", False),
+            ("Hollis's mother", "Hollis", False),
+            ("Hollis", "The mother of Hollis", False),
+            ("Harbor", "Hollis of Harbor", False),
+        ],
+    )
+    def test_relatives_are_not_mistaken_for_the_person(self, known, name, same):
+        state = WorldState()
+        for number, called in enumerate((known, name), 1):
+            remember(state, ChapterNotes(characters=[{"name": called, "status": f"Status {number}."}]), number)
+        assert [person.status for person in state.characters.values()] == (
+            ["Status 2."] if same else ["Status 1.", "Status 2."]
+        )
+
     def test_status_moves_on_and_description_stays(self):
         state = WorldState()
         remember(state, ChapterNotes(characters=[{"name": "Pax", "description": "A diver.", "status": "On the pier."}]), 1)

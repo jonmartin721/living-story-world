@@ -24,13 +24,23 @@ def _words(text: str) -> list[str]:
     return [word for word in re.findall(r"\w+", text.casefold()) if word not in {"a", "an", "the"}]
 
 
+def _is_part_of(short: str, full: str) -> bool:
+    """Whether short is the same person as full, without a surname or title.
+
+    "Bryn" is part of "Captain Bryn" and "Bryn of the Pier", but "Bryn's mother" and "the mother
+    of Bryn" are somebody else.
+    """
+    own = re.split(r"\sof\s", re.sub(r".*(?:['\u2019]s|s['\u2019])\s", "", full))[0]
+    return set(_words(short)) < set(_words(full)) and set(_words(short)) <= set(_words(own))
+
+
 def _known(entries: dict, name: str, *, partial: bool):
     """The entry already kept under a name. partial also accepts a missing surname or title."""
     words = set(_words(name))
     exact = [entry for entry in entries.values() if set(_words(entry.name)) == words]
     if exact or not partial:
         return exact[0] if exact else None
-    similar = [entry for entry in entries.values() if words < set(_words(entry.name)) or set(_words(entry.name)) < words]
+    similar = [entry for entry in entries.values() if _is_part_of(name, entry.name) or _is_part_of(entry.name, name)]
     return similar[0] if len(similar) == 1 else None
 
 

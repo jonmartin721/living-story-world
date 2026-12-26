@@ -1,0 +1,115 @@
+# Reference
+
+- [Local models](#local-models)
+- [ComfyUI workflows](#comfyui-workflows)
+- [Hosted services](#hosted-services)
+- [API keys and settings](#api-keys-and-settings)
+- [Story types](#story-types)
+- [Command line](#command-line)
+- [Security](#security)
+- [Known limits](#known-limits)
+
+## Local models
+
+**Context size** is how much text the model can read at once. The app uses it to decide how much of the story to send. **Automatic** follows what the server reports, up to 32,768 tokens, and uses 8,192 for Ollama and for servers that don't report a size. You can choose more if your video memory allows it. Below 8,192 tokens the model forgets earlier parts of the story, and Settings warns you about it.
+
+**Reasoning** is off by default because chapters are written faster without it. Choose **Use server default** if your server doesn't support that setting.
+
+**Other computers and ports** work too. Choose **Local OpenAI-compatible server** and enter the address, such as `http://192.168.1.20:1234/v1`.
+
+Local writing never falls back to a cloud service. Ollama's cloud models aren't offered, because they run on Ollama's servers. Check a model's license before you publish what it writes.
+
+## ComfyUI workflows
+
+The app draws with FLUX.2 klein 4B unless you import a workflow. Export yours from ComfyUI in API format. It needs a Save Image node.
+
+After you select its positive prompt node, the app replaces that prompt and the seeds, and leaves the model and image size alone. ComfyUI's cloud API nodes can incur charges.
+
+## Hosted services
+
+The app only uses the service you selected, even when a key for another one is saved.
+
+- [**Gemini**](https://ai.google.dev/gemini-api/docs/pricing) has a free tier with limited use. It needs a key
+- [**OpenRouter**](https://openrouter.ai/models) reaches models from many other companies with one key, and some of them are free
+- **OpenAI** is paid
+- **AI Horde** draws illustrations for free with an account key. Volunteers' computers do the work, so they receive your prompts and the queue can be slow. Requests time out after five minutes. Anonymous keys aren't supported, because anonymous images are shared with a dataset
+
+## API keys and settings
+
+Local writing needs no cloud key. For optional hosted services, add a key under **Settings → Connections**; the browser is only told whether a key is saved. Keys are stored in plain text in `~/.config/living_storyworld/config.json` (or `$XDG_CONFIG_HOME/living_storyworld/config.json`). The app tries to limit who can read that file, but the keys aren't encrypted.
+
+If your local OpenAI-compatible server requires a key, save it under Connections or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one.
+
+Worlds use the model chosen in Settings. To give one world its own model, open **Edit world → Additional details**. That override is only used with providers that offer the model, so switching providers in Settings never sends a model name to the wrong service. If a Gemini model has been retired, the app says so and doesn't switch models for you.
+
+## Story types
+
+- `cozy-adventure` - Character-driven stories with gentle stakes (think Stardew Valley)
+- `epic-fantasy` - High fantasy with kingdoms, magic, and large-scale conflicts
+- `solarpunk-explorer` - Hopeful eco-futurism and community building
+- `whimsical-fairy-tale` - Modern fairy tales with charm and moral elements
+- `noir-mystery` - Urban crime stories with cynical detectives
+- `gothic-horror` - Atmospheric horror with family secrets and dread
+- `cosmic-horror` - Existential stories about incomprehensible forces (Lovecraftian)
+- `cyberpunk-noir` - Near-future tech noir with corporate intrigue
+- `slice-of-life` - Everyday moments and character relationships
+- `historical-intrigue` - Period stories with political maneuvering
+- `post-apocalyptic` - Survival and rebuilding after societal collapse
+- `space-opera` - Grand interstellar adventures
+
+Each one changes the model's temperature and its writing instructions.
+
+## Command line
+
+```bash
+# New world (--image-model overrides the one in Settings)
+python3 -m living_storyworld.cli init \
+  --title "World Name" \
+  --theme "Theme description" \
+  --style storybook-ink
+
+# Chapter generation (--preset changes the story type for this chapter)
+python3 -m living_storyworld.cli chapter \
+  --world world-slug \
+  --preset cozy-adventure
+
+# Scene image generation
+python3 -m living_storyworld.cli image scene \
+  --world world-slug \
+  --chapter 1
+
+# Static HTML build (shareable export)
+python3 -m living_storyworld.cli build --world world-slug
+
+# Configuration management
+python3 -m living_storyworld.cli setup
+
+# Launch web interface
+python3 -m living_storyworld.cli web --no-browser --port 8001
+
+# Launch the desktop app
+python3 -m living_storyworld.cli desktop
+```
+
+## Security
+
+This runs on localhost only by default (`127.0.0.1`). Don't expose it to the internet: there's no login or rate limiting, and it hasn't had a security audit.
+
+Some basic protections are in place:
+
+- Slug validation prevents path traversal attacks (`../../../etc/passwd` won't work)
+- Illustrations are checked to be real images before they are saved, and ones from ComfyUI and AI Horde are limited to 50 MB
+- HTML output is escaped to prevent XSS
+- CORS is locked to localhost origins, and changes requested by other websites are refused
+- The settings file is saved with owner-only permissions (`600`) where the operating system supports it
+
+## Known limits
+
+- Only one change per world runs at a time, and only within one running app. Don't run two copies, or the command line and the app, on the same world
+- Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
+- Chapter length is a target. In testing, a 31B local model wrote about 1.6 times the chosen length and a 4B one about three quarters of it
+- ComfyUI and AI Horde pictures time out after five minutes
+- There's no overview of the choices you could have made
+- Only the latest chapter can be rewritten or deleted, or have its choice changed, because later chapters build on it
+- Rewriting a chapter keeps the old text file, but the app can't restore it yet
+- Chapters from version 1 have no record of the characters at that point, so rewriting one keeps the facts it added
