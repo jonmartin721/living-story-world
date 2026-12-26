@@ -1,11 +1,24 @@
 """Ollama and OpenAI-compatible servers on this computer or the home network."""
 
 import json
+import logging
+from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
+from typing import Any, Optional, Union
 from urllib.parse import urlparse
+
+import requests
 
 from ..exceptions import GenerationStopped, LivingStoryworldError, error_details
 from .text import OpenAICompatibleProvider, without_reasoning
+
+logger = logging.getLogger(__name__)
+
+# Used when neither Settings nor the server gives a context size.
+USUAL_CONTEXT_TOKENS = 8192
+# More than this makes the first word of a chapter slow. It can still be chosen in Settings.
+LARGEST_AUTOMATIC_CONTEXT = 32_768
+OWNERS = {"llamacpp": "llama.cpp", "koboldcpp": "KoboldCpp", "vllm": "vLLM", "tabbyAPI": "TabbyAPI"}
 
 HOME_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net")
 TAILNET = ip_network("100.64.0.0/10")
@@ -48,6 +61,39 @@ def validate_local_url(value: str, default_path: str = "/v1") -> str:
     return value if parsed.path.rstrip("/") else f"{value}{default_path}"
 
 
+@dataclass
+class LocalModel:
+    id: str
+    context_tokens: Optional[int] = None  # The most one request can use. None when the server does not say.
+    automatic_tokens: int = USUAL_CONTEXT_TOKENS  # What the app uses when Settings leaves it to the app.
+    loaded: bool = False
+
+
+@dataclass
+class LocalServer:
+    provider: str
+    name: str
+    base_url: str
+    models: list[LocalModel]  # Loaded ones first.
+
+
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _dicts(value: Any) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _tokens(*values: Any) -> Optional[int]:
+    return next((value for value in values if isinstance(value, int) and value > 0), None)
+
+
+def _writes(model_id: Any) -> bool:
+    """Servers list the models they use for search next to the ones that write."""
+    return isinstance(model_id, str) and "embed" not in model_id.lower()
+
+
 class LocalProvider(OpenAICompatibleProvider):
     """An OpenAI-compatible server such as LM Studio, llama.cpp, vLLM or KoboldCpp."""
 
@@ -57,14 +103,18 @@ class LocalProvider(OpenAICompatibleProvider):
     # Loading a large model or reading a long prompt can take minutes before the first word.
     timeout = 600
     max_retries = 0
+    check_timeout: Union[float, tuple[float, float]] = 8
 
     def __init__(self, api_key=None, *, base_url=None):
         from ..settings import get_api_key_for_provider, load_user_settings
 
         settings = load_user_settings()
-        self.base_url = validate_local_url(base_url or getattr(settings, f"{self.provider_id}_base_url"))
+        if base_url is None:
+            base_url = getattr(settings, f"{self.provider_id}_base_url")
+        self.base_url = validate_local_url(base_url)
         self.api_key = api_key or get_api_key_for_provider(self.provider_id, settings) or "local"
         self.reasoning_effort = settings.local_reasoning_effort
+        self.context_tokens = settings.local_context_tokens
 
     def request_options(self, model, temperature):
         options = {"temperature": temperature}
@@ -72,30 +122,111 @@ class LocalProvider(OpenAICompatibleProvider):
             options["reasoning_effort"] = self.reasoning_effort
         return options
 
-    def list_models(self) -> list[str]:
-        from openai import OpenAI
+    def _read(self, path: str, **options) -> dict:
+        """Ask the server about itself. path is below its root, not below /v1."""
+        response = requests.request(
+            "POST" if options else "GET",
+            f"{self.base_url.removesuffix('/v1')}{path}",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            timeout=self.check_timeout,
+            allow_redirects=False,
+            **options,
+        )
+        response.raise_for_status()
+        return _dict(response.json())
 
-        with OpenAI(base_url=self.base_url, api_key=self.api_key, timeout=8, max_retries=0) as client:
-            return [item.id for item in client.models.list()]
+    def read_server(self) -> LocalServer:
+        """The server's name and its models for writing."""
+        path = "/v1/models" if self.base_url.endswith("/v1") else "/models"
+        listed = self._read(path).get("data")
+        if not isinstance(listed, list):
+            raise LivingStoryworldError(f"There is no model server at {self.base_url}")
+        entries = [entry for entry in _dicts(listed) if _writes(entry.get("id"))]
+        models = []
+        for entry in entries:
+            meta, status = _dict(entry.get("meta")), _dict(entry.get("status"))
+            models.append(
+                LocalModel(
+                    entry["id"],
+                    _tokens(entry.get("context_length"), meta.get("n_ctx"), entry.get("max_model_len")),
+                    loaded=status.get("value") in {"loaded", "sleeping"},
+                )
+            )
+        owner = entries[0].get("owned_by") if entries else None
+        name = OWNERS.get(str(owner), "")
+        if not any(model.context_tokens for model in models):
+            name = self._read_native_api(owner, models) or name
+        return self._server(name or "Model server", models)
+
+    def _server(self, name: str, models: list[LocalModel]) -> LocalServer:
+        for model in models:
+            model.automatic_tokens = self.automatic_context(model.context_tokens)
+        return LocalServer(self.provider_id, name, self.base_url, sorted(models, key=lambda model: not model.loaded))
+
+    def _read_native_api(self, owner: Optional[str], models: list[LocalModel]) -> str:
+        """Fill in what these servers only say outside the OpenAI API. Returns the name of LM Studio."""
+        try:
+            if owner == "koboldcpp":
+                size = _tokens(self._read("/api/extra/true_max_context_length").get("value"))
+            elif owner == "llamacpp":
+                size = _tokens(_dict(self._read("/props").get("default_generation_settings")).get("n_ctx"))
+            else:
+                running = {
+                    instance.get("id"): _dict(instance.get("config")).get("context_length")
+                    for entry in _dicts(self._read("/api/v1/models")["models"])
+                    for instance in _dicts(entry.get("loaded_instances"))
+                }
+                for model in models:
+                    model.loaded = model.id in running
+                    model.context_tokens = _tokens(running.get(model.id))
+                return "LM Studio"
+        except (requests.RequestException, KeyError) as exc:
+            logger.debug("%s does not say more about its models: %s", self.base_url, exc)
+            return ""
+        for model in models:
+            model.context_tokens = size
+        return ""
 
     def get_default_model(self) -> str:
         try:
-            models = self.list_models()
+            models = self.read_server().models
         except Exception as exc:
             raise self.explain(exc) from exc
         if not models:
             raise LivingStoryworldError(
                 f"{self.provider_name} has no models. Load one, then check the connection in Settings."
             )
-        return models[0]
+        return models[0].id
+
+    def context_limit(self, model: str) -> Optional[int]:
+        """The most tokens the server gives a model, if it says."""
+        models = self.read_server().models
+        # A server with one model answers to any name.
+        chosen = models if len(models) == 1 else [entry for entry in models if entry.id == model]
+        return chosen[0].context_tokens if chosen else None
+
+    def automatic_context(self, limit: Optional[int]) -> int:
+        """What to use when Settings leaves the context size to the app."""
+        return min(limit, LARGEST_AUTOMATIC_CONTEXT) if limit else USUAL_CONTEXT_TOKENS
+
+    def context_for(self, model: str) -> int:
+        try:
+            limit = self.context_limit(model or self.get_default_model())
+        except Exception as exc:
+            # The request that follows reports a server that is not answering.
+            logger.debug("No context size from %s: %s", self.base_url, exc)
+            limit = None
+        chosen = self.context_tokens or self.automatic_context(limit)
+        return min(chosen, limit or chosen)
 
     def explain(self, error):
         import httpx
         import openai
-        import requests
 
         if isinstance(error, LivingStoryworldError):
             return error
+        if isinstance(error, requests.JSONDecodeError):
+            return LivingStoryworldError(f"There is no model server at {self.base_url}")
         # Checked first: openai counts a timeout as a connection error.
         if isinstance(error, (openai.APITimeoutError, httpx.ReadTimeout, requests.ReadTimeout)):
             return LivingStoryworldError(
@@ -107,8 +238,10 @@ class LocalProvider(OpenAICompatibleProvider):
                 f"{self.provider_name} is not answering at {self.base_url}",
                 help_text="Start it, then check the connection in Settings",
             )
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        reason = error_details(error) or (f"error {status}" if status else type(error).__name__)
         return LivingStoryworldError(
-            f"{self.provider_name} reported an error: {error_details(error) or type(error).__name__}",
+            f"{self.provider_name} reported an error: {reason}",
             help_text="Check that the selected model is installed and loaded",
         )
 
@@ -125,18 +258,26 @@ class OllamaProvider(LocalProvider):
     provider_id = "ollama"
     provider_name = "Ollama"
 
-    def __init__(self, api_key=None, *, base_url=None):
-        from ..settings import load_user_settings
+    def read_server(self):
+        listed = self._read("/api/tags").get("models")
+        if not isinstance(listed, list):
+            raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
+        names = [entry.get("name") for entry in _dicts(listed)]
+        return self._server(
+            "Ollama",
+            [LocalModel(name) for name in names if _writes(name) and not name.endswith(("-cloud", ":cloud"))],
+        )
 
-        super().__init__(api_key, base_url=base_url)
-        self.context_tokens = load_user_settings().local_context_tokens
+    def context_limit(self, model):
+        """The size the model was made for. Ollama runs it with whatever size it is asked for."""
+        details = _dict(self._read("/api/show", json={"model": model}).get("model_info"))
+        return _tokens(details.get(f"{details.get('general.architecture')}.context_length"))
 
-    def list_models(self):
-        return [name for name in super().list_models() if not name.endswith(("-cloud", ":cloud"))]
+    def automatic_context(self, limit):
+        # Every token takes video memory here, so a larger size has to be chosen.
+        return min(limit or USUAL_CONTEXT_TOKENS, USUAL_CONTEXT_TOKENS)
 
     def generate(self, messages, temperature=1.0, model=None, *, schema=None, on_text=None):
-        import requests
-
         model_name = model or self.get_default_model()
         if model_name.endswith(("-cloud", ":cloud")):
             raise ValueError(
@@ -145,7 +286,7 @@ class OllamaProvider(LocalProvider):
         request = {
             "model": model_name,
             "messages": messages,
-            "options": {"temperature": temperature, "num_ctx": self.context_tokens},
+            "options": {"temperature": temperature, "num_ctx": self.context_for(model_name)},
         }
         if schema:
             request["format"] = schema

@@ -224,3 +224,4 @@ class GeneratedChapterDraft:
     markdown: str
     title: str
     text_model_used: Optional[str] = None
+    warning: str = ""

@@ -4,7 +4,11 @@ import { api } from "../../api/client";
 import type { SettingsResponse } from "../../api/types";
 
 vi.mock("../../api/client", () => ({
-  api: { getProviders: vi.fn(), checkLocalModels: vi.fn() },
+  api: {
+    getProviders: vi.fn(),
+    checkLocalModels: vi.fn(),
+    getLocalServers: vi.fn(),
+  },
 }));
 const settings: SettingsResponse = {
   text_provider: "gemini",
@@ -20,6 +24,7 @@ const settings: SettingsResponse = {
   has_gemini_key: true,
 };
 beforeEach(() => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({ text: [], comfyui: [] });
   vi.mocked(api.getProviders).mockResolvedValue({
     text: {
       gemini: {
@@ -32,6 +37,19 @@ beforeEach(() => {
             note: "",
             input_price: 0.3,
             output_price: 2.5,
+          },
+        ],
+      },
+      local: {
+        name: "Local server",
+        url: "",
+        models: [
+          {
+            id: "",
+            name: "Local server model",
+            note: "Local",
+            input_price: 0,
+            output_price: 0,
           },
         ],
       },
@@ -50,6 +68,19 @@ beforeEach(() => {
       },
     },
     image: {
+      comfyui: {
+        name: "ComfyUI",
+        url: "",
+        models: [
+          {
+            id: "workflow",
+            name: "ComfyUI model",
+            note: "Local",
+            input_price: 0,
+            output_price: 0,
+          },
+        ],
+      },
       none: {
         name: "No illustrations",
         url: "",
@@ -136,4 +167,126 @@ it("requires confirmation before clearing connections", async () => {
   expect(clear).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Keep keys" }));
   expect(clear).not.toHaveBeenCalled();
+});
+
+const llamaCpp = {
+  provider: "local",
+  name: "llama.cpp",
+  base_url: "http://127.0.0.1:8080/v1",
+  models: [
+    {
+      id: "story-model",
+      context_tokens: 4096,
+      automatic_tokens: 4096,
+      loaded: true,
+    },
+  ],
+};
+
+function open(changes: Partial<SettingsResponse> = {}) {
+  const onSave = vi.fn();
+  render(
+    <SettingsPanel
+      settings={{ ...settings, ...changes }}
+      busy={false}
+      onSave={onSave}
+      onClearKeys={vi.fn()}
+    />,
+  );
+  return onSave;
+}
+
+it("switches to a running server and warns about its small context", async () => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [llamaCpp],
+    comfyui: [],
+  });
+  const onSave = open({
+    local_base_url: "http://127.0.0.1:1234/v1",
+    local_context_tokens: 65536,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Use llama.cpp at 127.0.0.1:8080",
+    }),
+  );
+  expect(screen.getByText("In use")).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "Writing model" })).toHaveValue(
+    "story-model",
+  );
+  expect(
+    screen.getByRole("option", { name: "Automatic · 4,096 tokens" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/forgets earlier parts/)).toHaveTextContent(
+    "llama.cpp gives this model only 4,096 tokens",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({
+      text_provider: "local",
+      local_base_url: "http://127.0.0.1:8080/v1",
+      default_text_model: "story-model",
+      local_context_tokens: 0,
+    }),
+  );
+});
+
+it("only mentions missing servers to someone who writes with one", async () => {
+  open();
+  await screen.findByRole("combobox", { name: "Writing provider" });
+  expect(screen.queryByText("Running now")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "Writing provider" }), {
+    target: { value: "local" },
+  });
+  expect(
+    await screen.findByText(/No model server answered/),
+  ).toBeInTheDocument();
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [llamaCpp],
+    comfyui: [],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Look again" }));
+  expect(
+    await screen.findByRole("button", { name: /Use llama.cpp/ }),
+  ).toBeInTheDocument();
+});
+
+it("shows what a typed address answered until the address changes", async () => {
+  vi.mocked(api.checkLocalModels).mockResolvedValue(llamaCpp);
+  open({ text_provider: "local", local_base_url: "http://127.0.0.1:1234/v1" });
+  const address = await screen.findByRole("textbox", {
+    name: /Server address/,
+  });
+  fireEvent.change(address, { target: { value: "http://127.0.0.1:8080" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check connection" }));
+  expect(
+    await screen.findByText("Connected to llama.cpp · 1 model available"),
+  ).toBeInTheDocument();
+  expect(address).toHaveValue("http://127.0.0.1:8080/v1");
+  expect(
+    screen.getByRole("option", { name: "story-model" }),
+  ).toBeInTheDocument();
+  fireEvent.change(address, { target: { value: "http://127.0.0.1:9000/v1" } });
+  expect(screen.queryByText(/Connected to/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("option", { name: "story-model" }),
+  ).not.toBeInTheDocument();
+});
+
+it("offers a running ComfyUI for illustrations", async () => {
+  vi.mocked(api.getLocalServers).mockResolvedValue({
+    text: [],
+    comfyui: ["http://127.0.0.1:8188"],
+  });
+  const onSave = open({ comfyui_base_url: "http://127.0.0.1:8188" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Use ComfyUI at 127.0.0.1:8188" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(onSave).toHaveBeenCalledWith({
+      image_provider: "comfyui",
+      default_image_model: "workflow",
+    }),
+  );
 });

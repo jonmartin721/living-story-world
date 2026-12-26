@@ -100,7 +100,7 @@ async def run_chapter_job(
         progress = partial(_writing_progress, live, target_words(request.chapter_length))
         draft = await _report(queue, writing, progress, stop)
 
-        warnings = []
+        warnings = [draft.warning] if draft.warning else []
         reading = _model_call(take_notes, cfg, state, draft.markdown, on_text=_LiveText(stop).update)
         reason = ""
         try:

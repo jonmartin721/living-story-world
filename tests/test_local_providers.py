@@ -3,9 +3,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 from living_storyworld.exceptions import GenerationStopped, LivingStoryworldError
+from living_storyworld.providers import discovery
 from living_storyworld.providers.local import LocalProvider, OllamaProvider, validate_local_url
 from living_storyworld.settings import (
     UserSettings,
@@ -16,7 +18,18 @@ from living_storyworld.webapp import app
 
 
 @pytest.fixture
-def model_server(request):
+def pages():
+    """What the server says about itself, by path."""
+    models = ["installed-model", "remote:cloud"]
+    return {
+        "/v1/models": {"object": "list", "data": [{"id": model, "object": "model"} for model in models]},
+        "/api/tags": {"models": [{"name": model} for model in models]},
+        "/api/show": {"model_info": {"general.architecture": "llama", "llama.context_length": 131072}},
+    }
+
+
+@pytest.fixture
+def model_server(request, pages):
     requests = []
     required_key = getattr(request, "param", None)
 
@@ -53,21 +66,20 @@ def model_server(request):
             if not self.authorized():
                 return
             requests.append((self.path, None))
-            self.send(
-                {
-                    "object": "list",
-                    "data": [
-                        {"id": "installed-model", "object": "model"},
-                        {"id": "remote:cloud", "object": "model"},
-                    ],
-                }
-            )
+            self.send_page()
+
+        def send_page(self):
+            page = pages.get(self.path)
+            self.send(page or {"error": "unknown path"}, status=200 if page else 404)
 
         def do_POST(self):
             if not self.authorized():
                 return
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, body))
+            if self.path == "/api/show":
+                self.send_page()
+                return
             if body["model"] == "no-schema" and "response_format" in body:
                 self.send({"error": {"message": "response_format is not supported"}}, status=400)
                 return
@@ -130,8 +142,7 @@ def test_local_replies_leave_out_the_reasoning(model_server, server, live):
     assert result.model == "installed-model"
     assert result.content == "# The Lantern\nA story."
     assert result.estimated_cost == 0
-    assert requests[0] == ("/v1/models", None)
-    assert requests[1][1]["messages"] == STORY
+    assert requests[-1][1]["messages"] == STORY
     if live:
         assert seen[0] == "" and seen[-1] == result.content
         assert "reasoning" not in "".join(seen)
@@ -149,7 +160,7 @@ def test_openai_compatible_request(model_server):
 def test_ollama_request_sets_the_context_size(model_server):
     url, requests = model_server
     OllamaProvider(base_url=url).generate(STORY, 0.7, "story-model", schema=SCHEMA)
-    path, body = requests[0]
+    path, body = requests[-1]
     assert path == "/api/chat"
     assert body["options"] == {"temperature": 0.7, "num_ctx": 8192}
     assert (body["format"], body["think"]) == (SCHEMA, False)
@@ -226,7 +237,7 @@ def test_local_discovery_and_generation_use_the_same_credentials(
         "/api/settings/local-models", json={"provider": "local", "base_url": url}
     )
     assert response.status_code == 200
-    assert response.json() == {"models": ["installed-model", "remote:cloud"]}
+    assert [model["id"] for model in response.json()["models"]] == ["installed-model", "remote:cloud"]
     result = LocalProvider(
         api_key=get_api_key_for_provider("local", settings)
     ).generate([{"role": "user", "content": "Tell a story"}], model="installed-model")
@@ -263,6 +274,7 @@ def test_free_hosted_selection_cannot_fall_back_to_paid_keys(monkeypatch):
         "file:///etc/passwd",
         "http://user:secret@localhost/v1",
         "http://localhost/v1?key=secret",
+        "",
     ],
 )
 def test_local_connection_rejects_nonlocal_or_embedded_credentials(url):
@@ -300,8 +312,9 @@ def test_context_size_is_saved_within_limits(tmp_path, monkeypatch):
     monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", tmp_path / "config.json")
     client = TestClient(app)
     assert client.put("/api/settings", json={"local_context_tokens": 100}).status_code == 422
-    assert client.put("/api/settings", json={"local_context_tokens": 16384}).status_code == 200
-    assert client.get("/api/settings").json()["local_context_tokens"] == 16384
+    for size in (16384, 0):
+        assert client.put("/api/settings", json={"local_context_tokens": size}).status_code == 200
+        assert client.get("/api/settings").json()["local_context_tokens"] == size
 
 
 def test_ollama_does_not_generate_with_a_cloud_model():
@@ -318,7 +331,12 @@ def test_settings_catalog_and_local_discovery_do_not_return_secrets(model_server
     response = client.post(
         "/api/settings/local-models", json={"provider": "ollama", "base_url": url}
     )
-    assert response.json() == {"models": ["installed-model"]}
+    assert response.json() == {
+        "provider": "ollama",
+        "name": "Ollama",
+        "base_url": url,
+        "models": [{"id": "installed-model", "context_tokens": None, "automatic_tokens": 8192, "loaded": False}],
+    }
 
 
 def test_existing_provider_and_model_settings_survive_new_defaults(
@@ -347,3 +365,161 @@ def test_existing_provider_and_model_settings_survive_new_defaults(
         "horde",
         "Deliberate",
     )
+
+
+def llama_cpp(**entry):
+    return {"/v1/models": {"data": [{"id": "story-model", "owned_by": "llamacpp", **entry}]}}
+
+
+@pytest.mark.parametrize(
+    "described, name, size",
+    [
+        (llama_cpp(context_length=65536, status={"value": "sleeping"}), "llama.cpp", 65536),
+        (llama_cpp(meta={"n_ctx": 4096}), "llama.cpp", 4096),
+        ({**llama_cpp(), "/props": {"default_generation_settings": {"n_ctx": 16384}}}, "llama.cpp", 16384),
+        ({"/v1/models": {"data": [{"id": "m", "owned_by": "vllm", "max_model_len": 40960}]}}, "vLLM", 40960),
+        (
+            {
+                "/v1/models": {"data": [{"id": "koboldcpp/m", "owned_by": "koboldcpp"}]},
+                "/api/extra/true_max_context_length": {"value": 12288},
+            },
+            "KoboldCpp",
+            12288,
+        ),
+        (
+            {
+                "/v1/models": {"data": [{"id": "unloaded"}, {"id": "loaded"}]},
+                "/api/v1/models": {
+                    "models": [
+                        {"key": "unloaded", "loaded_instances": [], "max_context_length": 131072},
+                        {"key": "loaded", "loaded_instances": [{"id": "loaded", "config": {"context_length": 4096}}]},
+                    ]
+                },
+            },
+            "LM Studio",
+            4096,
+        ),
+        ({}, "Model server", None),
+    ],
+)
+def test_the_context_size_comes_from_the_server(model_server, pages, described, name, size):
+    pages.update(described)
+    server = LocalProvider(base_url=model_server[0]).read_server()
+    assert (server.name, server.models[0].context_tokens) == (name, size)
+
+
+def test_models_for_search_are_left_out_and_the_loaded_one_is_used_first(model_server, pages):
+    listed = [
+        {"id": "nomic-embed-text"},
+        {"id": "big", "status": {"value": "unloaded"}, "context_length": 8192},
+        {"id": "ready", "status": {"value": "loaded"}, "context_length": 8192},
+    ]
+    pages["/v1/models"] = {"data": listed}
+    provider = LocalProvider(base_url=model_server[0])
+    assert [model.id for model in provider.read_server().models] == ["ready", "big"]
+    assert provider.get_default_model() == "ready"
+
+
+@pytest.mark.parametrize(
+    "server, limit, chosen, used",
+    [
+        (LocalProvider, 4096, 0, 4096),
+        (LocalProvider, 4096, 32768, 4096),
+        (LocalProvider, 262144, 0, 32768),
+        (LocalProvider, 262144, 65536, 65536),
+        (LocalProvider, None, 0, 8192),
+        (OllamaProvider, 262144, 0, 8192),
+        (OllamaProvider, 262144, 16384, 16384),
+        (OllamaProvider, 4096, 16384, 4096),
+    ],
+)
+def test_a_chapter_never_uses_more_context_than_the_server_has(
+    model_server, pages, monkeypatch, server, limit, chosen, used
+):
+    settings = UserSettings(local_context_tokens=chosen)
+    monkeypatch.setattr("living_storyworld.settings.load_user_settings", lambda: settings)
+    pages.update(llama_cpp(context_length=limit))
+    pages["/api/show"]["model_info"]["llama.context_length"] = limit
+    assert server(base_url=model_server[0]).context_for("story-model") == used
+
+
+def test_the_context_size_is_a_guess_when_the_server_is_off():
+    assert LocalProvider(base_url="http://127.0.0.1:9/v1").context_for("story-model") == 8192
+
+
+@pytest.mark.parametrize("model_server", ["saved-key"], indirect=True)
+def test_checking_a_server_says_why_it_failed(model_server, monkeypatch):
+    monkeypatch.setattr("living_storyworld.settings.load_user_settings", UserSettings)
+    monkeypatch.delenv("LOCAL_API_KEY", raising=False)
+    response = TestClient(app).post(
+        "/api/settings/local-models", json={"provider": "local", "base_url": model_server[0]}
+    )
+    assert response.json()["detail"] == "Your model server reported an error: Unauthorized."
+
+
+@pytest.mark.parametrize("page", [b"<h1>Hello</h1>", b'{"status": "ok"}'])
+def test_another_program_on_the_port_is_not_a_model_server(monkeypatch, page):
+    answer = requests.Response()
+    answer.status_code, answer._content = 200, page
+    monkeypatch.setattr(requests, "request", lambda *args, **options: answer)
+    response = TestClient(app).post(
+        "/api/settings/local-models", json={"provider": "local", "base_url": "http://127.0.0.1:9"}
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "There is no model server at http://127.0.0.1:9/v1."
+
+
+@pytest.fixture
+def usual_ports(monkeypatch):
+    """Keep discovery away from servers that really run on this computer."""
+
+    def use(**ports):
+        monkeypatch.setattr(discovery, "OLLAMA_PORT", ports.get("ollama", 9))
+        monkeypatch.setattr(discovery, "LOCAL_PORTS", ports.get("local", ()))
+        monkeypatch.setattr(discovery, "COMFYUI_PORTS", ports.get("comfyui", ()))
+
+    use()
+    return use
+
+
+OFF = {"ollama_base_url": "http://127.0.0.1:9/v1", "local_base_url": "http://127.0.0.1:9/v1"}
+
+
+def test_servers_on_their_usual_ports_are_found(model_server, pages, usual_ports, monkeypatch):
+    url, _ = model_server
+    port = int(url.split(":")[2].removesuffix("/v1"))
+    pages.update(llama_cpp(context_length=4096))
+    pages["/api/system_stats"] = {"system": {}}
+    usual_ports(local=(9, port), comfyui=(port,))
+    settings = UserSettings(**OFF, comfyui_base_url="http://127.0.0.1:9")
+    monkeypatch.setattr("living_storyworld.api.settings.load_user_settings", lambda: settings)
+    assert TestClient(app).get("/api/settings/local-servers").json() == {
+        "text": [
+            {
+                "provider": "local",
+                "name": "llama.cpp",
+                "base_url": url,
+                "models": [
+                    {"id": "story-model", "context_tokens": 4096, "automatic_tokens": 4096, "loaded": False}
+                ],
+            }
+        ],
+        "comfyui": [url.removesuffix("/v1")],
+    }
+
+
+def test_a_server_is_listed_once_and_under_the_saved_address(model_server, usual_ports):
+    port = int(model_server[0].split(":")[2].removesuffix("/v1"))
+    usual_ports(local=(port,))
+    saved = f"http://localhost:{port}/v1"
+    found, _ = discovery.find_servers(UserSettings(**{**OFF, "local_base_url": saved}))
+    assert [server.base_url for server in found] == [saved]
+
+
+@pytest.mark.parametrize("model_server", ["saved-key"], indirect=True)
+def test_the_saved_key_only_goes_to_the_saved_address(model_server, usual_ports, monkeypatch):
+    url, _ = model_server
+    monkeypatch.setenv("LOCAL_API_KEY", "saved-key")
+    usual_ports(local=(int(url.split(":")[2].removesuffix("/v1")),))
+    assert discovery.find_servers(UserSettings(**OFF))[0] == []
+    assert len(discovery.find_servers(UserSettings(**{**OFF, "local_base_url": url}))[0]) == 1

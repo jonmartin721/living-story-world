@@ -40,6 +40,7 @@ NOTES = {
 def model(monkeypatch):
     """A writing provider whose replies are set by the test. model.requests records what it was asked."""
     provider = MagicMock()
+    provider.context_for.return_value = 8192
     provider.replies = []
     provider.requests = []
 
@@ -138,6 +139,17 @@ class TestWriteChapter:
         model.replies = [reply]
         draft = write_chapter(Path("unused"), world(), WorldState())
         assert (draft.title, draft.markdown) == (title, markdown)
+
+
+    @pytest.mark.parametrize("context, words, warned", [(4096, 4000, True), (4096, 50, False), (8192, 9000, False)])
+    def test_warns_when_a_small_context_cuts_the_last_chapter(self, model, tmp_path, context, words, warned):
+        (tmp_path / "chapters").mkdir()
+        (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "\n\n".join(["Rain fell. " * 10] * (words // 20)))
+        state = WorldState(next_chapter=2, chapters=[Chapter(number=1, title="One", filename="1.md")])
+        model.context_for.return_value = context
+        model.replies = ["# Two\n\nBryn rows out."]
+        warning = write_chapter(tmp_path, world(), state).warning
+        assert ("4,096 tokens" in warning) == warned
 
 
 class TestTakeNotes:

@@ -1312,6 +1312,10 @@ textarea {
 .provider-fields > label {
   margin-top: 6px;
 }
+.provider-fields > select {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
 .provider-link {
   font-size: 0.76rem;
   color: var(--accent);
@@ -1719,4 +1723,46 @@ textarea {
 
 .local-connection {
   margin-top: 1.25rem;
+}
+.workspace small.field-warning {
+  color: var(--danger);
+}
+.running-servers {
+  margin-bottom: 24px;
+}
+.running-servers__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.running-servers ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.running-servers li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 62px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.running-servers li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.running-servers strong {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.running-servers li > :last-child {
+  flex-shrink: 0;
 }

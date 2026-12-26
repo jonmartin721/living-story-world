@@ -13,6 +13,7 @@ from .storage import slugify
 FULL_CHAPTERS = 3
 RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
+CUT = "[...]"
 
 
 def _words(text: str) -> list[str]:
@@ -188,7 +189,7 @@ def _ending(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     kept = _within(reversed(re.split(r"\n+", text)), limit)
-    return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
+    return "\n\n".join([CUT, *reversed(kept)]) if kept else ""
 
 
 def _within(texts, limit: int) -> list[str]:

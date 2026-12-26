@@ -160,6 +160,20 @@ export type ProviderCatalog = {
   reviewed_on: string;
 };
 
+export type LocalServer = {
+  provider: string;
+  name: string;
+  base_url: string;
+  models: {
+    id: string;
+    /** The most the server gives this model. Null when it does not say. */
+    context_tokens: number | null;
+    automatic_tokens: number;
+    loaded: boolean;
+  }[];
+};
+export type LocalServers = { text: LocalServer[]; comfyui: string[] };
+
 export type RandomWorldResponse = {
   title: string;
   theme: string;

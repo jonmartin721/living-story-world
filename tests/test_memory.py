@@ -8,6 +8,7 @@ from living_storyworld import generator
 from living_storyworld.generator import write_chapter
 from living_storyworld.memory import remember, story_so_far
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, WorldConfig, WorldState
+from living_storyworld.providers.local import LocalProvider
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 
@@ -140,7 +141,7 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
     (tmp_path / "chapters").mkdir()
     for chapter in state.chapters:
         (tmp_path / chapter.filename).rename(tmp_path / "chapters" / chapter.filename)
-    settings = UserSettings(text_provider=provider, openrouter_api_key="key", local_context_tokens=min(context, 32768))
+    settings = UserSettings(text_provider=provider, openrouter_api_key="key")
     prompts = []
 
     def ask(messages, *args, **kwargs):
@@ -148,6 +149,7 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
         return TextGenerationResult("# Title\n\nStory", provider, "model", 0.0)
 
     monkeypatch.setattr(generator, "load_user_settings", lambda: settings)
+    monkeypatch.setattr(LocalProvider, "context_for", lambda self, model: context)
     monkeypatch.setattr(generator, "ask", ask)
     write_chapter(tmp_path, WorldConfig(title="Harbor", slug="harbor", theme="Rain"), state, chapter_length=length)
     tokens = len(prompts[0]) / 3.6

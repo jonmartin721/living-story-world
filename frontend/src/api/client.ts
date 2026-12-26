@@ -1,5 +1,7 @@
 import type {
   ChapterJobStatus,
+  LocalServer,
+  LocalServers,
   ProviderCatalog,
   GenerationRequest,
   RandomWorldResponse,
@@ -80,10 +82,11 @@ export const api = {
       body: JSON.stringify({ provider: "comfyui", base_url }),
     }),
   checkLocalModels: (provider: string, base_url: string) =>
-    request<{ models: string[] }>("/api/settings/local-models", {
+    request<LocalServer>("/api/settings/local-models", {
       method: "POST",
       body: JSON.stringify({ provider, base_url }),
     }),
+  getLocalServers: () => request<LocalServers>("/api/settings/local-servers"),
   updateSettings: (input: SettingsUpdateRequest) =>
     request<{ message: string }>("/api/settings", {
       method: "PUT",
