@@ -2,9 +2,12 @@
 
 - [Memory](#memory)
 - [Writing a chapter](#writing-a-chapter)
+- [Versions](#versions)
 - [Progress streaming](#progress-streaming)
 - [Illustrations](#illustrations)
 - [Narration](#narration)
+- [Export](#export)
+- [Search](#search)
 - [Providers](#providers)
 - [Files](#files)
 - [Design decisions](#design-decisions)
@@ -13,9 +16,9 @@
 
 You write these, and every chapter gets them:
 
-- **Memory:** world lore, background and key facts
+- **Things the story must remember:** background and key facts
 - **Author's note:** style guidance, placed after the story so far
-- **World instructions:** rules for this world only
+- **Writing instructions:** rules for this world only
 - **Story type:** what kind of things happen in this genre
 
 The app adds as much of the story as fits the model's context size, in this order:
@@ -47,13 +50,19 @@ Every chapter takes three requests:
 
 The server is asked to enforce that shape where it supports JSON schemas. If the notes fail twice, the chapter is still saved and the reader shows a warning. Characters and places are merged into `WorldState` by name. A character's `status` (where they are and what's true for them now) is replaced after each chapter they appear in.
 
+## Versions
+
+Only the latest chapter can be rewritten, because later ones build on it. The model gets the chapter as it is now and your note on what should change. Without a note, it starts over from the same choice.
+
+The replaced version stays in `world.json`, together with the people and places as they were after it. Going back to a version puts those back too, so the next chapter continues from the version you chose. Portraits and edited looks are the exception: they always stay as they are now.
+
 ## Progress streaming
 
 Chapters are streamed with Server-Sent Events. If the connection drops, the page checks the job's status instead:
 
 | Request | Response |
 | --- | --- |
-| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job |
+| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. With `"after":3`, it's refused unless chapter 3 is the last one |
 | `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"..."}`; `stopped` means it was stopped before it was saved |
 | `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, `stopped`, or `error`) plus progress, chapter, and error fields |
 | `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Stops the job. Once the chapter is saved, this skips its illustration |
@@ -68,7 +77,11 @@ The notes include one moment from the chapter as a picture, with everyone in it 
 
 With FLUX.2 klein in ComfyUI, anyone new gets a portrait first. The scene is then drawn with up to four portraits as reference pictures, and the prompt says which picture shows whom. Other services get the written looks only.
 
-A person's looks are written down when they first appear and stay the same until you change them in **Lore**.
+A person's looks are written down when they first appear and stay the same until you change them in **People**. Trousers and shoes are left out of the portrait's prompt, because they make the model draw the whole person instead of the face.
+
+Some art styles leave blank paper around a picture. If it's on all four sides, the app cuts it off, so the picture fills the page.
+
+The chapter can be read as soon as its text and notes are saved, and the picture appears when it's done. The page's background and buttons get their colors from the pictures of the world. They are shifted until text on them has enough contrast.
 
 ## Narration
 
@@ -93,6 +106,10 @@ A book is put together from the saved chapters and pictures each time you downlo
 | `GET /api/worlds/{slug}/export/cover` | The cover, as a JPEG picture |
 
 Both take `cover_chapter`, the number of the chapter whose illustration goes on the cover. Without it, the latest one is used. The panel under the picture gets a dark shade of the color that stands out in it. The title font only has Latin letters, so a title in another alphabet is left off the cover. `characters=false` leaves out the characters at the end of the book.
+
+## Search
+
+**Ctrl+K** looks through the titles, people, places and chapter texts of every world. It reads the files each time, so there's no index to keep up to date.
 
 ## Providers
 
@@ -126,11 +143,13 @@ Worlds are plain files in `worlds/`:
 worlds/<slug>/
 ├── config.json          # WorldConfig (editable title, theme, models, style)
 ├── world.json           # WorldState (mutable: characters, locations, chapters)
+├── reading.json         # Where the reader is
 ├── chapters/            # Generated markdown content
 └── media/
     ├── scenes/          # Scene illustrations (PNG)
     ├── portraits/       # Character portraits (PNG)
     ├── narration/       # Recordings of chapters read aloud (MP3)
+    ├── small/           # Small copies of the pictures (JPEG)
     └── index.json       # Media metadata registry
 ```
 

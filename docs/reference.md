@@ -45,11 +45,11 @@ The app only uses the service you selected, even when a key for another one is s
 
 ## API keys and settings
 
-Local writing needs no cloud key. For optional hosted services, add a key under **Settings → Connections**; the browser is only told whether a key is saved. Keys are stored in plain text in `~/.config/living_storyworld/config.json` (or `$XDG_CONFIG_HOME/living_storyworld/config.json`). The app tries to limit who can read that file, but the keys aren't encrypted.
+Local writing needs no cloud key. For optional hosted services, add a key in **Settings**, under **API keys**; the browser is only told whether a key is saved. Keys are stored in plain text in `~/.config/living_storyworld/config.json` (or `$XDG_CONFIG_HOME/living_storyworld/config.json`). The app tries to limit who can read that file, but the keys aren't encrypted.
 
-If your local OpenAI-compatible server requires a key, save it under Connections or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one.
+If your local OpenAI-compatible server requires a key, save it under **API keys** or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one.
 
-Worlds use the model chosen in Settings. To give one world its own model, open **Edit world → Additional details**. That override is only used with providers that offer the model, so switching providers in Settings never sends a model name to the wrong service. If a Gemini model has been retired, the app says so and doesn't switch models for you.
+Worlds use the model chosen in Settings. To give one world its own model, open **Edit world** and then **More details**. That override is only used with providers that offer the model, so switching providers in Settings never sends a model name to the wrong service. If a Gemini model has been retired, the app says so and doesn't switch models for you.
 
 ## Story types
 
@@ -121,7 +121,5 @@ Some basic protections are in place:
 - Chapter length is a target. In testing, Muse Glimmer 1.5 30B wrote between 0.8 and 1.4 times the chosen length
 - ComfyUI and AI Horde pictures time out after five minutes
 - The narrator reads everyone in the same voice
-- There's no overview of the choices you could have made
 - Only the latest chapter can be rewritten or deleted, or have its choice changed, because later chapters build on it
-- Rewriting a chapter keeps the old text file, but the app can't restore it yet
 - Chapters from version 1 have no record of the characters at that point, so rewriting one keeps the facts it added

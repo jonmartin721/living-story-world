@@ -32,18 +32,18 @@ Living Storyworld writes an illustrated story one chapter at a time. You decide 
 <p align="center">
   <img src="docs/images/demo.webp" alt="Picking a choice, watching the next chapter being written, and seeing its illustration appear">
   <br>
-  <sub>One chapter with its illustration, sped up. It took 50 seconds with a 31B model on a 32 GB graphics card.</sub>
+  <sub>One chapter with its illustration, sped up. It took 48 seconds with Muse Glimmer 1.5 30B on a 32 GB graphics card.</sub>
 </p>
 
 ## What it does
 
 ### Characters keep their faces
 
-New characters get a portrait, and later pictures are drawn from it. If you don't like how someone looks, edit their description in **Lore** and draw them again.
+New characters get a portrait, and later pictures are drawn from it. If you don't like how someone looks, open **People**, change their looks and draw them again.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/lore-dark.webp">
-  <img src="docs/images/lore-light.webp" alt="A chapter with the Lore panel open. The woman in the illustration has the same face as her portrait.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/people-dark.webp">
+  <img src="docs/images/people-light.webp" alt="A chapter with the People panel open. The people in the illustration have the same faces as their portraits.">
 </picture>
 
 ### The story remembers
@@ -52,7 +52,9 @@ Each chapter is written with the latest chapters in full, summaries and passages
 
 ### You choose what happens next
 
-Chapters end with three choices. Pick one, let the app pick, or turn choices off. You can read along while a chapter is written and stop it if it goes the wrong way.
+Chapters end with three choices. Click one, or write what happens next in your own words, and the next chapter starts. You can read along while it's written and stop it at any point.
+
+If a chapter goes the wrong way, say what should change and have it rewritten. Every version is kept, so you can go back to an earlier one.
 
 ### Listen to a chapter
 
@@ -78,22 +80,22 @@ Save a world as an EPUB for e-readers, or as a single web page you can send to s
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/images/styles/storybook-ink.webp" alt="The same scene in the Storybook Ink style"><br><sub>Storybook Ink</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/watercolor-dream.webp" alt="The same scene in the Watercolor Dream style"><br><sub>Watercolor Dream</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/gouache.webp" alt="The same scene in the Gouache style"><br><sub>Gouache</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/oil-painting.webp" alt="The same scene in the Oil Painting style"><br><sub>Oil Painting</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/storybook-ink.webp" alt="The same scene in the Storybook ink style"><br><sub>Storybook ink</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/watercolor-dream.webp" alt="The same scene in the Watercolor dream style"><br><sub>Watercolor dream</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/gouache.webp" alt="The same scene in the Gouache style"><br><sub>Gouache</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/oil-painting.webp" alt="The same scene in the Oil painting style"><br><sub>Oil painting</sub></td>
   </tr>
   <tr>
-    <td align="center" width="25%"><img src="docs/images/styles/art-nouveau.webp" alt="The same scene in the Art Nouveau style"><br><sub>Art Nouveau</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/linocut.webp" alt="The same scene in the Linocut style"><br><sub>Linocut</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/comic-book.webp" alt="The same scene in the Comic Book style"><br><sub>Comic Book</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/noir-sketch.webp" alt="The same scene in the Noir Sketch style"><br><sub>Noir Sketch</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/art-nouveau.webp" alt="The same scene in the Art nouveau style"><br><sub>Art nouveau</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/linocut.webp" alt="The same scene in the Linocut style"><br><sub>Linocut</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/comic-book.webp" alt="The same scene in the Comic book style"><br><sub>Comic book</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/noir-sketch.webp" alt="The same scene in the Noir sketch style"><br><sub>Noir sketch</sub></td>
   </tr>
   <tr>
-    <td align="center" width="25%"><img src="docs/images/styles/anime.webp" alt="The same scene in the Anime style"><br><sub>Anime</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/cinematic.webp" alt="The same scene in the Cinematic style"><br><sub>Cinematic</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/pixel-rpg.webp" alt="The same scene in the Pixel RPG style"><br><sub>Pixel RPG</sub></td>
-    <td align="center" width="25%"><img src="docs/images/styles/lowpoly-iso.webp" alt="The same scene in the Low-poly isometric style"><br><sub>Low-poly isometric</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/anime.webp" alt="The same scene in the Anime style"><br><sub>Anime</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/cinematic.webp" alt="The same scene in the Cinematic style"><br><sub>Cinematic</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/pixel-rpg.webp" alt="The same scene in the Pixel RPG style"><br><sub>Pixel RPG</sub></td>
+    <td align="center" width="25%"><img src="frontend/src/features/worlds/styles/lowpoly-iso.webp" alt="The same scene in the Low-poly isometric style"><br><sub>Low-poly isometric</sub></td>
   </tr>
 </table>
 
@@ -101,7 +103,7 @@ There are also 12 story types, from cozy adventure to cosmic horror.
 
 ### Your library
 
-Every world has its own characters, art style and story type, with its latest illustration as the cover.
+Every world has its own characters, art style and story type, and takes its colors from its own pictures. Open one and you're back where you stopped reading. **Ctrl+K** finds chapters, people, places and passages in all of them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.webp">
@@ -179,7 +181,7 @@ The app then opens in your browser at `http://localhost:8001`.
 
 </details>
 
-**3. Choose your model.** In **Settings**, click **Use** next to your server, choose a model and save. For Muse Glimmer, also set **Reasoning** to **Low**, or it takes about four times as long.
+**3. Check your model.** On its first start, the app picks a model server that's running on your computer. To use another server or model, open **Settings**. For Muse Glimmer, set **Reasoning** to **Low** there, or it takes about four times as long.
 
 <p align="center">
   <picture>
@@ -188,7 +190,7 @@ The app then opens in your browser at `http://localhost:8001`.
   </picture>
 </p>
 
-**4. Create a world.** Give it a title and a premise, or start from **Random world**.
+**4. Create a world.** Give it a title and a premise, or start from **Random idea**.
 
 If your server isn't listed, it uses an unusual port or is on another computer. Choose **Local OpenAI-compatible server** and enter its address, such as `http://192.168.1.20:1234/v1`.
 
@@ -202,7 +204,7 @@ Use **ComfyUI** with **FLUX.2 klein 4B**, which has an Apache 2.0 license and us
 | [qwen_3_4b_fp4_flux2.safetensors](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/text_encoders/qwen_3_4b_fp4_flux2.safetensors) (3.8 GB) | `text_encoders` |
 | [flux2-vae.safetensors](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors) (0.3 GB) | `vae` |
 
-Start ComfyUI and click **Use** next to it in Settings. Each new character in an illustrated chapter gets a portrait, and later scenes are drawn from it, so their face stays the same. A scene can use up to four portraits, and anyone else in it follows their written looks. The portraits are in the **Lore** panel, where you can change someone's looks and draw them again.
+Start ComfyUI and click **Use** next to it in Settings. Each new character in an illustrated chapter gets a portrait, and later scenes are drawn from it, so their face stays the same. A scene can use up to four portraits, and anyone else in it follows their written looks. The portraits are in the **People** panel, where you can change someone's looks and draw them again.
 
 To use another model, import a workflow in **API format** and select its positive prompt node. Characters then follow their written looks only. [More about workflows](docs/reference.md#comfyui-workflows)
 
@@ -214,7 +216,7 @@ Use [Kokoro](https://github.com/remsky/Kokoro-FastAPI), a small voice model with
 docker run -d --name kokoro -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:v0.11.0
 ```
 
-After a restart, start it again with `docker start kokoro`. The app looks for it at that address, so there's nothing to set up. Click **Listen** next to a chapter's title, and it starts after a few seconds. What was read is saved, so the next time it starts right away. [More about speech servers](docs/reference.md#speech-servers)
+After a restart, start it again with `docker start kokoro`. The app looks for it at that address, so there's nothing to set up. Click **Listen** at the top of a chapter, and it starts after a few seconds. What was read is saved, so the next time it starts right away. [More about speech servers](docs/reference.md#speech-servers)
 
 ## How a chapter is made
 
