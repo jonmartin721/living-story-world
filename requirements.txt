@@ -4,7 +4,7 @@ rich>=13.7.0
 fastapi>=0.141.1
 uvicorn[standard]>=0.24.0
 requests>=2.34.2
-google-genai>=1.0.0,<2
+google-genai>=1.0.0,<4
 pywebview>=5.0.0
 Pillow>=10.0.0
 pythonnet>=3.0.0; sys_platform == 'win32'
