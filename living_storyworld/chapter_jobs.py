@@ -214,21 +214,24 @@ class _LiveText:
 
     def __init__(self, stop: threading.Event) -> None:
         self.text = ""
+        self.replying = False
         self._stop = stop
 
     def update(self, text: str) -> None:
         if self._stop.is_set():
             raise GenerationStopped
+        self.replying = True
         self.text = text
 
 
 def _writing_progress(live: _LiveText, target: int, seconds: int) -> dict:
     text = live.text
     words = len(text.split())
+    before_words = "Planning the chapter" if live.replying else "Waiting for the model"
     return {
         "stage": "text",
         "percent": 5 + int(75 * min(words / target, 1)),
-        "message": f"{words:,} words" if words else f"Waiting for the model... {seconds}s",
+        "message": f"{words:,} words" if words else f"{before_words}... {seconds}s",
         "text": text,
     }
 

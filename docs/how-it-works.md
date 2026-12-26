@@ -16,7 +16,7 @@ You write these, and every chapter gets them:
 - **Memory:** world lore, background and key facts
 - **Author's note:** style guidance, placed after the story so far
 - **World instructions:** rules for this world only
-- **Story type:** guidance for the genre
+- **Story type:** what kind of things happen in this genre
 
 The app adds as much of the story as fits the model's context size, in this order:
 
@@ -29,7 +29,11 @@ The search for related chapters and passages runs on your computer and doesn't n
 
 ## Writing a chapter
 
-Every chapter takes two requests. The first asks for prose only, so the model can concentrate on the story and the reader can follow along. The second reads the finished chapter and takes notes as JSON:
+Every chapter takes three requests:
+
+1. **A plan.** Five lines the reader doesn't see: what the main character wants, who is in the way, what happens, what the reader learns and what changes. Without it, models tend to hint at events instead of letting them happen
+2. **The chapter.** Prose only, so the model can concentrate on the story and the reader can follow along. The instructions include a short sample passage, because models follow an example better than a list of rules
+3. **The notes.** The model reads the finished chapter and fills in this JSON:
 
 ```json
 {
@@ -79,6 +83,17 @@ Kokoro reports when it says each word, and the sentence times come from that. Ot
 
 A recording's file name is a hash of its server, voice and text, so it's used again until one of them changes, even when the server is off. The recordings of a chapter are replaced when you listen in another voice, and deleted when you rewrite or delete the chapter.
 
+## Export
+
+A book is put together from the saved chapters and pictures each time you download it, so nothing extra is stored. The EPUB follows version 3 of the format. The web page has its pictures and its title font inside the file and needs no internet connection.
+
+| Request | Response |
+| --- | --- |
+| `GET /api/worlds/{slug}/export/epub` | The book as an EPUB, or with `html` instead of `epub` as a web page |
+| `GET /api/worlds/{slug}/export/cover` | The cover, as a JPEG picture |
+
+Both take `cover_chapter`, the number of the chapter whose illustration goes on the cover. Without it, the latest one is used. The panel under the picture gets a dark shade of the color that stands out in it. The title font only has Latin letters, so a title in another alphabet is left off the cover. `characters=false` leaves out the characters at the end of the book.
+
 ## Providers
 
 Text providers share a synchronous interface: pass chat messages to `generate()` and receive a `TextGenerationResult` with content, provider, model and an estimated cost. For example, to use the provider and model selected in Settings:
@@ -112,13 +127,11 @@ worlds/<slug>/
 ├── config.json          # WorldConfig (editable title, theme, models, style)
 ├── world.json           # WorldState (mutable: characters, locations, chapters)
 ├── chapters/            # Generated markdown content
-├── media/
-│   ├── scenes/          # Scene illustrations (PNG)
-│   ├── portraits/       # Character portraits (PNG)
-│   ├── narration/       # Recordings of chapters read aloud (MP3)
-│   └── index.json       # Media metadata registry
-└── web/
-    └── index.html       # Static HTML export (via build command)
+└── media/
+    ├── scenes/          # Scene illustrations (PNG)
+    ├── portraits/       # Character portraits (PNG)
+    ├── narration/       # Recordings of chapters read aloud (MP3)
+    └── index.json       # Media metadata registry
 ```
 
 ## Design decisions

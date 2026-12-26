@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-26
+
+### Added
+- Export a world as an EPUB or as a web page in one file, with its illustrations, characters and a cover made from the illustration you choose. It's under World details, and on the command line it's `export`
+
+### Changed
+- Better writing. The model plans each chapter before it writes it, and the instructions are new: plain prose, people who want something and talk like people, and events that change things
+- All 12 story types describe what happens in the story. How it is written no longer depends on them
+
+### Removed
+- The `build` command, which only made a list of chapters. Use `export --format html` instead
+
 ## [2.1.0] - 2026-12-26
 
 ### Added
@@ -60,7 +72,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/jonmartin721/living-story-world/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/jonmartin721/living-story-world/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/jonmartin721/living-story-world/compare/v1.0.2...v2.0.0
 [1.0.2]: https://github.com/jonmartin721/living-story-world/compare/v1.0.1...v1.0.2

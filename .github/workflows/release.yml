@@ -121,6 +121,9 @@ jobs:
           cat app.log
           curl -fs http://127.0.0.1:8001/ | grep -q "Living Storyworld"
           curl -fs http://127.0.0.1:8001/api/settings > /dev/null
+          # A cover needs the title font.
+          curl -fs http://127.0.0.1:8001/api/worlds -H "Content-Type: application/json" -d '{"title": "Smoke", "theme": "A test"}' > /dev/null
+          curl -fs http://127.0.0.1:8001/api/worlds/smoke/export/cover -o cover.jpg && test -s cover.jpg
           # The Linux build has no window toolkit and opens the browser instead.
           if [ "${{ matrix.platform }}" != linux ]; then ! grep -q "ERROR" app.log; fi
 

@@ -195,13 +195,14 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
 
     def ask(messages, *args, **kwargs):
         prompts.append("".join(message["content"] for message in messages))
-        return TextGenerationResult("# Title\n\nStory", provider, "model", 0.0)
+        return TextGenerationResult("A plan or a chapter. " * 200, provider, "model", 0.0)
 
     monkeypatch.setattr(generator, "load_user_settings", lambda: settings)
     monkeypatch.setattr(LocalProvider, "context_for", lambda self, model: context)
     monkeypatch.setattr(generator, "ask", ask)
     write_chapter(tmp_path, WorldConfig(title="Harbor", slug="harbor", theme="Rain"), state, chapter_length=length)
-    tokens = len(prompts[0]) / 3.6
+    assert len(prompts) == 2
+    tokens = max(map(len, prompts)) / 3.6
     assert tokens < context - min({"short": 500, "long": 2000}[length] * 2.5, context / 2) + 200
 
 

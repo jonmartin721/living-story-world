@@ -45,6 +45,7 @@ class TestCoreModules:
             desktop.launch_desktop()
         assert stopped.value.code == 0
         window.start.assert_called_once()
+        window.settings.__setitem__.assert_called_once_with("ALLOW_DOWNLOADS", True)
 
     def test_generator_module(self):
         """Test generator module can be imported."""

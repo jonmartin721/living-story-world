@@ -243,10 +243,23 @@ def _rank(texts: list[str], wanted: str) -> list[int]:
 def _prose(chapters_dir: Path, chapter: Chapter) -> str:
     """A saved chapter without its heading."""
     try:
-        text = (chapters_dir / chapter.filename).read_text(encoding="utf-8")
+        return without_title((chapters_dir / chapter.filename).read_text(encoding="utf-8"), chapter.title)
     except OSError:
         return ""
-    return re.sub(r"\A# .*\n?", "", without_comments(text).strip()).strip()
+
+
+def without_title(markdown: str, title: str) -> str:
+    """The text of a chapter as the reader shows it. A first heading that isn't its title stays."""
+    text = without_comments(markdown).strip()
+    heading = re.match(r"#{1,3} ([^\n]+)\n*", text)
+    if heading and without_number(heading.group(1)).lower() == title.strip().lower():
+        text = text[heading.end() :]
+    return text.strip()
+
+
+def without_number(heading: str) -> str:
+    """The title in a heading such as "Chapter 3: The Fog"."""
+    return re.sub(r"^chapter\s+\w+\s*[:.—–-]\s*", "", heading, flags=re.IGNORECASE).strip()
 
 
 def without_comments(markdown: str) -> str:

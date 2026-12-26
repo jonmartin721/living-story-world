@@ -27,6 +27,7 @@ vi.mock("./api/client", () => ({
       .fn()
       .mockResolvedValue({ text: [], comfyui: [], speech: [] }),
     checkSpeech: vi.fn(),
+    checkExport: vi.fn().mockResolvedValue(undefined),
     getNarration: vi.fn(),
     speak: vi.fn(),
     updateSettings: vi.fn(),
@@ -99,6 +100,26 @@ it("keeps a failed initial load recoverable without showing an empty library", a
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Only the Harbor story.")).toBeInTheDocument();
+});
+
+it("exports a world that has chapters", async () => {
+  const { unmount } = render(<App />);
+  await screen.findByText("Only the Harbor story.");
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  expect(
+    within(screen.getByRole("dialog", { name: "Export" })).getByRole("link", {
+      name: "Download",
+    }),
+  ).toBeInTheDocument();
+  unmount();
+
+  const detail = await api.getWorld("Harbor");
+  vi.mocked(api.getWorld).mockResolvedValue({ ...detail, chapters: [] });
+  render(<App />);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Edit world" })).toBeEnabled(),
+  );
+  expect(screen.getByRole("button", { name: "Export" })).toBeDisabled();
 });
 
 it("rolls back reading preferences if saving fails", async () => {

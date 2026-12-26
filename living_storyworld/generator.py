@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
 from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
-from .memory import cuts_previous_chapter, remember, story_so_far, without_comments
+from .memory import cuts_previous_chapter, remember, story_so_far, without_comments, without_number
 from .models import (
     Chapter,
     ChapterNotes,
@@ -18,7 +18,7 @@ from .models import (
     WorldConfig,
     WorldState,
 )
-from .prompts import chapter_messages, notes_messages, notes_schema, preset_for, readers_choice, target_words
+from .prompts import chapter_messages, notes_messages, notes_schema, plan_messages, readers_choice, target_words
 from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
 from .providers.local import USUAL_CONTEXT_TOKENS
@@ -29,6 +29,8 @@ from .storage import write_text
 logger = logging.getLogger(__name__)
 
 CHARACTERS_PER_TOKEN = 3.6
+PLAN_CHARACTERS = 2000
+WRITING_TEMPERATURE = 1.0
 
 OnText = Callable[[str], None]
 T = TypeVar("T")
@@ -148,17 +150,21 @@ def write_chapter(
     """Write the next chapter's prose."""
     settings = load_user_settings()
 
-    def prompt(story: str) -> Messages:
-        return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions)
+    def prompt(story: str, plan: str = "") -> Messages:
+        return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions, plan)
 
     choice = readers_choice(state)
     wanted = "\n".join(filter(None, [focus, choice and choice.text, choice and choice.description]))
     provider = _writing_provider(settings)
     context = provider.context_for(resolve_text_model(cfg, settings))
-    budget = _story_budget(settings, context, chapter_length, prompt(""))
+    budget = max(0, _story_budget(settings, context, chapter_length, prompt("")) - PLAN_CHARACTERS)
     chapters_dir = base_dir / "chapters"
     story = story_so_far(state, chapters_dir, wanted, budget)
-    result = ask(prompt(story), preset_for(cfg).temperature, cfg, provider=provider, on_text=on_text)
+    # The plan is not shown, but writing it can be stopped.
+    unseen = on_text and (lambda _: on_text(""))
+    planning = plan_messages(cfg, state, story, focus, settings.global_instructions)
+    plan = ask(planning, WRITING_TEMPERATURE, cfg, provider=provider, on_text=unseen).content[:PLAN_CHARACTERS]
+    result = ask(prompt(story, plan), WRITING_TEMPERATURE, cfg, provider=provider, on_text=on_text)
     title, markdown = _tidy_chapter(result.content, state.next_chapter)
     warning = ""
     if context < USUAL_CONTEXT_TOKENS and cuts_previous_chapter(state, chapters_dir, story):
@@ -240,7 +246,9 @@ def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     if heading:
         text = rest.strip()
         named = (heading.group(1) or heading.group(2)).strip("*_ ")
-        title = re.sub(r"^chapter\s+\w+\s*[:.–—-]\s*", "", named, flags=re.IGNORECASE) or title
+        title = without_number(named) or title
+    # A countdown such as "10. 9. 8." would become a list in a list.
+    text = re.sub(r"^(\d+)([.)])(?= +\d+[.)])", r"\1\\\2", text, flags=re.MULTILINE)
     if "\n\n" not in text:
         text = re.sub(r"\n+", "\n\n", text)  # Markdown would join these into one paragraph.
     return title, f"# {title}\n\n{text}" if heading else text

@@ -2,18 +2,19 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import html as html_lib
 import os
 import random
 import sys
 from getpass import getpass
+from pathlib import Path
 from typing import Optional
 
 from rich import print
 
+from .book import FORMATS, export_book, file_name, read_book
 from .config import STYLE_PACKS
 from .exceptions import LivingStoryworldError, describe_error
-from .generator import find_chapter_scene_path, generate_chapter, resolve_image_model, resolve_text_model
+from .generator import generate_chapter, resolve_image_model, resolve_text_model
 from .image import illustrate
 from .presets import PRESETS
 from .settings import (
@@ -152,53 +153,17 @@ def cmd_info(args: argparse.Namespace) -> None:
     print(f"[bold]Ticks[/]: {state.tick} | [bold]Chapters[/]: {len(state.chapters)}")
 
 
-def cmd_build(args: argparse.Namespace) -> None:
+def cmd_export(args: argparse.Namespace) -> None:
     slug = args.world or get_current_world()
     if not slug:
-        raise SystemExit(
-            "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
-        )
+        raise SystemExit("[yellow]No world chosen.[/] Use --world or `story use <slug>`. ")
     cfg, state, dirs = load_world(slug)
-    items = []
-    for ch in state.chapters:
-        scene = find_chapter_scene_path(dirs["base"], slug, ch)
-        items.append(
-            {
-                "title": ch.title,
-                "file": f"../chapters/{ch.filename}",
-                "scene": "../" + scene.removeprefix(f"/worlds/{slug}/") if scene else None,
-            }
-        )
-
-    html = [
-        "<!doctype html>",
-        "<html><head><meta charset='utf-8'><title>"
-        + html_lib.escape(cfg.title)
-        + "</title>",
-        "<style>body{font-family:system-ui, sans-serif;max-width:920px;margin:3rem auto;padding:0 1rem} img{max-width:100%;height:auto;border-radius:6px} .chapter{margin:2rem 0;padding:1rem;border:1px solid #eee;border-radius:8px} .title{margin:0 0 .5rem;font-size:1.1rem;font-weight:600} .meta{color:#666;font-size:.9rem}</style>",
-        "</head><body>",
-        f"<h1>{html_lib.escape(cfg.title)}</h1>",
-    ]
-    if not items:
-        html.append(
-            "<p>No chapters yet. Use <code>story chapter</code> to create one.</p>"
-        )
-    for it in items:
-        html.append("<div class='chapter'>")
-        html.append(f"<div class='title'>{html_lib.escape(it['title'])}</div>")
-        if it.get("scene"):
-            # Scene path is from our own generation, but escape anyway
-            html.append(f"<img src='{html_lib.escape(it['scene'])}' alt='scene image'>")
-        html.append(
-            f"<div class='meta'><a href='{html_lib.escape(it['file'])}'>Read markdown</a></div>"
-        )
-        html.append("</div>")
-    html.append("</body></html>")
-
-    (dirs["web"] / "index.html").write_text("\n".join(html), encoding="utf-8")
-    print(
-        f"Built web index -> [green]{(dirs['web'] / 'index.html').relative_to(dirs['base'])}[/]"
-    )
+    ending = Path(args.output or "").suffix[1:].lower()
+    kind = args.format or (ending if ending in FORMATS else "epub")
+    path = Path(args.output or file_name(cfg.title, kind))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(export_book(read_book(dirs["base"], cfg, state), kind))
+    print(f"Exported -> [green]{path}[/]")
 
 
 def cmd_setup(args: argparse.Namespace) -> None:
@@ -287,9 +252,11 @@ def main(argv: Optional[list[str]] = None) -> None:
     sp.add_argument("--prompt", help="Explicit prompt override")
     sp.set_defaults(func=cmd_image)
 
-    sp = sub.add_parser("build", help="Build a simple web index of chapters and images")
+    sp = sub.add_parser("export", help="Save a world as an EPUB or a web page")
     sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.set_defaults(func=cmd_build)
+    sp.add_argument("--format", choices=list(FORMATS), help="Defaults to the ending of --output, or epub")
+    sp.add_argument("--output", help="File to write (optional; defaults to the title)")
+    sp.set_defaults(func=cmd_export)
 
     sp = sub.add_parser("setup", help="Configure API key and defaults")
     sp.add_argument("--style", choices=list(STYLE_PACKS.keys()))

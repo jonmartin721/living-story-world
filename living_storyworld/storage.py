@@ -34,12 +34,10 @@ def ensure_world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]
     (base / "media" / "scenes").mkdir(parents=True, exist_ok=True)
     (base / "media" / "characters").mkdir(parents=True, exist_ok=True)
     (base / "media" / "items").mkdir(parents=True, exist_ok=True)
-    (base / "web").mkdir(parents=True, exist_ok=True)
     return {
         "base": base,
         "chapters": base / "chapters",
         "media": base / "media",
-        "web": base / "web",
     }
 
 

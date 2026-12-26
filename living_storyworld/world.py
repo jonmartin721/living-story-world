@@ -57,17 +57,6 @@ def init_world(
     write_json(dirs["base"] / "config.json", cfg.to_dict())
     write_json(dirs["base"] / "world.json", state.to_dict())
     set_current_world(slug)
-    # Minimal web index placeholder
-    (dirs["web"] / "index.html").write_text("""
-<!doctype html>
-<html><head><meta charset='utf-8'><title>Living Storyworld</title>
-<style>body{font-family:system-ui, sans-serif;max-width:860px;margin:3rem auto;padding:0 1rem} img{max-width:100%;height:auto;border-radius:6px} .chapter{margin:2rem 0;padding:1rem;border:1px solid #eee;border-radius:8px}</style>
-</head>
-<body>
-<h1>Living Storyworld</h1>
-<p>Chapters will appear here after generation.</p>
-</body></html>
-""")
     return slug
 
 

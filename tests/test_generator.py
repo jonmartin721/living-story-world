@@ -20,7 +20,7 @@ from living_storyworld.generator import (
     write_chapter,
 )
 from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft, WorldConfig, WorldState
-from living_storyworld.prompts import chapter_messages, notes_messages, notes_schema
+from living_storyworld.prompts import PLANNER, chapter_messages, notes_messages, notes_schema
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 
@@ -46,13 +46,21 @@ NOTES = {
 
 @pytest.fixture
 def model(monkeypatch):
-    """A writing provider whose replies are set by the test. model.requests records what it was asked."""
+    """A writing provider whose replies are set by the test. model.requests records what it was asked.
+
+    Plans have their own reply and record, so tests about the chapter only see the chapter.
+    """
     provider = MagicMock()
     provider.context_for.return_value = 8192
     provider.replies = []
     provider.requests = []
+    provider.plan = "Wants: to light the lantern."
+    provider.planning = []
 
     def generate(messages, **options):
+        if messages[0]["content"].startswith(PLANNER):
+            provider.planning.append({"messages": messages, **options})
+            return TextGenerationResult(provider.plan, "local", "story-model", 0.0)
         provider.requests.append({"messages": messages, **options})
         reply = provider.replies.pop(0)
         if isinstance(reply, Exception):
@@ -124,7 +132,7 @@ class TestChapterPrompt:
         user = prompt(world(enable_choices=True), state)[1]
         assert "Open the gate\nThe water waits." in user
         assert "Turn back" not in user
-        assert "Do not make the decision" in user
+        assert "leave the decision open" in user
 
 
 class TestWriteChapter:
@@ -136,6 +144,23 @@ class TestWriteChapter:
         assert draft.text_model_used == "story-model"
         assert model.requests[0]["on_text"] == seen.append
         assert model.requests[0]["schema"] is None
+
+    def test_plans_the_chapter_first_without_showing_the_plan(self, model):
+        model.replies = ["# The Lantern\n\nBryn climbed the pier."]
+        seen = []
+        write_chapter(Path("unused"), world(memory="The gates are locked."), WorldState(), focus="The lost key", on_text=seen.append)
+        (planning,), (writing,) = model.planning, model.requests
+        for text in ("Plan chapter 1", "The gates are locked.", "The lost key"):
+            assert text in planning["messages"][1]["content"]
+        planning["on_text"]("Wants: to light")
+        assert seen == [""]
+        assert "## Plan for this chapter\nWants: to light the lantern." in writing["messages"][1]["content"]
+
+    def test_a_long_plan_does_not_crowd_out_the_story(self, model):
+        model.plan = "Wants: " + "a lantern " * 1000
+        model.replies = ["# The Lantern\n\nBryn climbed the pier."]
+        write_chapter(Path("unused"), world(), WorldState())
+        assert model.requests[0]["messages"][1]["content"].count("a lantern") < 210
 
     @pytest.mark.parametrize(
         "reply, title, markdown",
@@ -149,6 +174,7 @@ class TestWriteChapter:
             ("Here is the chapter:\n\n# The Gate\n\nIt opened.", "The Gate", "# The Gate\n\nIt opened."),
             ("# Chapter 1:\n\nIt opened.", "Chapter 1", "# Chapter 1\n\nIt opened."),
             ("# The Gate\nIt opened.\nThen it closed.", "The Gate", "# The Gate\n\nIt opened.\n\nThen it closed."),
+            ("# The Gate\n\n3. 2. 1. Go.\n\n1. A lamp", "The Gate", "# The Gate\n\n3\\. 2. 1. Go.\n\n1. A lamp"),
         ],
     )
     def test_tidies_what_models_put_around_a_chapter(self, model, reply, title, markdown):
@@ -253,7 +279,7 @@ class TestAsk:
     def test_stopping_is_not_an_error(self, model):
         model.replies = [GenerationStopped()]
         with pytest.raises(GenerationStopped):
-            ask_for_json([], {}, 0.3, dict)
+            ask_for_json([{"role": "user", "content": "Notes"}], {}, 0.3, dict)
         assert len(model.requests) == 1
 
     def test_missing_key_is_explained(self, monkeypatch):

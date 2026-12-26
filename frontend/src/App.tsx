@@ -32,6 +32,7 @@ import { draftChapter } from "./features/reader/storyText";
 import { LorePanel } from "./features/lore/LorePanel";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
 import { WorldEditor } from "./features/worlds/WorldEditor";
+import { ExportDialog } from "./features/worlds/ExportDialog";
 import { WorldList } from "./features/worlds/WorldList";
 import { useEventStream } from "./hooks/useEventStream";
 import { useToastQueue } from "./hooks/useToastQueue";
@@ -100,6 +101,7 @@ export function App() {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [loreOpen, setLoreOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(readTheme);
   const [confirmation, setConfirmation] = useState<{
@@ -718,6 +720,14 @@ export function App() {
         </button>
         <button
           type="button"
+          className="text-button"
+          disabled={!worldDetail?.chapters.length}
+          onClick={() => setExportOpen(true)}
+        >
+          Export
+        </button>
+        <button
+          type="button"
           className="text-button danger-text"
           disabled={!worldDetail || writing}
           onClick={() => setConfirmation({ kind: "world" })}
@@ -1200,6 +1210,12 @@ export function App() {
             </button>
           </div>
         </Dialog>
+      )}
+      {exportOpen && worldDetail && (
+        <ExportDialog
+          world={worldDetail}
+          onClose={() => setExportOpen(false)}
+        />
       )}
       <ToastShelf toasts={toasts} onDismiss={dismissToast} />
     </div>

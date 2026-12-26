@@ -66,6 +66,8 @@ def launch_desktop(port: int = 8001):
     # Create and start the webview window
     try:
         print("Initializing window...")
+        # Shows a save dialog for exported books.
+        webview.settings["ALLOW_DOWNLOADS"] = True
         webview.create_window(
             "Living Storyworld",
             url,
