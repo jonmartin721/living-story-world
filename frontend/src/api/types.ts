@@ -35,6 +35,7 @@ export type WorldSummary = {
   tick: number;
   chapter_count: number;
   is_current: boolean;
+  cover?: string | null;
   memory?: string | null;
   authors_note?: string | null;
   world_instructions?: string | null;

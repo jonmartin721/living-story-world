@@ -323,6 +323,22 @@ class TestWorldsAPI:
             assert worlds[0].is_current is True
 
     @pytest.mark.asyncio
+    async def test_the_cover_is_the_latest_illustration(self, tmp_path, sample_world_config):
+        """Chapters without an illustration are skipped."""
+        (tmp_path / "test-world").mkdir()
+        state = WorldState(
+            chapters=[
+                Chapter(number=1, title="One", filename="1.md", scene_filename="one.png"),
+                Chapter(number=2, title="Two", filename="2.md", scene_filename="two.png"),
+                Chapter(number=3, title="Three", filename="3.md", scene_filename=""),
+            ]
+        )
+        with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch(
+            "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {})
+        ), patch("living_storyworld.api.worlds.get_current_world", return_value=None):
+            assert (await list_worlds())[0].cover == "/worlds/test-world/media/scenes/two.png"
+
+    @pytest.mark.asyncio
     async def test_list_worlds_skips_invalid(self, tmp_path):
         """list_worlds skips worlds that fail to load."""
         worlds_dir = tmp_path / "worlds"

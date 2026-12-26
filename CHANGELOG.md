@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Pick for me" when you don't want to choose what happens next
 
 ### Changed
-- New reader, library and settings
+- New reader, library and settings. A world's latest illustration is its cover in the library
 - Each new chapter is written with the latest chapters in full, plus summaries and passages from older ones
 - Chapters are written as plain prose first. The summary, choices and character updates are read from the finished chapter
 - Chapters use plainer language with more dialogue, and the main character no longer has the same name in most worlds

@@ -1497,8 +1497,10 @@ textarea {
   background: var(--surface);
 }
 .world-card__cover {
-  height: 138px;
+  aspect-ratio: 2;
   width: 100%;
+  object-fit: cover;
+  object-position: center 30%;
   background: var(--sidebar);
   border-bottom: 1px solid var(--line);
   display: flex;
