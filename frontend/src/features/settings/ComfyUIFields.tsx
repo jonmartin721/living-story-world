@@ -32,6 +32,7 @@ export function ComfyUIFields({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
+  const [missing, setMissing] = useState<string[]>([]);
   const nodes = promptNodes(workflow);
   return (
     <div className="local-connection field-stack">
@@ -43,6 +44,7 @@ export function ComfyUIFields({
           onChange={(e) => {
             onChange("comfyui_base_url", e.target.value);
             setMessage("");
+            setMissing([]);
           }}
         />
       </label>
@@ -54,9 +56,11 @@ export function ComfyUIFields({
           setChecking(true);
           setError("");
           setMessage("");
+          setMissing([]);
           try {
             const result = await api.checkComfyUI(address);
             setMessage(result.message);
+            setMissing(result.missing);
           } catch (e) {
             setError((e as Error).message);
           } finally {
@@ -70,6 +74,24 @@ export function ComfyUIFields({
         <p role="status" className="field-note">
           {message}
         </p>
+      )}
+      {!workflow && !!missing.length && (
+        <div role="alert" className="inline-error">
+          FLUX.2 klein 4B is not complete. ComfyUI still needs:
+          <ul>
+            {missing.map((file) => (
+              <li key={file}>{file}</li>
+            ))}
+          </ul>
+          <a
+            className="provider-link"
+            href="https://github.com/jonmartin721/living-story-world#local-illustrations"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Where to get them
+          </a>
+        </div>
       )}
       <label>
         Import image workflow
@@ -103,8 +125,9 @@ export function ComfyUIFields({
           }}
         />
         <small>
-          Export a working local workflow in API format from ComfyUI. Its model,
-          dimensions, and sampler settings are preserved.
+          Optional. Without one, the app draws with FLUX.2 klein 4B and gives
+          characters the same face in every picture. Export yours from ComfyUI
+          in API format.
         </small>
       </label>
       {!!nodes.length && (

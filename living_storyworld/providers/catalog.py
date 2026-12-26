@@ -133,8 +133,8 @@ IMAGE_PROVIDERS: dict[str, dict[str, Any]] = {
         models=[
             model(
                 "workflow",
-                "Your local workflow",
-                "Use Z-Image, FLUX, Qwen Image, or another installed model. Import a workflow using local model nodes; cloud API nodes can incur charges.",
+                "FLUX.2 klein or your own workflow",
+                "Draws with FLUX.2 klein 4B unless you import a workflow for another model. Cloud API nodes in a workflow can incur charges.",
             ),
         ],
     ),

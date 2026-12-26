@@ -77,7 +77,7 @@ export const api = {
   getSettings: () => request<SettingsResponse>("/api/settings"),
   getProviders: () => request<ProviderCatalog>("/api/settings/providers"),
   checkComfyUI: (base_url: string) =>
-    request<{ message: string }>("/api/settings/comfyui", {
+    request<{ message: string; missing: string[] }>("/api/settings/comfyui", {
       method: "POST",
       body: JSON.stringify({ provider: "comfyui", base_url }),
     }),

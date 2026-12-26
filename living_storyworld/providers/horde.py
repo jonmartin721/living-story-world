@@ -18,7 +18,7 @@ class HordeImageProvider(ImageProvider):
                 "Use a free AI Horde account key. Anonymous access shares generated images."
             )
 
-    def generate(self, prompt, output_path, aspect_ratio="16:9", model=None):
+    def generate(self, prompt, output_path, aspect_ratio="16:9", model=None, references=()):
         sizes = {
             "16:9": (768, 448),
             "1:1": (512, 512),

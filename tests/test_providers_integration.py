@@ -219,10 +219,8 @@ class TestResultObjects:
             provider="openai",
             model="gpt-image-1-mini",
             estimated_cost=0.0,
-            cached=False,
         )
         assert result.image_path == Path("/tmp/image.png")
         assert result.provider == "openai"
         assert result.model == "gpt-image-1-mini"
         assert result.estimated_cost == 0.0
-        assert result.cached is False

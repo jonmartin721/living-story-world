@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+import requests
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
@@ -14,6 +15,7 @@ from ..providers.catalog import (
 )
 from ..providers.discovery import SERVERS, find_servers, is_comfyui
 from ..providers.local import LocalServer, validate_local_url
+from ..providers.local_image import find_klein, missing_klein, validate_workflow
 from ..settings import UserSettings, load_user_settings, save_user_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -218,8 +220,6 @@ async def update_settings(request: SettingsUpdateRequest):
     """Update user settings"""
     settings = load_user_settings()
 
-    from ..providers.local_image import validate_workflow
-
     if request.comfyui_base_url is not None:
         try:
             settings.comfyui_base_url = validate_local_url(
@@ -344,7 +344,11 @@ def check_comfyui(request: LocalConnectionRequest):
             status_code=400,
             detail="Could not reach ComfyUI. Start it and check the server address.",
         )
-    return {"message": "Connected to ComfyUI"}
+    try:
+        missing = missing_klein(find_klein(url))
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=400, detail="ComfyUI answered, but not with its list of models.") from exc
+    return {"message": "Connected to ComfyUI", "missing": missing}
 
 
 @router.post("/local-models")
