@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import type { WorldDetail } from "../../api/types";
 
@@ -14,19 +15,28 @@ export function ExportDialog({
   world: WorldDetail;
   onClose: () => void;
 }) {
+  const { slug, title } = world.config;
+  const illustrated = world.chapters.filter((chapter) => chapter.scene);
   const [format, setFormat] = useState("epub");
   const [characters, setCharacters] = useState(true);
-  const [coverChapter, setCoverChapter] = useState("");
-  const illustrated = world.chapters.filter((chapter) => chapter.scene);
-  const address = `/api/worlds/${world.config.slug}/export`;
-  const cover = coverChapter && `cover_chapter=${coverChapter}`;
+  const [cover, setCover] = useState(illustrated[illustrated.length - 1]);
+  const [error, setError] = useState("");
+  const address = `/api/worlds/${slug}/export`;
+  const options = cover ? `cover_chapter=${cover.number}&` : "";
+  // Browsers show an old picture again if its address is the same.
+  const version = encodeURIComponent(`${title} ${cover?.scene}`);
+
+  useEffect(() => {
+    api.checkExport(slug).catch((reason: Error) => setError(reason.message));
+  }, [slug]);
+
   return (
     <Dialog title="Export" onClose={onClose}>
       <div className="export">
         <img
           className="export__cover"
-          src={`${address}/cover?${cover}`}
-          alt={`Cover of ${world.config.title}`}
+          src={`${address}/cover?${options}version=${version}`}
+          alt={`Cover of ${title}`}
         />
         <div className="field-stack">
           <fieldset className="export__formats">
@@ -47,11 +57,11 @@ export function ExportDialog({
             <label>
               Cover picture
               <select
-                value={coverChapter || illustrated[illustrated.length - 1].number}
-                onChange={(event) => setCoverChapter(event.target.value)}
+                value={illustrated.indexOf(cover)}
+                onChange={(event) => setCover(illustrated[+event.target.value])}
               >
-                {illustrated.map((chapter) => (
-                  <option key={chapter.number} value={chapter.number}>
+                {illustrated.map((chapter, index) => (
+                  <option key={chapter.number} value={index}>
                     {chapter.title}
                   </option>
                 ))}
@@ -68,13 +78,19 @@ export function ExportDialog({
               Add the characters at the end
             </label>
           )}
-          <a
-            className="button"
-            href={`${address}/${format}?characters=${characters}&${cover}`}
-            download
-          >
-            Download
-          </a>
+          {error ? (
+            <p className="inline-error" role="alert">
+              {error}
+            </p>
+          ) : (
+            <a
+              className="button"
+              href={`${address}/${format}?${options}characters=${characters}`}
+              download
+            >
+              Download
+            </a>
+          )}
         </div>
       </div>
     </Dialog>

@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { api } from "../../api/client";
 import type { WorldDetail } from "../../api/types";
 import { ExportDialog } from "./ExportDialog";
+
+vi.mock("../../api/client", () => ({
+  api: { checkExport: vi.fn().mockResolvedValue(undefined) },
+}));
 
 const world = {
   config: { title: "Harbor", slug: "harbor" },
@@ -23,15 +28,15 @@ it("downloads the book with the chosen options", () => {
   expect(download).toHaveAttribute("download");
   expect(query(download, "href")).toEqual([
     "/api/worlds/harbor/export/epub",
-    { characters: "true" },
+    { characters: "true", cover_chapter: "2" },
   ]);
-  expect(screen.getByLabelText("Cover picture")).toHaveValue("2");
+  expect(screen.getByLabelText("Cover picture")).toHaveDisplayValue("The Bell");
   expect(screen.queryByRole("option", { name: "Fog" })).toBeNull();
 
   fireEvent.click(screen.getByRole("radio", { name: /Web page/ }));
   fireEvent.click(screen.getByLabelText("Add the characters at the end"));
   fireEvent.change(screen.getByLabelText("Cover picture"), {
-    target: { value: "1" },
+    target: { value: "0" },
   });
   expect(query(download, "href")).toEqual([
     "/api/worlds/harbor/export/html",
@@ -39,7 +44,36 @@ it("downloads the book with the chosen options", () => {
   ]);
   expect(
     query(screen.getByRole("img", { name: "Cover of Harbor" }), "src"),
-  ).toEqual(["/api/worlds/harbor/export/cover", { cover_chapter: "1" }]);
+  ).toEqual([
+    "/api/worlds/harbor/export/cover",
+    { cover_chapter: "1", version: "Harbor /one.png" },
+  ]);
+});
+
+it("asks for a new cover when the title or the picture has changed", () => {
+  const address = (changed: WorldDetail) => {
+    const { unmount } = render(
+      <ExportDialog world={changed} onClose={vi.fn()} />,
+    );
+    const src = screen.getByRole("img").getAttribute("src");
+    unmount();
+    return src;
+  };
+  const renamed = { ...world, config: { ...world.config, title: "Tides" } };
+  const redrawn = {
+    ...world,
+    chapters: [{ ...world.chapters[0], scene: "/new.png" }],
+  };
+  expect(new Set([world, renamed, redrawn].map(address)).size).toBe(3);
+});
+
+it("says why a world can't be exported", async () => {
+  vi.mocked(api.checkExport).mockRejectedValueOnce(
+    new Error("The file of chapter 2 could not be read."),
+  );
+  render(<ExportDialog world={world} onClose={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("chapter 2");
+  expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
 });
 
 it("leaves out choices a world has no use for", () => {

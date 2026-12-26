@@ -157,6 +157,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ chapter: chapterNumber }),
     }),
+  checkExport: (slug: string) => request<void>(`/api/worlds/${slug}/export`),
   drawPortrait: (slug: string, characterId: string, looks: string) =>
     request<Character>(
       `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait`,
