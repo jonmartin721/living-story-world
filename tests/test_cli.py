@@ -86,7 +86,9 @@ def test_a_new_world_starts_as_settings_say(stored_world, saved_settings):
         (["use", "Harbor"], 'There is no world "Harbor". Your worlds: harbor'),
         (["info", "--world", "nowhere"], 'There is no world "nowhere"'),
         (["chapter", "--world", "nowhere"], 'There is no world "nowhere"'),
-        (["chapter", "--choice", "3"], "Chapter 1 has no choice 3"),
+        (["chapter", "--choice", "3"], 'Chapter 1 has no choice "3"'),
+        (["chapter", "--choice=-1"], 'Chapter 1 has no choice "-1"'),
+        (["chapter", "--choice", "2."], 'Chapter 1 has no choice "2."'),
         (["image", "scene"], "Add --chapter"),
         (["image", "scene", "--chapter", "99", "--prompt", "Orange"], "There is no chapter 99"),
         (["image", "scene", "--chapter", "1"], "Illustrations are turned off. Choose what draws them in Settings"),
@@ -120,7 +122,7 @@ def test_a_chapter_waits_for_the_choice_before_it(harbor, writer):
     assert writer == []
 
 
-@pytest.mark.parametrize("choice, expected", [("2", {"Wait"}), ("random", {"Open [it]", "Wait"}), ("Run!", {"Run!"})])
+@pytest.mark.parametrize("choice, expected", [("2", {"Wait"}), ("Random", {"Open [it]", "Wait"}), ("Run!", {"Run!"})])
 def test_a_choice_can_be_a_number_random_or_own_words(harbor, writer, choice, expected):
     main(["chapter", "--choice", choice])
     assert load_world("harbor")[1].chapters[0].chosen.text in expected

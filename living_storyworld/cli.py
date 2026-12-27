@@ -80,7 +80,7 @@ def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) 
     cfg, state, dirs = load_world(slug)
     if state.chapters:
         _choose(state.chapters[-1], args.choice, needed=cfg.enable_choices)
-    elif args.choice not in {None, "random"}:
+    elif (args.choice or "random").lower() != "random":
         raise SystemExit("There is nothing to choose before the first chapter. Use --focus instead.")
 
     chapter = generate_chapter(
@@ -108,16 +108,17 @@ def _choose(chapter: Chapter, choice: Optional[str], needed: bool) -> None:
                 f"{_list_choices(chapter)}\nAdd --choice with a number, with random, or with your own words in quotes."
             )
         return
-    if choice == "random" and not chapter.choices:
+    at_random = choice.lower() == "random"
+    if at_random and not chapter.choices:
         return
-    picked = str(random.randint(1, len(chapter.choices))) if choice == "random" else choice
+    picked = str(random.randint(1, len(chapter.choices))) if at_random else choice.strip()
     chapter.selected_choice_id = chapter.own_choice = None
-    if not picked.isdecimal():
+    if any(character.isalpha() for character in picked):
         chapter.own_choice = picked
-    elif 1 <= int(picked) <= len(chapter.choices):
+    elif picked.isdecimal() and 1 <= int(picked) <= len(chapter.choices):
         chapter.selected_choice_id = chapter.choices[int(picked) - 1].id
     else:
-        raise SystemExit(f"Chapter {chapter.number} has no choice {picked}.")
+        raise SystemExit(f'Chapter {chapter.number} has no choice "{picked}".')
     if chapter.chosen:
         print(f"Next: {chapter.chosen.text}")
 
