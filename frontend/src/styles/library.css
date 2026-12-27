@@ -51,6 +51,12 @@ h1 {
   padding: 150px 24px 34px 48px;
 }
 
+/* A long title stays on the part of the picture that has faded. */
+.hero__text .small {
+  font-size: clamp(30px, 3.2vw, 46px);
+  line-height: 1.12;
+}
+
 .hero__row {
   display: flex;
   flex-wrap: wrap;
@@ -148,6 +154,34 @@ h1 {
   font-weight: 600;
 }
 
+.damaged {
+  padding: 0 48px 120px;
+}
+
+.damaged h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.damaged ul {
+  display: grid;
+  gap: 18px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.damaged li {
+  display: grid;
+  gap: 4px;
+}
+
+.damaged code {
+  color: var(--soft);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
 .first-run {
   display: grid;
   justify-items: start;
@@ -168,7 +202,15 @@ h1 {
   font-weight: 600;
 }
 
+.first-run .damaged {
+  padding: 0;
+}
+
 @media (max-width: 760px) {
+  .damaged {
+    padding-inline: 20px;
+  }
+
   .hero__row > span {
     order: 1;
     flex-basis: 100%;

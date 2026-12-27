@@ -292,8 +292,10 @@ describe("local model servers", () => {
     expect(
       screen.getByText("Connected to vLLM, 2 models"),
     ).toBeInTheDocument();
+    // The model of the server before it isn't there.
     expect(onChange).toHaveBeenCalledExactlyOnceWith({
       local_base_url: remote.base_url,
+      default_text_model: "",
     });
     expect(screen.getByText("In use")).toBeInTheDocument();
     await choose("Model", "small-model");

@@ -286,7 +286,7 @@ class TestWorldsAPI:
         worlds_dir.mkdir()
         (worlds_dir / "test-world").mkdir()
 
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
+        with patch("living_storyworld.storage.WORLDS_DIR", worlds_dir), patch(
             "living_storyworld.api.worlds.load_world"
         ) as mock_load:
             mock_load.return_value = (sample_world_config, sample_world_state, {"base": worlds_dir / "test-world"})
@@ -306,23 +306,10 @@ class TestWorldsAPI:
                 Chapter(number=3, title="Three", filename="3.md", scene_filename=""),
             ]
         )
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch(
+        with patch("living_storyworld.storage.WORLDS_DIR", tmp_path), patch(
             "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {"base": tmp_path / "test-world"})
         ):
             assert (await list_worlds())[0].cover == "/worlds/test-world/media/scenes/two.png"
-
-    @pytest.mark.asyncio
-    async def test_list_worlds_skips_invalid(self, tmp_path):
-        """list_worlds skips worlds that fail to load."""
-        worlds_dir = tmp_path / "worlds"
-        worlds_dir.mkdir()
-        (worlds_dir / "bad-world").mkdir()
-
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
-            "living_storyworld.api.worlds.load_world", side_effect=Exception("Load failed")
-        ):
-            worlds = await list_worlds()
-            assert worlds == []
 
     @pytest.mark.asyncio
     async def test_create_world_success(self, tmp_path):
@@ -356,7 +343,7 @@ class TestWorldsAPI:
         for i in range(100):
             (tmp_path / f"world-{i}").mkdir()
 
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch.dict(
+        with patch("living_storyworld.storage.WORLDS_DIR", tmp_path), patch.dict(
             os.environ, {"MAX_WORLDS_PER_INSTANCE": "100"}
         ):
             request = WorldCreateRequest(title="Too Many", theme="Overflow")
@@ -412,7 +399,7 @@ class TestWorldsAPI:
         mock_dirs = {"base": world_dir}
 
         with patch("living_storyworld.api.worlds.load_world") as mock_load, patch(
-            "living_storyworld.world.save_world"
+            "living_storyworld.api.worlds.save_config"
         ) as mock_save:
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -561,16 +548,21 @@ class TestGenerateAPI:
         reply = {"title": "Test World", "theme": "A test theme", "memory": "World lore here"}
         with patch("living_storyworld.generator.ask") as ask:
             ask.return_value.content = json.dumps(reply)
-            world = _generate_random_world()
+            world = _generate_random_world("teen")
+        assert "Maturity level: teen" in ask.call_args.args[0][0]["content"]
         assert {name: world[name] for name in reply} == reply
         assert "style_pack" in world and "preset" in world
         assert "is_sample" not in world
 
-    def test_generate_random_world_fallback(self):
-        """Without a usable reply the world is one of the built-in examples."""
+    @pytest.mark.parametrize("audience, titles", [("general", 4), ("teen", 7), ("explicit", 8)])
+    def test_generate_random_world_fallback(self, audience, titles):
+        """Without a usable reply the world is one of the built-in examples for the audience."""
         with patch("living_storyworld.generator.ask") as ask:
             ask.return_value.content = "Sorry, I can't do that."
-            world = _generate_random_world()
+            offered = []
+            with patch("random.choice", side_effect=lambda options: offered.append(options) or options[0]):
+                world = _generate_random_world(audience)
+        assert len(offered[-1]) == titles
         assert ask.call_count == 2
         assert world["title"] and world["theme"]
         assert world["is_sample"] is True
@@ -583,7 +575,6 @@ class TestGenerateAPI:
             "theme": "A theme",
             "style_pack": "storybook-ink",
             "preset": "cozy-adventure",
-            "maturity_level": "general",
             "memory": "Lore",
         }
 
@@ -599,6 +590,18 @@ class TestGenerateAPI:
 # ============================================================================
 # Images API Tests
 # ============================================================================
+
+
+def test_blank_titles_and_premises_are_refused(stored_world, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from living_storyworld.webapp import app
+
+    monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", stored_world[2].parent)
+    client = TestClient(app)
+    assert client.post("/api/worlds", json={"title": "    ", "theme": "Boats"}).status_code == 422
+    assert client.put("/api/worlds/harbor", json={"theme": "  "}).status_code == 422
+    assert client.post("/api/worlds", json={"title": " Lake ", "theme": " Boats "}).json()["title"] == "Lake"
 
 
 class TestImagesAPI:
@@ -710,7 +713,7 @@ class TestImagesAPI:
 async def test_create_world_returns_conflict_for_duplicate(stored_world):
     with pytest.raises(HTTPException) as exc:
         await worlds.create_world(
-            worlds.WorldCreateRequest(title="Harbor", theme="Overwrite")
+            worlds.WorldCreateRequest(title="Harbor", theme="Overwrite", slug="harbor")
         )
     assert exc.value.status_code == 409
 

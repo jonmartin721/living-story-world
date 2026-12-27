@@ -103,14 +103,15 @@ async def _generate_image(request: ImageGenerateRequest, world_info: tuple[str, 
             status_code=400, detail="No prompt provided or found for chapter"
         )
 
-    image_model = resolve_image_model(cfg, load_user_settings())
+    settings = load_user_settings()
+    image_model = resolve_image_model(cfg, settings)
 
     loop = asyncio.get_event_loop()
     try:
         result = await loop.run_in_executor(
             executor,
             partial(
-                illustrate, dirs["base"], image_model, cfg.style_pack, prompt, state, chapter_num
+                illustrate, dirs["base"], image_model, cfg.style_pack, prompt, state, settings, chapter_num
             ),
         )
     except LivingStoryworldError as exc:

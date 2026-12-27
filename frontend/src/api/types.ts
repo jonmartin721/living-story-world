@@ -56,6 +56,9 @@ export type WorldSummary = {
   world_instructions?: string | null;
 };
 
+/** A world whose files can't be read. */
+export type DamagedWorld = { title: string; folder: string; problem: string };
+
 export type WorldConfig = {
   title: string;
   slug: string;
@@ -217,7 +220,6 @@ export type RandomWorldResponse = {
   theme: string;
   style_pack: string;
   preset: string;
-  maturity_level: string;
   memory: string;
   is_sample?: boolean;
 };
@@ -262,4 +264,6 @@ export type ChapterJobStatus = {
   text: string;
   chapter: FinishedChapter | null;
   error: string | null;
+  /** The text of a chapter that could not be saved. */
+  unsaved: string | null;
 };

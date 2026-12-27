@@ -10,6 +10,8 @@ export type WritingRequest = {
   slug: string;
   /** The chapter it writes. */
   number: number;
+  /** The ones at the time. They can change while it waits. */
+  options: ChapterOptions;
 } & (
   | {
       kind: "next";
@@ -29,17 +31,22 @@ type Job = {
   request?: WritingRequest;
 };
 
-type Failure = { slug: string; message: string; request?: WritingRequest };
+export type Failure = {
+  slug: string;
+  message: string;
+  /** Missing when the chapter is there, but something is wrong with it. */
+  request?: WritingRequest;
+  /** The text of a chapter that could not be saved. */
+  unsaved?: string;
+};
 
-/** Writes one chapter at a time. A request made meanwhile waits for its turn. */
+/** Writes one chapter at a time. Requests made meanwhile wait for their turn. */
 export function useWriter({
-  options,
   waiting,
   onSaved,
   onFinished,
   onFailed,
 }: {
-  options: ChapterOptions;
   /** Something else has to be done before the next chapter. */
   waiting: boolean;
   /** The chapter can be read. Its picture may still be on its way. */
@@ -50,15 +57,12 @@ export function useWriter({
   const [job, setJob] = useState<Job | null>(null);
   const [starting, setStarting] = useState<WritingRequest | null>(null);
   // Kept when the page is loaded again.
-  const [queued, setQueued] = useState<WritingRequest | null>(() =>
-    readSaved(
-      queueKey,
-      (value) => !!value && typeof value === "object" && "slug" in value,
-      () => sessionStorage,
-    ),
+  const [queued, setQueued] = useState<WritingRequest[]>(
+    () => readSaved(queueKey, Array.isArray, () => sessionStorage) ?? [],
   );
   useEffect(() => save(queueKey, queued, () => sessionStorage), [queued]);
-  const [failure, setFailure] = useState<Failure | null>(null);
+  const [failures, setFailures] = useState<Failure[]>([]);
+  const fail = (failure: Failure) => setFailures((all) => [...all, failure]);
   const [saved, setSaved] = useState(false);
   const [stoppedAt, setStoppedAt] = useState("");
 
@@ -66,18 +70,17 @@ export function useWriter({
     job && `/api/worlds/${job.slug}/chapters/stream/${job.id}`,
     {
       onComplete: async (chapter) => {
-        const { slug, request } = job!;
+        const { slug } = job!;
         await onSaved(slug, chapter.number);
         setSaved(true);
-        if (chapter.warning)
-          setFailure({ slug, message: chapter.warning });
+        if (chapter.warning) fail({ slug, message: chapter.warning });
         setJob(null);
         onFinished(slug, chapter);
       },
-      onError: async (message) => {
+      onError: async (message, unsaved) => {
         const { slug, request } = job!;
         await onFailed(slug);
-        setFailure({ slug, message, request });
+        fail({ slug, message, request, unsaved });
         setJob(null);
       },
       onStopped: () => {
@@ -90,7 +93,7 @@ export function useWriter({
   const number = stream.progress?.number ?? job?.number;
 
   const launch = async (request: WritingRequest) => {
-    const { slug } = request;
+    const { slug, options } = request;
     setStarting(request);
     setSaved(false);
     setStoppedAt("");
@@ -109,7 +112,7 @@ export function useWriter({
             });
       setJob({ slug, id: job_id, number: request.number, request });
     } catch (reason) {
-      setFailure({ slug, message: (reason as Error).message, request });
+      fail({ slug, message: (reason as Error).message, request });
     } finally {
       setStarting(null);
     }
@@ -124,11 +127,14 @@ export function useWriter({
     void onSaved(job!.slug, number!).then(() => setSaved(true));
   }, [drawing]);
 
+  // What stopped one chapter would likely stop the next ones too.
+  const blocked = failures.some(({ request }) => request);
   useEffect(() => {
-    if (!queued || job || starting || waiting) return;
-    setQueued(null);
-    void launch(queued);
-  }, [queued, job, starting, waiting]);
+    if (!queued.length || job || starting || waiting || blocked) return;
+    const [next, ...later] = queued;
+    setQueued(later);
+    void launch(next);
+  }, [queued, job, starting, waiting, blocked]);
 
   const current = job
     ? { slug: job.slug, number, saved, request: job.request }
@@ -149,13 +155,19 @@ export function useWriter({
     message: stream.error ?? stream.progress?.message ?? "Starting",
     stopping: !!stage && stoppedAt === stage,
     queued,
-    failure,
+    failures,
     start(request: WritingRequest) {
-      setFailure(null);
-      if (job || starting || waiting) setQueued(request);
+      setFailures((all) => all.filter(({ slug }) => slug !== request.slug));
+      if (job || starting || waiting) setQueued((all) => [...all, request]);
       else void launch(request);
     },
-    cancelQueued: () => setQueued(null),
+    cancel: (request: WritingRequest) =>
+      setQueued((all) => all.filter((item) => item !== request)),
+    /** For a world that was deleted. */
+    forget(slug: string) {
+      setQueued((all) => all.filter((item) => item.slug !== slug));
+      setFailures((all) => all.filter((item) => item.slug !== slug));
+    },
     /** Follows a job that was started before this page was opened. */
     async attach(slug: string) {
       const found = await api.getCurrentChapterJob(slug);
@@ -181,7 +193,8 @@ export function useWriter({
         throw reason;
       }
     },
-    dismiss: () => setFailure(null),
+    dismiss: (failure: Failure) =>
+      setFailures((all) => all.filter((item) => item !== failure)),
   };
 }
 

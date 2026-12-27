@@ -6,13 +6,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from ipaddress import ip_address, ip_network
-from typing import Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 from urllib.parse import urlparse
 
 import requests
 
 from ..exceptions import GenerationStopped, LivingStoryworldError, error_details
-from .text import OpenAICompatibleProvider, without_reasoning
+from .text import LONGEST_REASONING, OpenAICompatibleProvider, endless_reply, without_reasoning
+
+if TYPE_CHECKING:
+    from ..settings import UserSettings  # Reads the catalog in this package
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +94,13 @@ def _tokens(*values: Any) -> Optional[int]:
     return next((value for value in values if isinstance(value, int) and value > 0), None)
 
 
-def _writes(model_id: Any) -> bool:
+def _named_as_cloud(model_id: str) -> bool:
+    return model_id.endswith(("-cloud", ":cloud"))
+
+
+def _writes_here(model_id: Any) -> bool:
     """Servers list the models they use for search next to the ones that write."""
-    return isinstance(model_id, str) and "embed" not in model_id.lower()
+    return isinstance(model_id, str) and "embed" not in model_id.lower() and not _named_as_cloud(model_id)
 
 
 class LocalProvider(OpenAICompatibleProvider):
@@ -107,11 +114,12 @@ class LocalProvider(OpenAICompatibleProvider):
     max_retries = 0
     check_timeout: Union[float, tuple[float, float]] = 8
     _contexts: dict[str, int]
+    _details: dict[str, dict]
 
-    def __init__(self, api_key=None, *, base_url=None):
+    def __init__(self, api_key=None, *, base_url=None, settings: Optional["UserSettings"] = None):
         from ..settings import get_api_key_for_provider, load_user_settings
 
-        settings = load_user_settings()
+        settings = settings or load_user_settings()
         if base_url is None:
             base_url = getattr(settings, f"{self.provider_id}_base_url")
         self.base_url = validate_local_url(base_url)
@@ -119,8 +127,13 @@ class LocalProvider(OpenAICompatibleProvider):
         self.reasoning_effort = settings.local_reasoning_effort
         self.context_tokens = settings.local_context_tokens
         self._contexts = {}
+        self._details = {}
 
     def request_options(self, model, temperature):
+        if self._in_the_cloud(model):
+            raise LivingStoryworldError(
+                f"{model} runs on Ollama's servers, not on yours", help_text="Choose another model in Settings"
+            )
         options = {"temperature": temperature}
         if self.reasoning_effort != "default":
             options["reasoning_effort"] = self.reasoning_effort
@@ -139,13 +152,27 @@ class LocalProvider(OpenAICompatibleProvider):
         response.raise_for_status()
         return _dict(response.json())
 
+    def _ask_ollama(self, model: str) -> dict:
+        """What Ollama says about a model. It can also be added as another server. Empty for every other kind."""
+        if model not in self._details:
+            try:
+                self._details[model] = self._read("/api/show", json={"model": model})
+            except requests.RequestException as exc:
+                logger.debug("%s does not say more about %s: %s", self.base_url, model, exc)
+                self._details[model] = {}
+        return self._details[model]
+
+    def _in_the_cloud(self, model: str) -> bool:
+        """Whether Ollama passes the model's requests on to its own servers. A copy can have any name."""
+        return _named_as_cloud(model) or bool(self._ask_ollama(model).get("remote_host"))
+
     def read_server(self) -> LocalServer:
         """The server's name and its models for writing."""
         path = "/v1/models" if self.base_url.endswith("/v1") else "/models"
         listed = self._read(path).get("data")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"There is no model server at {self.base_url}")
-        entries = [entry for entry in _dicts(listed) if _writes(entry.get("id"))]
+        entries = [entry for entry in _dicts(listed) if _writes_here(entry.get("id"))]
         models = []
         for entry in entries:
             meta, status = _dict(entry.get("meta")), _dict(entry.get("status"))
@@ -201,11 +228,12 @@ class LocalProvider(OpenAICompatibleProvider):
             models = self._models
         except Exception as exc:
             raise self.explain(exc) from exc
-        if not models:
+        here = next((model.id for model in models if not self._in_the_cloud(model.id)), None)
+        if here is None:
             raise LivingStoryworldError(
                 f"{self.provider_name} has no models. Load one, then check the connection in Settings."
             )
-        return models[0].id
+        return here
 
     def context_limit(self, model: str) -> Optional[int]:
         """The most tokens the server gives a model, if it says."""
@@ -246,7 +274,8 @@ class LocalProvider(OpenAICompatibleProvider):
                 f"{self.provider_name} took too long to answer",
                 help_text="Try a smaller model or a shorter chapter",
             )
-        if isinstance(error, (openai.APIConnectionError, httpx2.TransportError, requests.ConnectionError)):
+        lost = (requests.ConnectionError, requests.exceptions.ChunkedEncodingError)
+        if isinstance(error, (openai.APIConnectionError, httpx2.TransportError, *lost)):
             return LivingStoryworldError(
                 f"{self.provider_name} is not answering at {self.base_url}",
                 help_text="Start it, then check the connection in Settings",
@@ -282,16 +311,12 @@ class OllamaProvider(LocalProvider):
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
-        names = [entry.get("name") for entry in _dicts(listed)]
-        return [LocalModel(name) for name in names if _writes(name) and not name.endswith(("-cloud", ":cloud"))]
+        names = [entry.get("name") for entry in _dicts(listed) if not entry.get("remote_host")]
+        return [LocalModel(name) for name in names if _writes_here(name)]
 
     def context_limit(self, model):
         """The size the model was made for. Ollama runs it with whatever size it is asked for."""
-        try:
-            details = _dict(self._read("/api/show", json={"model": model}).get("model_info"))
-        except requests.RequestException as exc:
-            logger.debug("Ollama does not say more about %s: %s", model, exc)
-            return None
+        details = _dict(self._ask_ollama(model).get("model_info"))
         return _tokens(details.get(f"{details.get('general.architecture')}.context_length"))
 
     def automatic_context(self, limit):
@@ -300,20 +325,18 @@ class OllamaProvider(LocalProvider):
 
     def generate(self, messages, temperature=1.0, model=None, *, schema=None, on_text=None):
         model_name = model or self.get_default_model()
-        if model_name.endswith(("-cloud", ":cloud")):
-            raise ValueError(
-                "Choose an installed local model for Ollama. Cloud models are not part of the free local connection."
-            )
+        options = self.request_options(model_name, temperature)
+        reasoning = options.pop("reasoning_effort", None)
         request = {
             "model": model_name,
             "messages": messages,
-            "options": {"temperature": temperature, "num_ctx": self.context_for(model_name)},
+            "options": {**options, "num_ctx": self.context_for(model_name)},
         }
         if schema:
             request["format"] = schema
-        if self.reasoning_effort != "default":
-            request["think"] = False if self.reasoning_effort == "none" else self.reasoning_effort
-        reply, finish_reason = "", None
+        if reasoning:
+            request["think"] = False if reasoning == "none" else reasoning
+        reply, finish_reason, received = "", None, 0
         try:
             with requests.post(
                 f"{self.base_url.removesuffix('/v1')}/api/chat",
@@ -328,20 +351,29 @@ class OllamaProvider(LocalProvider):
                 for line in response.iter_lines():
                     if not line:
                         continue
-                    update = json.loads(line)
+                    try:
+                        update = json.loads(line)
+                    except ValueError:
+                        break  # The connection closed in the middle of a line.
                     if update.get("error"):
                         raise LivingStoryworldError(f"Ollama reported an error: {update['error']}")
-                    reply += update.get("message", {}).get("content", "")
-                    finish_reason = update.get("done_reason") or finish_reason
+                    message = update.get("message", {})
+                    reply += message.get("content", "")
+                    received += len(message.get("content", "")) + len(message.get("thinking") or "")
+                    if received > LONGEST_REASONING:
+                        raise endless_reply()
+                    if update.get("done"):
+                        finish_reason = update.get("done_reason") or "stop"
                     if on_text:
                         on_text(without_reasoning(reply))
         except GenerationStopped:
             raise
         except Exception as exc:
             raise self.explain(exc) from exc
-        if finish_reason == "length":
-            raise LivingStoryworldError(
-                "Ollama ran out of context before finishing",
-                help_text="Raise the context size in Settings or choose a shorter chapter",
-            )
-        return self._result(reply, model_name, messages)
+        return self._result(reply, finish_reason, model_name, messages)
+
+    def _out_of_room(self):
+        return LivingStoryworldError(
+            "Ollama ran out of context before finishing",
+            help_text="Raise the context size in Settings or choose a shorter chapter",
+        )

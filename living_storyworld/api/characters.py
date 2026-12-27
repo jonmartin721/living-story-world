@@ -45,8 +45,9 @@ async def create_portrait(
         if not person.looks:
             raise HTTPException(status_code=400, detail="Describe what they look like first.")
         in_thread = partial(asyncio.get_running_loop().run_in_executor, executor)
+        model = resolve_image_model(cfg, settings)
         try:
-            await in_thread(draw_portrait, dirs["base"], resolve_image_model(cfg, settings), cfg.style_pack, person)
+            await in_thread(draw_portrait, dirs["base"], model, cfg.style_pack, person, settings)
         except LivingStoryworldError as exc:
             raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
         person.previous_looks = before if person.previous_portrait else None

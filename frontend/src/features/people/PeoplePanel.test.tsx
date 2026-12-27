@@ -55,6 +55,11 @@ const names = () =>
     .getAllByRole("heading", { level: 3 })
     .map((heading) => heading.textContent);
 
+it("takes the keyboard along, since it covers the page on a phone", () => {
+  show(2);
+  expect(screen.getByRole("heading", { name: "People" })).toHaveFocus();
+});
+
 it("starts with the people of the chapter and doesn't give away who comes later", () => {
   show(2);
   expect(names()).toEqual(["Mara", "Bryn", "Not in this chapter", "The Keeper"]);

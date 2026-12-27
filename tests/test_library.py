@@ -1,5 +1,11 @@
 """What the library and the reader know about a world: pictures, colors and the reader's place."""
 
+import json
+import shutil
+import stat
+from pathlib import Path
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -11,8 +17,10 @@ from living_storyworld.models import Chapter, Character, Location
 from living_storyworld.palette import mood_palette
 from living_storyworld.pictures import small_copy, trim_paper
 from living_storyworld.providers.image import ImageGenerationResult
+from living_storyworld.reading import save_reading
+from living_storyworld.storage import delete_leftovers
 from living_storyworld.webapp import app
-from living_storyworld.world import load_world, save_world
+from living_storyworld.world import DamagedWorldError, load_world, save_world
 
 
 @pytest.fixture
@@ -46,10 +54,92 @@ def test_a_chapters_people_have_their_full_names(client, world):
 
 def test_reading_a_deleted_world_does_not_bring_its_folder_back(client, world):
     assert client.delete("/api/worlds/harbor").status_code == 200
-    with pytest.raises(RuntimeError):
+    with pytest.raises(DamagedWorldError):
         load_world("harbor")
     assert not world.exists()
+    assert client.put("/api/worlds/harbor/reading", json={"chapter": 1}).status_code == 404
     assert client.post("/api/worlds", json={"title": "Harbor", "theme": "Boats"}).status_code == 200
+
+
+def test_a_late_bookmark_does_not_bring_a_deleted_world_back(client, world):
+    _, state, _ = load_world("harbor")
+    assert client.delete("/api/worlds/harbor").status_code == 200
+    with pytest.raises(FileNotFoundError):
+        save_reading(world, state, 1, 0.5)
+    assert not world.exists()
+
+
+def test_a_world_that_could_not_be_deleted_stays_whole(client, world, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.time.sleep", lambda seconds: None)
+    before = sorted(world.rglob("*"))
+    with patch.object(Path, "rename", side_effect=PermissionError("in use")):
+        answer = client.delete("/api/worlds/harbor")
+    assert answer.status_code == 409 and "Another program has a file of this world open" in answer.json()["detail"]
+    assert sorted(world.rglob("*")) == before
+
+
+def test_nothing_of_a_deleted_world_stays(client, world, monkeypatch):
+    (world / "chapters/1.md").chmod(stat.S_IREAD)
+    assert client.delete("/api/worlds/harbor").status_code == 200
+    assert not list(world.parent.glob(".deleted-*"))
+    left = world.parent / ".deleted-1"
+    left.mkdir()
+    (left / "1.md").write_text("The app was closed while it deleted this")
+    delete_leftovers()
+    assert not left.exists()
+
+
+def test_nothing_can_change_a_world_while_it_is_deleted(client, world, monkeypatch):
+    answers = []
+
+    def rename(folder, target):
+        answers.append(client.post("/api/worlds/harbor/chapters", json={}).status_code)
+        return move(folder, target)
+
+    move = Path.rename
+    monkeypatch.setattr(Path, "rename", rename)
+    assert client.delete("/api/worlds/harbor").status_code == 200
+    assert answers == [409]
+    assert not world.exists()
+
+
+class TestFolders:
+    def test_a_copied_folder_is_a_world_of_its_own(self, client, world):
+        shutil.copytree(world, world.with_name("backup"))
+        assert {item["slug"] for item in client.get("/api/worlds").json()} == {"harbor", "backup"}
+        assert client.get("/api/worlds/backup").json()["config"]["slug"] == "backup"
+        assert client.delete("/api/worlds/backup").status_code == 200
+        assert client.get("/api/worlds/harbor").status_code == 200
+
+    @pytest.mark.parametrize(
+        "name, content, problem",
+        [
+            ("world.json", "{", "Its world.json is damaged."),
+            ("world.json", '{"chapters": [{"number": 1}]}', "Its world.json is damaged."),
+            ("world.json", '{"characters": []}', "Its world.json is damaged."),
+            ("config.json", "[]", "Its config.json is damaged."),
+            ("world.json", None, "Its world.json is missing."),
+        ],
+    )
+    def test_the_library_says_which_worlds_it_cannot_open(self, client, world, name, content, problem):
+        (world / name).unlink() if content is None else (world / name).write_text(content)
+        title = "harbor" if name == "config.json" else "Harbor"
+        assert client.get("/api/worlds").json() == [{"title": title, "folder": str(world), "problem": problem}]
+        answer = client.get("/api/worlds/harbor")
+        assert (answer.status_code, answer.json()["detail"]) == (409, f"This world can't be opened. {problem}")
+
+    def test_the_library_says_which_value_is_wrong(self, client, world):
+        config = json.loads((world / "config.json").read_text(encoding="utf-8"))
+        (world / "config.json").write_text(json.dumps({**config, "title": 1984, "theme": None}))
+        (damaged,) = client.get("/api/worlds").json()
+        assert damaged["problem"] == "Its config.json has a wrong value for title and theme."
+
+    def test_the_library_explains_a_name_it_cannot_use(self, client, world):
+        copy = world.with_name("harbor - Copy")
+        shutil.copytree(world, copy)
+        readable, other = client.get("/api/worlds").json()
+        assert readable["slug"] == "harbor"
+        assert other["folder"] == str(copy) and "lowercase letters" in other["problem"]
 
 
 class TestReading:
@@ -92,7 +182,9 @@ class TestReading:
         assert client.get("/api/worlds").json()[0]["resume"] == {"chapter": 1, "title": "One", "minutes": 2}
 
     def test_a_damaged_file_does_not_hide_the_world(self, client, world):
-        for damaged in ("{", "[]", '{"chapter": 1}'):
+        place = {"chapter": 1, "place": 0.5, "at": "2026-12-01T10:00:00Z", "latest": 1}
+        wrong = [{"place": None}, {"place": 7}, {"at": "!"}, {"at": 5}, {"chapter": "1"}, {"latest": None}]
+        for damaged in ("{", "[]", '{"chapter": 1}', *(json.dumps({**place, **change}) for change in wrong)):
             (world / "reading.json").write_text(damaged)
             assert client.get("/api/worlds").json()[0]["last_read"] is None
 

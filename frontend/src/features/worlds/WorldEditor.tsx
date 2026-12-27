@@ -71,14 +71,25 @@ export function WorldEditor({
   const set = (change: Partial<WorldInput>) =>
     setValue((before) => ({ ...before, ...change }));
 
+  const latest = useRef(value);
+  latest.current = value;
+
   const getIdea = async () => {
     setThinking(true);
     setError("");
     try {
-      const { is_sample, ...idea } = await api.getRandomWorld();
+      const { is_sample, ...idea } = await api.getRandomWorld(
+        value.maturity_level!,
+      );
       if (left.current) return;
-      setBeforeIdea(value);
-      set(idea);
+      const now = latest.current;
+      setBeforeIdea(now);
+      // What was typed in the meantime stays.
+      const unchanged = Object.entries(idea).filter(([name]) => {
+        const field = name as keyof WorldInput;
+        return now[field] === value[field];
+      });
+      set(Object.fromEntries(unchanged));
       setIsSample(!!is_sample);
     } catch (reason) {
       setError((reason as Error).message);

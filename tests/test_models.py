@@ -1,7 +1,6 @@
 from dataclasses import asdict
 
 from living_storyworld.models import Chapter, Character, Choice, Item, Location, WorldConfig, WorldState
-from living_storyworld.world import _deserialize_world_state
 
 
 class TestDataclassSerialization:
@@ -101,7 +100,7 @@ class TestDataclassSerialization:
             ]
         )
         data = asdict(state)
-        restored = _deserialize_world_state(data)
+        restored = WorldState.from_dict(data)
 
         assert restored.tick == state.tick
         assert restored.next_chapter == state.next_chapter
@@ -114,7 +113,7 @@ class TestDataclassSerialization:
     def test_world_state_empty_collections(self):
         state = WorldState()
         data = asdict(state)
-        restored = _deserialize_world_state(data)
+        restored = WorldState.from_dict(data)
 
         assert restored.tick == 0
         assert restored.next_chapter == 1

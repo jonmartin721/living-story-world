@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from pathlib import Path
 from typing import Sequence
 
@@ -22,7 +23,8 @@ TITLES = set(
 
 
 def _words(text: str) -> list[str]:
-    return [word for word in re.findall(r"\w+", text.casefold()) if word not in {"a", "an", "the"}]
+    text = unicodedata.normalize("NFC", text).casefold()
+    return [word for word in re.findall(r"\w+", text) if word not in {"a", "an", "the"}]
 
 
 def _is_part_of(short: str, full: str) -> bool:
@@ -151,9 +153,14 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
 
 
 def keep_appearances(earlier: WorldState, now: WorldState) -> None:
-    """Give the people of an earlier or rewritten state the looks and portraits they have now."""
+    """Give the people of an earlier or rewritten state the looks and portraits they have now.
+
+    In another version of a chapter their id can be someone else's, so the name has to match.
+    """
     for person_id, person in earlier.characters.items():
-        if latest := now.characters.get(person_id):
+        same = {person_id: now.characters[person_id]} if person_id in now.characters else {}
+        latest = _known(same, person.name, partial=True) or _known(now.characters, person.name, partial=True)
+        if latest:
             person.looks = latest.looks or person.looks
             if latest.portrait:
                 person.portrait, person.previous_portrait = latest.portrait, latest.previous_portrait

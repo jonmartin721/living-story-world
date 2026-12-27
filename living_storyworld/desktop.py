@@ -1,51 +1,34 @@
 """Desktop application launcher using PyWebView."""
 
-import socket
 import sys
 import threading
 import time
 
-import uvicorn
 import webview
 
+from living_storyworld.server import HOST, Server, listen
 from living_storyworld.settings import CONFIG_PATH
 
 
-class Server(uvicorn.Server):
-    """Custom uvicorn server that runs in a thread."""
-
-    def install_signal_handlers(self):
-        pass
-
-
-def is_server_ready(port: int, timeout: int = 10) -> bool:
-    """Check if the server is ready to accept connections."""
-    start_time = time.time()
-    while time.time() - start_time < timeout:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                return True
-        except (socket.error, ConnectionRefusedError):
-            time.sleep(0.1)
-    return False
+def start_server(port: int = 8001) -> tuple[Server, str]:
+    """Run the web app in a thread. Returns the server and its address."""
+    try:
+        listener = listen(port)
+    except OSError:
+        listener = listen(0)  # Any free port
+    started = threading.Event()
+    server = Server(started.set, log_level="warning")
+    threading.Thread(target=server.run, args=([listener],), daemon=True).start()
+    if not started.wait(30):
+        raise RuntimeError("The server did not start within 30 seconds")
+    return server, f"http://{HOST}:{listener.getsockname()[1]}"
 
 
-def start_server(port: int = 8001):
-    """Start the FastAPI server in a background thread."""
-    config = uvicorn.Config(
-        "living_storyworld.webapp:app", host="127.0.0.1", port=port, log_level="warning"
-    )
-    server = Server(config=config)
+def is_writing() -> bool:
+    """Whether a chapter would be lost if the app closed now. Its picture can still be drawn later."""
+    from living_storyworld.api.chapters import active_jobs
 
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-
-    # Wait for server to be ready
-    if not is_server_ready(port):
-        print("ERROR: Server failed to start within 10 seconds")
-        sys.exit(1)
-
-    return server
+    return any(job.finished_at is None and job.latest["stage"] != "image" for job in list(active_jobs.values()))
 
 
 def launch_desktop(port: int = 8001):
@@ -55,29 +38,34 @@ def launch_desktop(port: int = 8001):
 
     # Start FastAPI server in background
     try:
-        server = start_server(port)
-        print(f"Server started on http://127.0.0.1:{port}")
+        server, url = start_server(port)
+        print(f"Server started on {url}")
     except Exception as e:
         print(f"ERROR: Failed to start server: {e}")
         if sys.platform == "win32":
             input("Press Enter to exit...")
         sys.exit(1)
 
-    url = f"http://127.0.0.1:{port}"
-
     # Create and start the webview window
     try:
         print("Initializing window...")
         # Shows a save dialog for exported books.
         webview.settings["ALLOW_DOWNLOADS"] = True
-        webview.create_window(
+        window = webview.create_window(
             "Living Storyworld",
             url,
             width=1280,
             height=1000,
             resizable=True,
             min_size=(800, 600),
+            localization={"global.quitConfirmation": "A chapter is still being written. Close the app and lose it?"},
         )
+
+        def closing():
+            # The window asks after this if confirm_close is set.
+            window.confirm_close = is_writing()
+
+        window.events.closing += closing
         print("Starting webview...")
 
         # Without a folder of its own, the window forgets the reader's choices when it closes.

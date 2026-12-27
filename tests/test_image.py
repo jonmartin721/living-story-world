@@ -69,6 +69,9 @@ class TestAppendMediaIndex:
         assert data[0]["chapter"] == 1
 
 
+SETTINGS = UserSettings(image_provider="horde")
+
+
 @pytest.fixture
 def provider():
     provider = MagicMock(takes_references=False)
@@ -78,16 +81,13 @@ def provider():
         return ImageGenerationResult(options["output_path"], "horde", "community-model", 0.0)
 
     provider.generate.side_effect = generate
-    with (
-        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
-        patch("living_storyworld.image.get_image_provider", return_value=provider),
-    ):
+    with patch("living_storyworld.image.get_image_provider", return_value=provider):
         yield provider
 
 
 @pytest.mark.parametrize("chapter, name", [(2, "scene-0002-*.png"), (None, "scene-*.png")])
 def test_every_picture_is_a_new_file_with_its_origin_on_record(tmp_path, provider, chapter, name):
-    pictures = [illustrate(tmp_path, "flux-dev", "gouache", "A castle", WorldState(), chapter) for _ in range(2)]
+    pictures = [illustrate(tmp_path, "flux-dev", "gouache", "A castle", WorldState(), SETTINGS, chapter) for _ in range(2)]
     records = json.loads((tmp_path / "media/index.json").read_text())
     files = [tmp_path / record["file"] for record in records]
     assert files == [picture.image_path for picture in pictures] and files[0] != files[1]
@@ -99,7 +99,7 @@ def test_every_picture_is_a_new_file_with_its_origin_on_record(tmp_path, provide
 def test_a_failed_picture_leaves_nothing_behind(tmp_path, provider):
     provider.generate.side_effect = RuntimeError("Provider failed")
     with pytest.raises(LivingStoryworldError, match="Provider failed"):
-        illustrate(tmp_path, "flux-dev", "gouache", "A castle", WorldState(), 1)
+        illustrate(tmp_path, "flux-dev", "gouache", "A castle", WorldState(), SETTINGS, 1)
     provider.generate.assert_called_once()
     assert not (tmp_path / "media").exists()
 
@@ -108,5 +108,5 @@ def test_skipped_image_does_not_bring_back_a_deleted_world(tmp_path, provider):
     stop = threading.Event()
     stop.set()
     with pytest.raises(GenerationStopped):
-        illustrate(tmp_path / "harbor", "flux-dev", "gouache", "A castle", WorldState(), 1, stop=stop)
+        illustrate(tmp_path / "harbor", "flux-dev", "gouache", "A castle", WorldState(), SETTINGS, 1, stop=stop)
     assert not (tmp_path / "harbor").exists()

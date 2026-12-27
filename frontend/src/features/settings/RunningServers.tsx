@@ -9,6 +9,7 @@ export function RunningServers<T extends Server>({
   looking,
   missing,
   describe,
+  ready = () => true,
   onUse,
   onLook,
 }: {
@@ -18,6 +19,8 @@ export function RunningServers<T extends Server>({
   /** Shown when nothing answered. Leave it out to show nothing. */
   missing?: string;
   describe?: (server: T) => string;
+  /** Whether the server has what it takes to be used. */
+  ready?: (server: T) => boolean;
   onUse: (server: T) => void;
   onLook: () => void;
 }) {
@@ -38,10 +41,12 @@ export function RunningServers<T extends Server>({
               </small>
             </span>
             {used ? (
-              <span className="server__used">
-                <Check />
-                In use
-              </span>
+              ready(server) && (
+                <span className="server__used">
+                  <Check />
+                  In use
+                </span>
+              )
             ) : (
               <button
                 type="button"

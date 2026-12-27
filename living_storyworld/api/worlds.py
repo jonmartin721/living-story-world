@@ -4,21 +4,32 @@ import logging
 import shutil
 from pathlib import Path
 from typing import List, Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from ..exceptions import describe_error
 from ..generator import find_chapter_scene_path, model_providers, serialize_chapter_response
 from ..memory import people_of
 from ..pictures import world_palette
 from ..reading import load_reading, minutes, resume, save_reading, words_in
 from ..settings import load_user_settings
-from ..storage import WORLDS_DIR, forget_current_world, when_free
-from ..world import init_world, load_world
+from ..storage import (
+    DELETED,
+    WORLDS_DIR,
+    delete_folder,
+    forget_current_world,
+    read_json,
+    validate_slug,
+    when_free,
+    world_folders,
+)
+from ..world import init_world, load_world, save_config
 from .chapters import active_jobs
 from .dependencies import get_validated_world_slug
-from .world_operations import active_world_operations, check_world_idle
+from .world_operations import active_world_operations, world_operation
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +37,8 @@ router = APIRouter(prefix="/api/worlds", tags=["worlds"])
 
 
 class WorldCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     title: str = Field(..., min_length=1, max_length=200, description="World title")
     theme: str = Field(
         ..., min_length=1, max_length=1000, description="World theme/description"
@@ -45,13 +58,10 @@ class WorldCreateRequest(BaseModel):
         None, max_length=5000, description="World-specific instructions"
     )
 
-    @field_validator("title", "theme", "memory", "authors_note", "world_instructions")
-    @classmethod
-    def strip_whitespace(cls, v):
-        return v.strip() if v else v
-
 
 class WorldUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     text_model: Optional[str] = Field(None, max_length=500)
     image_model: Optional[str] = Field(None, max_length=500)
     title: Optional[str] = Field(None, min_length=1, max_length=200)
@@ -63,11 +73,6 @@ class WorldUpdateRequest(BaseModel):
     memory: Optional[str] = Field(None, max_length=10000)
     authors_note: Optional[str] = Field(None, max_length=5000)
     world_instructions: Optional[str] = Field(None, max_length=5000)
-
-    @field_validator("title", "theme", "memory", "authors_note", "world_instructions")
-    @classmethod
-    def strip_whitespace(cls, v):
-        return v.strip() if v else v
 
 
 class Resume(BaseModel):
@@ -98,6 +103,12 @@ class WorldResponse(BaseModel):
     world_instructions: Optional[str] = None
 
 
+class DamagedWorldResponse(BaseModel):
+    title: str
+    folder: str
+    problem: str = Field(..., description="Why it can't be opened")
+
+
 def _summarize(slug: str) -> WorldResponse:
     cfg, state, dirs = load_world(slug)
     scenes = (find_chapter_scene_path(dirs["base"], slug, chapter) for chapter in reversed(state.chapters))
@@ -119,20 +130,39 @@ def _summarize(slug: str) -> WorldResponse:
     )
 
 
-def _summarize_all() -> list[WorldResponse]:
-    worlds = []
-    for folder in WORLDS_DIR.glob("*/"):
+def _explain(folder: Path, reason: Exception) -> DamagedWorldResponse:
+    config = read_json(folder / "config.json")
+    title = config.get("title") if isinstance(config, dict) else None
+    try:
+        validate_slug(folder.name)
+        if isinstance(reason, ValidationError):
+            wrong = " and ".join(str(error["loc"][0]) for error in reason.errors())
+            problem = f"Its config.json has a wrong value for {wrong}."
+        else:
+            problem = describe_error(reason, "Something went wrong. The log has the details.")
+    except ValueError:
+        problem = "Its folder's name can only have lowercase letters, numbers and hyphens."
+    return DamagedWorldResponse(
+        title=title if isinstance(title, str) and title else folder.name, folder=str(folder), problem=problem
+    )
+
+
+def _summarize_all() -> list[WorldResponse | DamagedWorldResponse]:
+    worlds, damaged = [], []
+    for folder in world_folders():
         try:
             worlds.append(_summarize(folder.name))
-        except Exception:
-            logger.warning("Skipped %s, which can't be read", folder.name, exc_info=True)
+        except Exception as exc:
+            logger.warning("%s can't be opened", folder, exc_info=True)
+            damaged.append(_explain(folder, exc))
     # The world read last comes first.
-    return sorted(worlds, key=lambda world: (world.last_read or "", world.title), reverse=True)
+    worlds.sort(key=lambda world: (world.last_read or "", world.title), reverse=True)
+    return [*worlds, *damaged]
 
 
-@router.get("", response_model=List[WorldResponse])
+@router.get("", response_model=List[WorldResponse | DamagedWorldResponse])
 async def list_worlds():
-    """List all available worlds"""
+    """List all worlds, the ones that can't be opened last"""
     return await run_in_threadpool(_summarize_all)
 
 
@@ -140,9 +170,8 @@ async def list_worlds():
 async def create_world(request: WorldCreateRequest):
     """Create a new world"""
     import os
-    import shutil
 
-    existing_worlds = len(list(WORLDS_DIR.glob("*/"))) if WORLDS_DIR.exists() else 0
+    existing_worlds = len(world_folders())
     max_worlds = int(os.environ.get("MAX_WORLDS_PER_INSTANCE", "100"))
 
     if existing_worlds >= max_worlds:
@@ -260,12 +289,13 @@ async def update_world(
     world_info: tuple[str, Path] = Depends(get_validated_world_slug),
 ):
     """Update world configuration"""
-    slug, world_path = world_info
+    slug, _ = world_info
+    with world_operation(slug):
+        return await run_in_threadpool(_update, slug, request)
 
-    from ..world import save_world
 
-    check_world_idle(slug)
-    cfg, state, dirs = load_world(slug)
+def _update(slug: str, request: WorldUpdateRequest) -> dict:
+    cfg, _, dirs = load_world(slug)
 
     settings = load_user_settings()
     for kind in ("text", "image"):
@@ -293,7 +323,7 @@ async def update_world(
     if request.world_instructions is not None:
         cfg.world_instructions = request.world_instructions
 
-    save_world(slug, cfg, state, dirs)
+    save_config(cfg, dirs)
 
     return {
         "message": "World updated",
@@ -320,9 +350,14 @@ async def delete_world(
 ):
     """Delete a world"""
     slug, world_path = world_info
-    check_world_idle(slug)
-
-    await run_in_threadpool(when_free, lambda: shutil.rmtree(world_path))
-
-    forget_current_world(slug)
+    with world_operation(slug):
+        # Moved away first, so that a file in use can't leave half a world behind.
+        deleted = world_path.with_name(f"{DELETED}{uuid4().hex}")
+        try:
+            await run_in_threadpool(when_free, lambda: world_path.rename(deleted))
+        except PermissionError as exc:
+            detail = "Another program has a file of this world open. Close it there, then try again."
+            raise HTTPException(status_code=409, detail=detail) from exc
+        await run_in_threadpool(delete_folder, deleted)
+        forget_current_world(slug)
     return {"message": f"World {slug} deleted"}

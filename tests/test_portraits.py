@@ -49,7 +49,7 @@ def service(monkeypatch):
     provider.generate.side_effect = generate
     settings = UserSettings(image_provider="comfyui")
     monkeypatch.setattr("living_storyworld.image.get_image_provider", lambda *args, **options: provider)
-    for module in ("image", "chapter_jobs", "api.characters", "api.images"):
+    for module in ("chapter_jobs", "api.characters", "api.images"):
         monkeypatch.setattr(f"living_storyworld.{module}.load_user_settings", lambda: settings)
     provider.settings = settings
     return provider
@@ -70,7 +70,7 @@ class TestIllustrate:
     def test_new_people_get_a_portrait_that_the_scene_uses(self, tmp_path, service):
         state = WorldState(characters=people("Bryn", "Olin"))
         drawing = []
-        illustrate(tmp_path, "workflow", "comic-book", "Olin waves at Bryn.", state, 1, on_portrait=drawing.append)
+        illustrate(tmp_path, "workflow", "comic-book", "Olin waves at Bryn.", state, service.settings, 1, on_portrait=drawing.append)
 
         bryn, olin, scene = service.requests
         assert drawing == ["Bryn", "Olin", None]
@@ -86,20 +86,20 @@ class TestIllustrate:
         assert scene["references"] == portraits and all(path.exists() for path in portraits)
 
         service.requests.clear()
-        illustrate(tmp_path, "workflow", "comic-book", "Bryn sleeps.", state, 2)
+        illustrate(tmp_path, "workflow", "comic-book", "Bryn sleeps.", state, service.settings, 2)
         assert [request["references"] for request in service.requests] == [portraits[1:]]
 
     def test_only_people_in_the_chapter_or_the_scene_are_drawn(self, tmp_path, service):
         state = WorldState(characters=people("Bryn", "Olin", "Tove"))
         state.characters["bryn"].last_seen = state.characters["olin"].last_seen = 4
         state.characters["tove"].looks = None
-        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, 5)
+        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, service.settings, 5)
         assert [bool(person.portrait) for person in state.characters.values()] == [True, False, False]
 
     def test_other_services_get_the_looks_alone(self, tmp_path, service):
         service.takes_references = False
         state = WorldState(characters=people("Bryn"))
-        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, 1)
+        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, service.settings, 1)
         (scene,) = service.requests
         assert scene["prompt"].endswith("Bryn (a tall person with a Bryn badge) sleeps.")
         assert not scene["references"] and state.characters["bryn"].portrait is None
@@ -107,14 +107,14 @@ class TestIllustrate:
     def test_a_crowd_stays_within_what_the_model_takes(self, tmp_path, service):
         names = ["Ada", "Bryn", "Cole", "Dora", "Egil"]
         state = WorldState(characters=people(*names))
-        illustrate(tmp_path, "workflow", "gouache", " and ".join(names) + " sing.", state, 1)
+        illustrate(tmp_path, "workflow", "gouache", " and ".join(names) + " sing.", state, service.settings, 1)
         scene = service.requests[-1]
         assert len(scene["references"]) == MAX_REFERENCES == 4
         assert "Egil (a tall person with a Egil badge)" in scene["prompt"]
 
     def test_a_portrait_missing_from_the_disk_is_left_out(self, tmp_path, service):
         state = WorldState(characters=people("Bryn", portrait="gone.png"))
-        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, 1)
+        illustrate(tmp_path, "workflow", "gouache", "Bryn sleeps.", state, service.settings, 1)
         assert not service.requests[-1]["references"] and "image 1" not in service.requests[-1]["prompt"]
 
 
@@ -140,7 +140,7 @@ class TestIllustrate:
 )
 def test_portraits_leave_out_clothes_below_the_waist(tmp_path, service, looks, drawn):
     bryn = Character(id="bryn", name="Bryn", looks=looks)
-    draw_portrait(tmp_path, "workflow", "gouache", bryn)
+    draw_portrait(tmp_path, "workflow", "gouache", bryn, service.settings)
     assert f"filling the frame. {drawn}, facing the viewer." in service.requests[0]["prompt"]
     assert bryn.looks == looks
 
@@ -152,7 +152,7 @@ def test_only_the_last_two_portraits_stay_on_disk(tmp_path, service):
     small.mkdir(parents=True)
     drawn = []
     for _ in range(3):
-        draw_portrait(tmp_path, "workflow", "gouache", bryn)
+        draw_portrait(tmp_path, "workflow", "gouache", bryn, service.settings)
         drawn.append(bryn.portrait)
         (small / bryn.portrait.replace(".png", ".jpg")).write_bytes(b"small")
     delete_unused_portraits(tmp_path, state)
@@ -217,7 +217,7 @@ class TestChapters:
         _, state, dirs = load_world(cfg.slug)
         bryn = state.characters["bryn"]
         bryn.looks = "a short person"
-        draw_portrait(base, "workflow", "gouache", bryn)
+        draw_portrait(base, "workflow", "gouache", bryn, service.settings)
         save_world(cfg.slug, cfg, state, dirs)
 
         await self.write(cfg.slug, self.notes("Bryn", "Olin"), chapter_num=1)

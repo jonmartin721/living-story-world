@@ -15,7 +15,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 from .api import chapters, characters, export, generate, images, narration, search, settings, worlds
+from .exceptions import describe_error
 from .providers.local import is_home_host
+from .world import DamagedWorldError
 
 
 def get_base_path() -> Path:
@@ -82,7 +84,7 @@ async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown events."""
     # Startup
     from .settings import get_available_text_providers, load_user_settings
-    from .storage import WORLDS_DIR
+    from .storage import WORLDS_DIR, delete_leftovers
 
     logging.basicConfig(
         level=logging.INFO,
@@ -108,6 +110,7 @@ async def lifespan(app: FastAPI):
         logging.error(f"WORLDS_DIR not writable: {e}")
         raise RuntimeError(f"Cannot write to worlds directory: {e}")
 
+    delete_leftovers()
     logging.info("Configuration validation complete")
 
     allowed_origins_str = os.environ.get(
@@ -125,7 +128,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Living Storyworld",
     description="Web interface for Living Storyworld narrative generator",
-    version="3.0.0",
+    version="3.0.1",
     lifespan=lifespan,
 )
 
@@ -147,6 +150,11 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],  # Explicit headers only
     max_age=600,  # Cache preflight requests for 10 minutes
 )
+
+@app.exception_handler(DamagedWorldError)
+async def explain_damaged_world(request: Request, exc: DamagedWorldError) -> JSONResponse:
+    return JSONResponse({"detail": f"This world can't be opened. {describe_error(exc, '')}"}, status_code=409)
+
 
 app.add_middleware(SameSiteWritesMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)

@@ -18,7 +18,7 @@ from .pictures import delete_small_copies, trim_paper
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
-from .settings import get_api_key_for_provider, load_user_settings
+from .settings import UserSettings, get_api_key_for_provider
 from .storage import delete_file, write_json
 
 logger = logging.getLogger(__name__)
@@ -33,10 +33,10 @@ BELOW_THE_WAIST = re.compile(
 )
 
 
-def _provider(settings) -> ImageProvider:
+def _provider(settings: UserSettings) -> ImageProvider:
     name = settings.image_provider
     try:
-        return get_image_provider(name, api_key=get_api_key_for_provider(name, settings))
+        return get_image_provider(name, api_key=get_api_key_for_provider(name, settings), settings=settings)
     except Exception as exc:
         raise handle_api_error(exc, IMAGE_PROVIDERS[name]["name"]) from exc
 
@@ -46,10 +46,10 @@ def _draw(
     out: Path,
     model: str,
     aspect_ratio: str,
+    settings: UserSettings,
     references: Sequence[Path] = (),
     stop: Optional[threading.Event] = None,
 ) -> ImageGenerationResult:
-    settings = load_user_settings()
     provider = _provider(settings)
     # Drawn outside the world's folder, which may be deleted by the time a skipped image is done.
     with tempfile.TemporaryDirectory() as folder:
@@ -96,7 +96,12 @@ def _looks_above_the_waist(looks: str) -> str:
 
 
 def draw_portrait(
-    base_dir: Path, image_model: str, style_pack: str, person: Character, stop: Optional[threading.Event] = None
+    base_dir: Path,
+    image_model: str,
+    style_pack: str,
+    person: Character,
+    settings: UserSettings,
+    stop: Optional[threading.Event] = None,
 ) -> None:
     """Draw a person from their looks and make it their portrait."""
     style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
@@ -107,7 +112,7 @@ def draw_portrait(
     )
     # Not after their id: in older worlds that can be anything the model wrote.
     name = f"{uuid.uuid4().hex}.png"
-    _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", stop=stop)
+    _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", settings, stop=stop)
     person.previous_portrait, person.portrait = person.portrait, name
 
 
@@ -132,6 +137,7 @@ def illustrate(
     style_pack: str,
     scene: str,
     state: WorldState,
+    settings: UserSettings,
     chapter_num: Optional[int] = None,
     *,
     stop: Optional[threading.Event] = None,
@@ -144,13 +150,13 @@ def illustrate(
     """
     people = people_in(scene, state)
     pictured: list[Character] = []
-    if _provider(load_user_settings()).takes_references:
+    if _provider(settings).takes_references:
         there = {person.id for person in people}
         for person in state.characters.values():
             new = person.looks and not person.portrait
             if new and (person.id in there or (chapter_num and person.last_seen == chapter_num)):
                 on_portrait(person.name)
-                draw_portrait(base_dir, image_model, style_pack, person, stop)
+                draw_portrait(base_dir, image_model, style_pack, person, settings, stop)
         on_portrait(None)
         with_portrait = [
             person for person in people if person.portrait and _portrait_path(base_dir, person.portrait).exists()
@@ -167,6 +173,7 @@ def illustrate(
         out,
         image_model,
         "16:9",
+        settings,
         [_portrait_path(base_dir, person.portrait or "") for person in pictured],
         stop,
     )

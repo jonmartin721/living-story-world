@@ -8,11 +8,12 @@ import {
   Share,
   Trash2,
 } from "lucide-react";
-import type { WorldSummary } from "../../api/types";
+import type { DamagedWorld, WorldSummary } from "../../api/types";
 import { Link } from "../../components/Link";
 import { Popover } from "../../components/Popover";
 import { colorsOf } from "../../shared/colors";
 import { smallPicture } from "../../shared/pictures";
+import { DamagedWorlds } from "./DamagedWorlds";
 import { dayOf } from "./when";
 
 type Actions = {
@@ -41,6 +42,7 @@ function resumeOf(world: WorldSummary) {
 
 export function Library({
   worlds,
+  damaged,
   writing,
   colors,
   onSearch,
@@ -48,6 +50,7 @@ export function Library({
 }: {
   /** The one read last comes first. */
   worlds: WorldSummary[];
+  damaged: DamagedWorld[];
   /** The world that is being written in. */
   writing?: string;
   colors: string;
@@ -89,7 +92,9 @@ export function Library({
             </Link>
           </header>
           <div className="hero__text">
-            <h1>{first.title}</h1>
+            <h1 className={first.title.length > 50 ? "small" : undefined}>
+              {first.title}
+            </h1>
             <div className="hero__row">
               <Link className="cta" to={{ page: "read", slug: first.slug }}>
                 <BookOpen />
@@ -150,6 +155,7 @@ export function Library({
             ))}
           </section>
         )}
+        <DamagedWorlds worlds={damaged} />
       </main>
     </>
   );

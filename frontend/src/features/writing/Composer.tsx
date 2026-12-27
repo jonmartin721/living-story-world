@@ -13,6 +13,7 @@ export function Composer({
   autoFocus = false,
   options,
   canDraw,
+  length,
   onOptions,
   children,
 }: {
@@ -26,6 +27,8 @@ export function Composer({
   autoFocus?: boolean;
   options: ChapterOptions;
   canDraw: boolean;
+  /** Whether the length can be chosen. */
+  length?: boolean;
   onOptions: (options: ChapterOptions) => void;
   /** The buttons at the end. */
   children: ReactNode;
@@ -64,6 +67,7 @@ export function Composer({
         <ChapterOptionsRow
           options={options}
           canDraw={canDraw}
+          length={length}
           onChange={onOptions}
         />
         <span className="composer__end">{children}</span>

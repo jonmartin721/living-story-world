@@ -1,17 +1,22 @@
 from __future__ import annotations
 
-import logging
-from typing import Optional
+import json
+import shutil
+from pathlib import Path
+from typing import Callable, Optional, TypeVar
 
+from .exceptions import LivingStoryworldError
 from .models import WorldConfig, WorldState
 from .settings import load_user_settings
 from .storage import (
-    read_json,
+    free_slug,
+    read_text,
     set_current_world,
-    slugify,
     world_dirs,
     write_json,
 )
+
+T = TypeVar("T")
 
 
 def init_world(
@@ -30,7 +35,7 @@ def init_world(
     # Load user settings to get proper defaults
     settings = load_user_settings()
 
-    slug = slug or slugify(title)
+    slug = slug or free_slug(title)
     dirs = world_dirs(slug, create_new=True)
     cfg = WorldConfig(
         title=title,
@@ -54,48 +59,36 @@ def init_world(
         items={},
         chapters=[],
     )
-    write_json(dirs["base"] / "config.json", cfg.to_dict())
-    write_json(dirs["base"] / "world.json", state.to_dict())
+    try:
+        save_world(slug, cfg, state, dirs)
+    except OSError:
+        # Half a world could not be opened, and its name would be taken.
+        shutil.rmtree(dirs["base"], ignore_errors=True)
+        raise
     set_current_world(slug)
     return slug
 
 
-def _deserialize_world_state(data: dict) -> WorldState:
-    """Deserialize WorldState from dict, properly reconstructing nested dataclasses."""
-    return WorldState.from_dict(data)
+class DamagedWorldError(LivingStoryworldError):
+    """A world's files are missing or can't be read."""
 
 
 def load_world(slug: str) -> tuple[WorldConfig, WorldState, dict]:
-    """Load world configuration and state with validation.
-
-    Raises:
-        RuntimeError: If world data is missing or corrupted
-    """
+    """Load a world, or raise DamagedWorldError."""
     dirs = world_dirs(slug)
+    cfg = _load(dirs["base"] / "config.json", WorldConfig.from_dict)
+    # A copied or renamed folder is a world of its own.
+    cfg.slug = slug
+    return cfg, _load(dirs["base"] / "world.json", WorldState.from_dict), dirs
 
-    # Load and validate config
-    cfg_data = read_json(dirs["base"] / "config.json")
-    if cfg_data is None:
-        raise RuntimeError(f"World '{slug}' config.json not found or corrupted")
 
+def _load(path: Path, read: Callable[[dict], T]) -> T:
+    if not path.exists():
+        raise DamagedWorldError(f"{path} is missing", user_message=f"Its {path.name} is missing")
     try:
-        cfg = WorldConfig.from_dict(cfg_data)
-    except (TypeError, ValueError) as e:
-        logging.error(f"Failed to validate world config for '{slug}': {e}")
-        raise RuntimeError(f"World '{slug}' has corrupted configuration: {e}")
-
-    # Load and validate state
-    state_data = read_json(dirs["base"] / "world.json")
-    if state_data is None:
-        raise RuntimeError(f"World '{slug}' world.json not found or corrupted")
-
-    try:
-        state = _deserialize_world_state(state_data)
-    except (TypeError, ValueError) as e:
-        logging.error(f"Failed to validate world state for '{slug}': {e}")
-        raise RuntimeError(f"World '{slug}' has corrupted state: {e}")
-
-    return cfg, state, dirs
+        return read(json.loads(read_text(path)))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+        raise DamagedWorldError(f"{path}: {exc}", user_message=f"Its {path.name} is damaged") from exc
 
 
 def save_world(
@@ -103,8 +96,12 @@ def save_world(
 ) -> None:
     if dirs is None:
         dirs = world_dirs(slug)
-    write_json(dirs["base"] / "config.json", cfg.to_dict())
+    save_config(cfg, dirs)
     write_json(dirs["base"] / "world.json", state.to_dict())
+
+
+def save_config(cfg: WorldConfig, dirs: dict) -> None:
+    write_json(dirs["base"] / "config.json", cfg.to_dict())
 
 
 def tick_world(slug: str) -> int:

@@ -3,6 +3,7 @@ import type {
   ChapterOptions,
   ChapterSummary,
   Character,
+  DamagedWorld,
   LocalServer,
   LocalServers,
   NarrationPart,
@@ -63,7 +64,7 @@ export const voiceSample = (voice: string) =>
   `/api/settings/speech/sample?voice=${encodeURIComponent(voice)}`;
 
 export const api = {
-  listWorlds: () => request<WorldSummary[]>("/api/worlds"),
+  listWorlds: () => request<(WorldSummary | DamagedWorld)[]>("/api/worlds"),
   getWorld: (slug: string) => request<WorldDetail>(`/api/worlds/${slug}`),
   createWorld: (input: WorldInput) =>
     request<WorldSummary>("/api/worlds", {
@@ -116,7 +117,10 @@ export const api = {
     request<{ message: string }>("/api/settings/clear-keys", {
       method: "POST",
     }),
-  getRandomWorld: () => request<RandomWorldResponse>("/api/generate/world"),
+  getRandomWorld: (audience: string) =>
+    request<RandomWorldResponse>(
+      `/api/generate/world?maturity_level=${encodeURIComponent(audience)}`,
+    ),
   getChapterContent: (slug: string, chapterNumber: number) =>
     request<{ content: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/content`,

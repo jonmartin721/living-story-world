@@ -17,7 +17,7 @@ import { displayName, presets, styles } from "../worlds/options";
 import { ComfyUIFields } from "./ComfyUIFields";
 import { addressKey, connections } from "./connections";
 import { KeyField, useTyped, type SaveSettings } from "./fields";
-import { LocalServerFields, modelCount } from "./LocalServerFields";
+import { hasModels, LocalServerFields, modelCount } from "./LocalServerFields";
 import { RunningServers } from "./RunningServers";
 import { ServiceFields } from "./ServiceFields";
 import { SpeechFields } from "./SpeechFields";
@@ -344,6 +344,7 @@ export function SettingsPage({
               : undefined
           }
           describe={modelCount}
+          ready={hasModels}
           onUse={(found) =>
             void change({
               ...followServer,
@@ -377,8 +378,16 @@ export function SettingsPage({
             reasoning={settings.local_reasoning_effort ?? "none"}
             contextTokens={settings.local_context_tokens ?? 0}
             server={server}
-            onAddress={(value) =>
-              save({ ...followServer, [addressKey(provider)]: value })
+            onAddress={(value, found) =>
+              save({
+                ...followServer,
+                [addressKey(provider)]: value,
+                // It may not have the model of the server before it.
+                ...(found &&
+                  !found.models.some(
+                    ({ id }) => id === settings.default_text_model,
+                  ) && { default_text_model: "" }),
+              })
             }
             onSave={change}
             onChecked={(base_url, found) =>

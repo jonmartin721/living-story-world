@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import re
 
+ABBREVIATIONS = ("mr", "mrs", "ms", "dr", "st", "prof", "capt", "lt", "sgt", "rev", "jr", "sr", "vs")
+
 
 def without_comments(markdown: str) -> str:
     """Older chapters start with their notes in an HTML comment."""
     return re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL)
+
+
+def ends_with_abbreviation(text: str) -> bool:
+    """Whether the last point is part of a title or an initial, as in "Mr." or "J."."""
+    last_word = re.search(r"(\w+)\.\s*$", text[-20:])
+    return bool(last_word and (last_word[1].lower() in ABBREVIATIONS or re.fullmatch(r"[A-Z]", last_word[1])))
 
 
 def paragraphs(markdown: str) -> list[str]:

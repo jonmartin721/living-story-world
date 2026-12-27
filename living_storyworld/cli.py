@@ -18,16 +18,17 @@ from .generator import generate_chapter, resolve_image_model, resolve_text_model
 from .image import illustrate
 from .presets import PRESETS
 from .settings import (
+    UserSettings,
     get_available_text_providers,
     load_user_settings,
     save_user_settings,
 )
-from .storage import WORLDS_DIR, get_current_world, set_current_world, slugify
+from .storage import WORLDS_DIR, WorldLock, free_slug, get_current_world, set_current_world, world_folders
 from .world import init_world, load_world, save_world, tick_world
 
 
 def cmd_init(args: argparse.Namespace) -> None:
-    slug = args.slug or slugify(args.title)
+    slug = args.slug or free_slug(args.title)
     style = args.style if args.style in STYLE_PACKS else "storybook-ink"
     image_model = getattr(args, "image_model", None)
     init_world(args.title, args.theme, style, slug, image_model=image_model)
@@ -51,7 +52,8 @@ def cmd_tick(args: argparse.Namespace) -> None:
         raise SystemExit(
             "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
         )
-    n = tick_world(slug)
+    with WorldLock(slug):
+        n = tick_world(slug)
     print(f"Ticked world '[cyan]{slug}[/]' to tick=[bold]{n}[/]")
 
 
@@ -67,6 +69,11 @@ def cmd_chapter(args: argparse.Namespace) -> None:
             "[red]No text providers configured.[/] Add an API key in `story setup` or Settings."
         )
         raise SystemExit(2)
+    with WorldLock(slug):
+        _write_chapter(slug, args, settings)
+
+
+def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) -> None:
     cfg, state, dirs = load_world(slug)
 
     previous = state.chapters[-1] if state.chapters else None
@@ -80,6 +87,7 @@ def cmd_chapter(args: argparse.Namespace) -> None:
         dataclasses.replace(cfg, preset=args.preset or cfg.preset),
         state,
         focus=args.focus,
+        settings=settings,
     )
 
     save_world(slug, cfg, state, dirs)
@@ -88,13 +96,13 @@ def cmd_chapter(args: argparse.Namespace) -> None:
     )
 
     if not args.no_images and settings.image_provider != "none" and (ch.image_prompt or ch.scene_prompt):
-        _draw_scene(slug, cfg, state, dirs, ch.image_prompt or ch.scene_prompt or "", ch.number)
+        _draw_scene(slug, cfg, state, dirs, settings, ch.image_prompt or ch.scene_prompt or "", ch.number)
 
 
-def _draw_scene(slug, cfg, state, dirs, scene: str, chapter_num: Optional[int]) -> None:
-    model = resolve_image_model(cfg, load_user_settings())
+def _draw_scene(slug, cfg, state, dirs, settings: UserSettings, scene: str, chapter_num: Optional[int]) -> None:
+    model = resolve_image_model(cfg, settings)
     try:
-        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, chapter_num)
+        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, settings, chapter_num)
         for chapter in state.chapters:
             if chapter.number == chapter_num:
                 chapter.scene_filename = result.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
@@ -111,31 +119,36 @@ def cmd_image(args: argparse.Namespace) -> None:
         raise SystemExit(
             "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
         )
-    cfg, state, dirs = load_world(slug)
     if args.kind == "scene":
         if not args.prompt and args.chapter is None:
             raise SystemExit(
                 "[yellow]Provide --prompt or --chapter[/] to render a scene."
             )
-        prompt = args.prompt
-        chap_num = args.chapter
-        if chap_num is not None and not prompt:
-            # Try to pull from chapter record
-            for c in state.chapters:
-                if c.number == chap_num:
-                    prompt = c.image_prompt or c.scene_prompt
-                    break
-        if not prompt:
-            raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
-        _draw_scene(slug, cfg, state, dirs, prompt, chap_num)
+        with WorldLock(slug):
+            _redraw_scene(slug, args)
     else:
         raise SystemExit("[yellow]Only 'scene' images are implemented in MVP.[/]")
+
+
+def _redraw_scene(slug: str, args: argparse.Namespace) -> None:
+    cfg, state, dirs = load_world(slug)
+    prompt = args.prompt
+    chap_num = args.chapter
+    if chap_num is not None and not prompt:
+        # Try to pull from chapter record
+        for c in state.chapters:
+            if c.number == chap_num:
+                prompt = c.image_prompt or c.scene_prompt
+                break
+    if not prompt:
+        raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
+    _draw_scene(slug, cfg, state, dirs, load_user_settings(), prompt, chap_num)
 
 
 def cmd_info(args: argparse.Namespace) -> None:
     slug = args.world or get_current_world()
     if not slug:
-        worlds = [p.name for p in (WORLDS_DIR.glob("*/"))]
+        worlds = [folder.name for folder in world_folders()]
         print("[bold]Worlds:[/] ", ", ".join(worlds) or "(none)")
         current = get_current_world()
         if current:
@@ -275,19 +288,23 @@ def main(argv: Optional[list[str]] = None) -> None:
     )
 
     def _web(args: argparse.Namespace) -> None:
-        import time
         import webbrowser
-        from threading import Timer
+        from threading import Thread
 
-        url = f"http://localhost:{args.port}"
+        from .server import HOST, Server, listen
 
-        if not args.no_browser:
-            # Open browser after a short delay
-            def open_browser():
-                time.sleep(1.5)
-                webbrowser.open(url)
+        # Not localhost, which can lead to another program that uses the port with IPv6.
+        url = f"http://{HOST}:{args.port}"
+        try:
+            listener = listen(args.port)
+        except OSError:
+            raise SystemExit(
+                f"Port {args.port} is in use, perhaps by another copy of the app. Choose another one with --port."
+            )
 
-            Timer(0, open_browser).start()
+        def open_browser() -> None:
+            if not args.no_browser:
+                Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
         print(f"[bold green]Starting web server at {url}[/]")
         print("[dim]Press Ctrl+C to stop[/]")
@@ -298,15 +315,13 @@ def main(argv: Optional[list[str]] = None) -> None:
         )
         print()
 
-        # Run uvicorn
-        import uvicorn
-
-        uvicorn.run(
-            "living_storyworld.webapp:app",
-            host="127.0.0.1",
-            port=args.port,
-            log_level="info",
-        )
+        server = Server(open_browser, log_level="info")
+        try:
+            server.run([listener])
+        except KeyboardInterrupt:
+            pass
+        if not server.started:
+            raise SystemExit(3)
 
     sp.set_defaults(func=_web)
 

@@ -1,21 +1,26 @@
+import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type {
+  DamagedWorld,
   LocalServer,
   SettingsResponse,
   SettingsUpdateRequest,
 } from "../../api/types";
 import { Link } from "../../components/Link";
-import { modelCount } from "../settings/LocalServerFields";
+import { hasModels, modelCount } from "../settings/LocalServerFields";
 import { RunningServers } from "../settings/RunningServers";
 import { addressKey } from "../settings/connections";
+import { DamagedWorlds } from "./DamagedWorlds";
 
 /** The library without worlds: is there a model to write with? */
 export function FirstRun({
   settings,
+  damaged,
   onSettings,
 }: {
   settings: SettingsResponse;
+  damaged: DamagedWorld[];
   onSettings: (change: SettingsUpdateRequest) => void;
 }) {
   const [servers, setServers] = useState<LocalServer[]>([]);
@@ -23,6 +28,8 @@ export function FirstRun({
   const provider = settings.text_provider;
   const local = provider === "local" || provider === "ollama";
   const address = settings[addressKey(provider)] ?? "";
+  const empty = servers.filter((server) => !hasModels(server));
+  const none = empty.length === servers.length;
   const now = useRef(settings);
   now.current = settings;
 
@@ -47,7 +54,7 @@ export function FirstRun({
           text_provider !== "ollama" ||
           !!default_text_model ||
           !/localhost|127\.0\.0\.1/.test(ollama_base_url ?? "");
-        const ready = text.filter(({ models }) => models.length);
+        const ready = text.filter(hasModels);
         const answers = ready.some(
           (server) =>
             server.provider === "ollama" && server.base_url === ollama_base_url,
@@ -77,9 +84,24 @@ export function FirstRun({
               : undefined
           }
           describe={modelCount}
+          ready={hasModels}
           onUse={use}
           onLook={look}
         />
+        {local && none && !!empty.length && (
+          <p>Download a model in {empty[0].name}, then look again.</p>
+        )}
+        {local && none && !looking && (
+          <a
+            className="link"
+            href="https://github.com/jonmartin721/living-story-world#quick-start"
+            target="_blank"
+            rel="noreferrer"
+          >
+            How to set up a model
+            <ExternalLink />
+          </a>
+        )}
         <Link className="link" to={{ page: "settings" }}>
           {local ? "Use a hosted service instead" : "Change it in Settings"}
         </Link>
@@ -87,6 +109,7 @@ export function FirstRun({
       <Link className="cta" to={{ page: "new" }}>
         New world
       </Link>
+      <DamagedWorlds worlds={damaged} />
     </main>
   );
 }

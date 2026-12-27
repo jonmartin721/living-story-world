@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
 from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
-from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft
+from living_storyworld.memory import keep_appearances
+from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, GeneratedChapterDraft, WorldState
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
 
@@ -70,6 +71,34 @@ class TestVersions:
             assert [other.chapter.version for other in state.chapters[0].other_versions] == [
                 other for other in (1, 2, 3) if other != version
             ]
+
+    @pytest.mark.asyncio
+    async def test_someone_else_does_not_get_the_face_of_who_was_there_before(self, client, stored_world):
+        """Ids only have the letters a to z, so these two names lead to the same one."""
+        slug = stored_world[0].slug
+        mira, oleg = "\u041c\u0438\u0440\u0430", "\u041e\u043b\u0435\u0433"
+        await write(slug, "First try.", notes(mira))
+        cfg, state, dirs = load_world(slug)
+        (person,) = state.characters.values()
+        person.looks, person.portrait = "A red coat", "mira.png"
+        save_world(slug, cfg, state, dirs)
+        await write(slug, "Second try.", notes(oleg), rewrite=1)
+        (person,) = load_world(slug)[1].characters.values()
+        assert (person.name, person.looks, person.portrait) == (oleg, f"{oleg}'s looks", None)
+        assert client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1}).status_code == 200
+        (person,) = load_world(slug)[1].characters.values()
+        assert (person.name, person.looks, person.portrait) == (mira, "A red coat", "mira.png")
+
+    def test_two_people_with_one_name_keep_their_own_faces(self):
+        """Models used to choose the ids, so older worlds can have both."""
+
+        def guards(*looks):
+            people = zip(("guard", "gate-guard"), ("Guard", "The Guard"), looks)
+            return WorldState(characters={id: Character(id=id, name=name, looks=look) for id, name, look in people})
+
+        earlier = guards("Old", "Old")
+        keep_appearances(earlier, guards("Tall", "Short"))
+        assert [person.looks for person in earlier.characters.values()] == ["Tall", "Short"]
 
     @pytest.mark.asyncio
     async def test_looks_stay_as_they_are_now(self, client, stored_world):
@@ -202,7 +231,7 @@ class TestStoppingEarly:
                 on_text(text)
             return GeneratedChapterDraft(markdown=f"# Done\n\n{text}", title="Done")
 
-        def read(cfg, state, markdown, *, on_text):
+        def read(cfg, state, markdown, *, settings, on_text):
             reads.append(markdown)
             if during_notes and len(reads) == 1:
                 end()
@@ -228,12 +257,29 @@ class TestStoppingEarly:
         assert content == '# The Gate\n\nBryn waited.\n\n"Who is it?"'
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("text", ["", "# Who Goes There?", "# The Gate\n\nBryn lifted the"])
-    async def test_nothing_is_kept_without_a_full_sentence(self, stored_world, text):
+    @pytest.mark.parametrize("text", ["", "# Who Goes There?"])
+    async def test_nothing_is_kept_before_the_chapter_has_begun(self, stored_world, text):
         slug = stored_world[0].slug
         final = await self.stop_while_writing(slug, text, keep=True)
         assert final["stage"] == "stopped"
         assert not load_world(slug)[1].chapters
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "text, kept",
+        [
+            ("Bryn lifted the", "Bryn lifted the"),
+            # "It rained. 'Is it her?' Bryn" and "It rained. Bryn" in Japanese
+            ("\u96e8\u3060\u3002\u300c\u5f7c\u5973\uff1f\u300d\u30d6\u30ea\u30f3", "\u96e8\u3060\u3002\u300c\u5f7c\u5973\uff1f\u300d"),
+            ("\u96e8\u3060\u3002\u30d6\u30ea\u30f3", "\u96e8\u3060\u3002"),
+            ("It cost 3.50 at", "It cost 3.50 at"),
+        ],
+    )
+    async def test_the_reader_keeps_whole_sentences_or_all_of_it(self, client, stored_world, text, kept):
+        slug = stored_world[0].slug
+        final = await self.stop_while_writing(slug, f"# The Gate\n\n{text}", keep=True)
+        assert final["stage"] == "complete"
+        assert client.get(f"/api/worlds/{slug}/chapters/1/content").json()["content"] == f"# The Gate\n\n{kept}"
 
     @pytest.mark.asyncio
     async def test_a_finished_chapter_still_gets_its_notes(self, stored_world):

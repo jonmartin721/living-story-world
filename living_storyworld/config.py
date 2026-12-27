@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict
-from pathlib import Path
 from typing import Dict
-
-from .models import WorldConfig
-from .storage import read_json, write_json
 
 # Each picture's prompt starts with one of these. Say only what should be visible: image models
 # draw what a prompt names, so "no text" and "poster" both put lettering in the picture.
@@ -60,12 +55,3 @@ SCENE_FRAMING: Dict[str, str] = {
     "cinematic": "Wide shot.",
     "lowpoly-iso": "Isometric view from above at 45 degrees, a small floating diorama.",
 }
-
-
-def save_config(path: Path, cfg: WorldConfig) -> None:
-    write_json(path, asdict(cfg))
-
-
-def load_config(path: Path) -> WorldConfig:
-    data = read_json(path, {})
-    return WorldConfig(**data)

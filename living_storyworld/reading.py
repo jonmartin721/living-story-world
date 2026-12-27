@@ -26,9 +26,12 @@ class Reading:
 
 
 def load_reading(base_dir: Path) -> Optional[Reading]:
+    """The saved place, or None if there is none or it makes no sense."""
     try:
-        return Reading(**read_json(base_dir / "reading.json"))
-    except TypeError:
+        reading = Reading(**read_json(base_dir / "reading.json"))
+        datetime.fromisoformat(reading.at)
+        return reading if 0 <= reading.place <= 1 and reading.chapter + reading.latest >= 0 else None
+    except (TypeError, ValueError):
         return None
 
 

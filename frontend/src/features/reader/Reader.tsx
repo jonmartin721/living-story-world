@@ -131,15 +131,14 @@ export function Reader({
   const before = live
     ? chapters.filter((item) => item.number < draft.number).pop()
     : chapters[index - 1];
-  const after =
-    chapters[index + 1] ??
-    (draft && !live && draft.number > (number ?? 0) ? draft : undefined);
-  const working = busy || writer.current?.slug === slug;
+  const after = live
+    ? undefined
+    : (chapters[index + 1] ??
+      (draft && draft.number > (number ?? 0) ? draft : undefined));
+  const waiting = writer.queued.find((item) => item.slug === slug);
+  const queued = waiting && (waiting.kind === "next" ? waiting : {});
+  const working = busy || !!waiting || writer.current?.slug === slug;
   const canDraw = settings.image_provider !== "none";
-  const queued =
-    writer.queued?.slug === slug && writer.queued.kind === "next"
-      ? writer.queued
-      : undefined;
 
   const closePeople = () => {
     onPeople(null);
@@ -154,10 +153,11 @@ export function Reader({
   ) =>
     writer.start(
       request.kind === "rewrite"
-        ? { ...request, slug, number: number! }
+        ? { ...request, slug, options, number: number! }
         : {
             ...request,
             slug,
+            options,
             number: world.state.next_chapter,
             after: chapter?.number ?? 0,
           },

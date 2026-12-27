@@ -80,7 +80,7 @@ describe("useEventStream", () => {
     });
 
     await waitFor(() => expect(screen.getByText("Rerolling...")).toBeInTheDocument());
-    await waitFor(() => expect(onError).toHaveBeenCalledWith("Reroll failed"));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith("Reroll failed", undefined));
   });
 
   it("recovers completion from job status after a transport failure", async () => {
@@ -105,7 +105,7 @@ describe("useEventStream", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ status: 404 }));
     render(<Harness label="expired" onError={onError} />);
     act(() => FakeStream.all[0].loseConnection());
-    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("no longer available")));
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("no longer available"), undefined));
   });
 
   it("cancels status recovery when unmounted", async () => {

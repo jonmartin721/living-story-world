@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
 import re
+import shutil
+import stat
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, TypeVar
+
+from .exceptions import LivingStoryworldError
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 T = TypeVar("T")
 
@@ -26,6 +37,7 @@ def resolve_storage_root() -> Path:
 ROOT = resolve_storage_root()
 WORLDS_DIR = ROOT / "worlds"
 CURRENT_FILE = ROOT / ".lsw_current"
+DELETED = ".deleted-"
 
 
 def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
@@ -47,6 +59,49 @@ def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
     }
 
 
+def world_folders() -> list[Path]:
+    return [folder for folder in WORLDS_DIR.glob("*/") if not folder.name.startswith(".")]
+
+
+class WorldBusyError(LivingStoryworldError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Another program is changing this world",
+            help_text="Wait until the other window or the command line is done, then try again",
+        )
+
+
+class WorldLock:
+    """Lets one program at a time change a world. The system frees it if that program crashes."""
+
+    def __init__(self, slug: str) -> None:
+        # Outside the world's folder, which Windows could not delete with an open file in it
+        self._path = WORLDS_DIR / ".locks" / validate_slug(slug)
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = open(self._path, "ab")
+        try:
+            if sys.platform == "win32":
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                self._file.close()
+                raise WorldBusyError() from exc
+            logging.warning("%s can't be locked: %s", self._path, exc)  # Some network drives
+
+    def release(self) -> None:
+        # The file stays. Another program may have opened it to lock it next.
+        self._file.close()
+
+    def __enter__(self) -> WorldLock:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.release()
+
+
 def when_free(action: Callable[[], T]) -> T:
     """Do something with a file or folder. Windows refuses while it is open elsewhere, which is soon over."""
     for wait in (0.01, 0.02, 0.05, 0.1, 0.2, 0.4):
@@ -65,6 +120,20 @@ def delete_file(path: Path) -> None:
         logging.debug("%s is in use, so it stays", path)
 
 
+def delete_folder(folder: Path) -> None:
+    """Delete a folder that nothing needs any more. What is still open stays until the app starts again."""
+    if sys.platform == "win32":
+        for path in folder.rglob("*"):
+            with suppress(OSError):
+                path.chmod(stat.S_IWRITE)  # Windows does not delete read-only files.
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def delete_leftovers() -> None:
+    for folder in WORLDS_DIR.glob(f"{DELETED}*/"):
+        delete_folder(folder)
+
+
 def write_json(path: Path, data: Any) -> None:
     if is_dataclass(data) and not isinstance(data, type):
         data = asdict(data)  # type: ignore[arg-type]
@@ -78,7 +147,7 @@ def read_json(path: Path, default: Optional[Any] = None) -> Any:
 
     try:
         return json.loads(read_text(path))
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         logging.error(f"Failed to parse JSON from {path}: {e}")
         return default
     except IOError as e:
@@ -101,7 +170,7 @@ def write_bytes(path: Path, data: bytes) -> None:
 
 
 def _replace_file(path: Path, content: Any, **options: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """The folder has to be there: making it here would bring back a world that was just deleted."""
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -138,6 +207,15 @@ def slugify(value: str) -> str:
         raise ValueError("Invalid slug: too long (max 100 characters)")
 
     return value
+
+
+def free_slug(title: str) -> str:
+    """A folder name for a new world. Titles can be long, alike or in a script that slugify drops."""
+    base = slugify(title[:80])
+    number, slug = 2, base
+    while (WORLDS_DIR / slug).exists():
+        slug, number = f"{base}-{number}", number + 1
+    return slug
 
 
 def validate_slug(slug: str) -> str:

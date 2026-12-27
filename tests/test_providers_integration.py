@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from google.genai.types import FinishReason
 
 from living_storyworld.providers.image import ImageGenerationResult, OpenAIImageProvider
 from living_storyworld.providers.text import (
@@ -129,8 +130,7 @@ class TestTextProviderGeneration:
 
         mock_response = Mock()
         mock_response.text = "Gemini generated text"
-        mock_response.parts = [Mock()]
-
+        mock_response.candidates = [Mock(finish_reason=FinishReason.STOP)]
         mock_response.usage_metadata = None
         with patch("google.genai.Client") as client:
             client.return_value.__enter__.return_value.models.generate_content.return_value = mock_response
@@ -140,9 +140,10 @@ class TestTextProviderGeneration:
 
             assert result.content == "Gemini generated text"
             assert result.provider == "gemini"
+            assert result.cut_off is None
 
     def test_gemini_streams_and_enforces_a_schema(self):
-        chunks = [Mock(text=piece, usage_metadata=None) for piece in ("A ", "story")]
+        chunks = [Mock(text=piece, usage_metadata=None, candidates=None) for piece in ("A ", "story")]
         seen = []
         with patch("google.genai.Client") as client:
             models = client.return_value.__enter__.return_value.models
@@ -154,6 +155,18 @@ class TestTextProviderGeneration:
         assert seen == ["A ", "A story"]
         config = models.generate_content_stream.call_args.kwargs["config"]
         assert (config.response_mime_type, config.response_json_schema) == ("application/json", {"type": "object"})
+        assert "closed the connection" in result.cut_off.message
+
+    @pytest.mark.parametrize(
+        "reason, why", [(FinishReason.MAX_TOKENS, "output limit"), (FinishReason.SAFETY, "rejected content")]
+    )
+    def test_gemini_says_why_a_reply_ended_early(self, reason, why):
+        chunks = [Mock(text="A story", usage_metadata=None, candidates=[Mock(finish_reason=reason)])]
+        with patch("google.genai.Client") as client:
+            client.return_value.__enter__.return_value.models.generate_content_stream.return_value = chunks
+            result = GeminiProvider(api_key="test-key").generate([{"role": "user", "content": "test"}], on_text=lambda text: None)
+        assert result.content == "A story"
+        assert why in result.cut_off.message
 
 
 # ============================================================================

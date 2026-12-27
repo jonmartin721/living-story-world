@@ -102,6 +102,12 @@ class Revision(NamedTuple):
     change: str
 
 
+def expected_words(chapter_length: str, revision: Optional[Revision]) -> int:
+    """How long a chapter may get. One in a language without spaces, or one that broke off, has few words to go by."""
+    chosen = target_words(chapter_length)
+    return max(chosen, len(revision.chapter.split())) if revision else chosen
+
+
 def _chapter_request(
     cfg: WorldConfig, state: WorldState, story_so_far: str, focus: Optional[str], *more: tuple[str, str]
 ) -> str:

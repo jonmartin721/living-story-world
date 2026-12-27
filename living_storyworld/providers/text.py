@@ -5,15 +5,27 @@ from __future__ import annotations
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from ..exceptions import GenerationStopped, InvalidModelError, LivingStoryworldError, handle_api_error
+from ..exceptions import (
+    ContentPolicyError,
+    GenerationStopped,
+    InvalidModelError,
+    LivingStoryworldError,
+    handle_api_error,
+)
 from .catalog import TEXT_PROVIDERS, default_model, text_cost
+
+if TYPE_CHECKING:
+    from ..settings import UserSettings  # Reads the catalog in this package
 
 Messages = list[dict[str, str]]
 
 # Hosted models take far more than this. It bounds the cost of a long story.
 HOSTED_CONTEXT_TOKENS = 32_768
+# In characters. Some models think longer than they write, and a few never stop.
+LONGEST_REASONING = 400_000
 
 
 def _init_api_key(
@@ -24,6 +36,10 @@ def _init_api_key(
     if not key:
         raise RuntimeError(f"{provider_name} API key not found. Add it in Settings or set {env_var}.")
     return key
+
+
+def endless_reply() -> LivingStoryworldError:
+    return LivingStoryworldError("The model did not stop writing", help_text="Try again or choose another model")
 
 
 def without_reasoning(text: str) -> str:
@@ -45,6 +61,7 @@ class TextGenerationResult:
     provider: str
     model: str
     estimated_cost: Optional[float]  # USD; None when pricing is not known
+    cut_off: Optional[LivingStoryworldError] = None  # Why the reply ended early, if it did
 
 
 class TextProvider(ABC):
@@ -87,12 +104,35 @@ class TextProvider(ABC):
         prompt_length = sum(len(message["content"]) for message in messages)
         return text_cost(self.provider_id, model, max(1, prompt_length // 4), len(reply) // 4)
 
-    def _result(self, reply: str, model: str, messages: Messages, usage: Optional[tuple[int, int]] = None) -> TextGenerationResult:
-        content = without_reasoning(reply)
+    def _result(
+        self,
+        reply: str,
+        finish_reason: Optional[str],
+        model: str,
+        messages: Messages,
+        usage: Optional[tuple[int, int]] = None,
+    ) -> TextGenerationResult:
+        content, cut_off = without_reasoning(reply), self._why_cut_off(finish_reason)
         if not content.strip():
-            raise LivingStoryworldError(f"{self.provider_name} returned no text. Try again or choose another model.")
+            raise cut_off or LivingStoryworldError(
+                f"{self.provider_name} returned no text. Try again or choose another model."
+            )
         cost = text_cost(self.provider_id, model, *usage) if usage else self._cost(messages, model, reply)
-        return TextGenerationResult(content, self.provider_id, model, cost)
+        return TextGenerationResult(content, self.provider_id, model, cost, cut_off)
+
+    def _why_cut_off(self, finish_reason: Optional[str]) -> Optional[LivingStoryworldError]:
+        """finish_reason is what OpenAI calls it. None means that the reply just stopped coming."""
+        if finish_reason is None:
+            return LivingStoryworldError(f"{self.provider_name} closed the connection before the end")
+        if finish_reason == "content_filter":
+            return ContentPolicyError(self.provider_name)
+        return self._out_of_room() if finish_reason == "length" else None
+
+    def _out_of_room(self) -> LivingStoryworldError:
+        return LivingStoryworldError(
+            f"{self.provider_name} reached its output limit before finishing",
+            help_text="Choose a shorter chapter, turn reasoning off in Settings or raise the model's output limit",
+        )
 
 
 class OpenAICompatibleProvider(TextProvider):
@@ -136,12 +176,7 @@ class OpenAICompatibleProvider(TextProvider):
             raise self.explain(exc) from exc
         finally:
             client.close()
-        if finish_reason == "length":
-            raise LivingStoryworldError(
-                f"{self.provider_name} reached its output limit before finishing",
-                help_text="Choose a shorter chapter, turn reasoning off in Settings or raise the model's output limit",
-            )
-        return self._result(reply, model_name, messages, usage)
+        return self._result(reply, finish_reason, model_name, messages, usage)
 
     @staticmethod
     def _send(client, request: dict, on_text) -> tuple[str, Optional[str], Optional[tuple[int, int]]]:
@@ -151,7 +186,7 @@ class OpenAICompatibleProvider(TextProvider):
             choice, usage = response.choices[0], response.usage
             tokens = (usage.prompt_tokens, usage.completion_tokens) if usage else None
             return choice.message.content or "", choice.finish_reason, tokens
-        reply, finish_reason = "", None
+        reply, finish_reason, received = "", None, 0
         with client.chat.completions.create(**request, stream=True) as chunks:
             for chunk in chunks:
                 if not chunk.choices:
@@ -159,6 +194,10 @@ class OpenAICompatibleProvider(TextProvider):
                 choice = chunk.choices[0]
                 finish_reason = choice.finish_reason or finish_reason
                 reply += choice.delta.content or ""
+                # Servers send the reasoning in a field of its own or as part of the reply.
+                received += len(choice.delta.content or "") + len(getattr(choice.delta, "reasoning_content", "") or "")
+                if received > LONGEST_REASONING:
+                    raise endless_reply()
                 on_text(without_reasoning(reply))
         return reply, finish_reason, None
 
@@ -216,35 +255,47 @@ class GeminiProvider(TextProvider):
             response_mime_type="application/json" if schema else None,
             response_json_schema=schema,
         )
-        reply, usage = "", None
+        reply, usage, ending = "", None, None
         # The library's own default, v1, has no preview models and no "latest" names.
         options = types.HttpOptions(api_version="v1beta", timeout=120_000)
         with genai.Client(api_key=self.api_key, http_options=options) as client:
             if on_text is None:
                 response = client.models.generate_content(model=model_name, contents=contents, config=config)
-                reply, usage = response.text or "", response.usage_metadata
+                reply, usage, ending = response.text or "", response.usage_metadata, self._ending(response)
             else:
                 for chunk in client.models.generate_content_stream(
                     model=model_name, contents=contents, config=config
                 ):
                     reply += chunk.text or ""
                     usage = chunk.usage_metadata or usage
+                    ending = self._ending(chunk) or ending
                     on_text(reply)
         if not reply:
             raise ValueError("Gemini returned no story. The request may have been blocked; try a different premise.")
         tokens = None
         if usage and usage.prompt_token_count is not None:
             tokens = (usage.prompt_token_count, (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0))
-        return self._result(reply, model_name, messages, tokens)
+        return self._result(reply, ending, model_name, messages, tokens)
+
+    @staticmethod
+    def _ending(response) -> Optional[str]:
+        """Gemini's finish reason in OpenAI's words. Most of the others are about its content rules."""
+        reason = response.candidates[0].finish_reason if response.candidates else None
+        return {"STOP": "stop", "MAX_TOKENS": "length"}.get(reason.name, "content_filter") if reason else None
 
 
-def get_text_provider(provider_name: str, api_key: Optional[str] = None) -> TextProvider:
-    """Create a provider by its catalog key. Without an api_key it reads the environment."""
+def get_text_provider(
+    provider_name: str, api_key: Optional[str] = None, settings: Optional[UserSettings] = None
+) -> TextProvider:
+    """Create a provider by its catalog key. Without an api_key it reads the environment.
+
+    Local servers are described in settings, the saved ones if there are none.
+    """
     from .local import LocalProvider, OllamaProvider
 
-    providers = {
-        "ollama": OllamaProvider,
-        "local": LocalProvider,
+    providers: dict[str, Callable[..., TextProvider]] = {
+        "ollama": partial(OllamaProvider, settings=settings),
+        "local": partial(LocalProvider, settings=settings),
         "openai": OpenAIProvider,
         "gemini": GeminiProvider,
         "openrouter": OpenRouterProvider,

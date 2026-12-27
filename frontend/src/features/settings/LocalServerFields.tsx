@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { api } from "../../api/client";
 import type { LocalServer } from "../../api/types";
 import { AddressField, type SaveSettings } from "./fields";
@@ -9,8 +10,10 @@ const tokens = (count: number) => `${count.toLocaleString()} tokens`;
 
 export function modelCount(server: LocalServer) {
   const count = server.models.length;
-  return `${count} ${count === 1 ? "model" : "models"}`;
+  return `${count || "no"} ${count === 1 ? "model" : "models"}`;
 }
+
+export const hasModels = (server: LocalServer) => !!server.models.length;
 
 function contextNote(
   provider: string,
@@ -69,11 +72,13 @@ export function LocalServerFields({
   contextTokens: number;
   /** What the server at this address said about itself, once it has answered. */
   server?: LocalServer;
-  onAddress: (address: string) => Promise<unknown>;
+  /** Called with the server too when it answered. */
+  onAddress: (address: string, server?: LocalServer) => Promise<unknown>;
   onSave: SaveSettings;
   /** Called without a server when nothing usable answered. */
   onChecked: (address: string, server?: LocalServer) => void;
 }) {
+  const answered = useRef<LocalServer>(undefined);
   const models = server?.models ?? [];
   // A server with one model answers to any name.
   const chosen =
@@ -97,8 +102,10 @@ export function LocalServerFields({
         label="Server address"
         value={address}
         check={async (wanted) => {
+          answered.current = undefined;
           try {
             const found = await api.checkLocalModels(provider, wanted);
+            answered.current = found;
             onChecked(found.base_url, found);
             return {
               base_url: found.base_url,
@@ -111,7 +118,7 @@ export function LocalServerFields({
             throw error;
           }
         }}
-        onSave={onAddress}
+        onSave={(wanted) => onAddress(wanted, answered.current)}
       />
       <label>
         Reasoning

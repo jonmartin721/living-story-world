@@ -13,7 +13,7 @@ os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 os.environ["LIVING_STORYWORLD_ROOT"] = os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()
 
 from living_storyworld.api import chapters, worlds
-from living_storyworld.api.world_operations import active_world_operations
+from living_storyworld.api.world_operations import active_world_operations, release_world
 from living_storyworld.models import (
     Chapter,
     Character,
@@ -217,5 +217,6 @@ def stored_world(tmp_path, monkeypatch):
     world_dirs("harbor", create_new=True)
     save_world("harbor", cfg, state)
     yield cfg, state, root / "harbor"
-    active_world_operations.clear()
+    for slug, operation in list(active_world_operations.items()):
+        release_world(slug, operation)
     chapters.active_jobs.clear()

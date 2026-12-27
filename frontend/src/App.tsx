@@ -3,6 +3,7 @@ import { api } from "./api/client";
 import type {
   ChapterOptions,
   ChapterSummary,
+  DamagedWorld,
   FinishedChapter,
   SearchHit,
   SettingsResponse,
@@ -22,7 +23,7 @@ import { SearchDialog } from "./features/search/SearchDialog";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { ExportDialog } from "./features/worlds/ExportDialog";
 import { WorldEditor } from "./features/worlds/WorldEditor";
-import { useWriter } from "./features/writing/useWriter";
+import { type Failure, useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
 import { go, goBack, topOfPage, useRoute } from "./hooks/useRoute";
 import { useToastQueue } from "./hooks/useToastQueue";
@@ -54,6 +55,7 @@ export function App() {
   const number = route.page === "read" ? route.chapter : undefined;
   const { toasts, pushToast, dismissToast } = useToastQueue();
   const [worlds, setWorlds] = useState<WorldSummary[] | null>(null);
+  const [damaged, setDamaged] = useState<DamagedWorld[]>([]);
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const lastChange = useRef(0);
   const [loadError, setLoadError] = useState("");
@@ -86,7 +88,9 @@ export function App() {
 
   const loadWorlds = async () => {
     await placeSaved();
-    setWorlds(await api.listWorlds());
+    const all = await api.listWorlds();
+    setWorlds(all.filter((item): item is WorldSummary => "slug" in item));
+    setDamaged(all.filter((item): item is DamagedWorld => "problem" in item));
   };
   const load = () => {
     setLoadError("");
@@ -100,7 +104,6 @@ export function App() {
   }, [route.page]);
 
   const writer = useWriter({
-    options,
     waiting: !looked || !!tasks.length,
     onSaved: async (saved, chapter) => {
       if (saved === slug) await reload(chapter);
@@ -126,11 +129,11 @@ export function App() {
       if (failed === slug) await reload(number);
     },
   });
-  const { current, failure } = writer;
-  const outdated =
-    failure?.request?.kind === "next" &&
-    world?.config.slug === failure.slug &&
-    world.state.next_chapter !== failure.request.number;
+  const { current } = writer;
+  const isOutdated = ({ slug, request }: Failure) =>
+    request?.kind === "next" &&
+    world?.config.slug === slug &&
+    world.state.next_chapter !== request.number;
 
   // A chapter may be on its way from before this page was opened.
   useEffect(() => {
@@ -409,6 +412,7 @@ export function App() {
               writer.start({
                 kind: "next",
                 slug: created.slug,
+                options,
                 number: 1,
                 after: 0,
               });
@@ -420,6 +424,7 @@ export function App() {
       return worlds.length ? (
         <Library
           worlds={worlds}
+          damaged={damaged}
           writing={current?.slug}
           colors={colors}
           onSearch={() => setSearching(true)}
@@ -429,6 +434,7 @@ export function App() {
       ) : (
         <FirstRun
           settings={settings}
+          damaged={damaged}
           onSettings={(change) => void changeSettings(change).catch(fail)}
         />
       );
@@ -493,7 +499,7 @@ export function App() {
           writer={writer}
           titleOf={titleOf}
           shown={route.page === "read" ? { slug: slug!, number } : undefined}
-          outdated={outdated}
+          isOutdated={isOutdated}
           drawing={task?.label ? task : tasks.find(({ label }) => label)}
           onError={(message) => pushToast(message, { tone: "error" })}
         />
@@ -533,6 +539,7 @@ export function App() {
           onConfirm={async () => {
             try {
               await api.deleteWorld(deleting.slug);
+              writer.forget(deleting.slug);
               await loadWorlds();
             } catch (error) {
               fail(error);

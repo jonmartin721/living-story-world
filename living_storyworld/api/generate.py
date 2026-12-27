@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/generate", tags=["generate"])
 
 executor = ThreadPoolExecutor(max_workers=2)
+MATURITY_LEVELS = ["general", "teen", "mature", "explicit"]
 
 
 class WorldResponse(BaseModel):
@@ -21,12 +23,11 @@ class WorldResponse(BaseModel):
     theme: str
     style_pack: str
     preset: str
-    maturity_level: str
     memory: str
     is_sample: bool = False
 
 
-def _generate_random_world() -> dict:
+def _generate_random_world(maturity_level: str) -> dict:
     """Generate a complete random world configuration using configured text provider"""
     try:
         import random
@@ -49,15 +50,10 @@ def _generate_random_world() -> dict:
             "post-apocalyptic",
             "historical-intrigue",
         ]
-        maturity_levels = ["general", "teen", "mature", "explicit"]
 
-        # Randomly select preset, style, and maturity level
+        # Randomly select preset and style
         selected_preset = random.choice(presets)
         selected_style = random.choice(list(STYLE_PACKS))
-        # Weighted random for maturity - favor general/teen
-        selected_maturity = random.choices(
-            maturity_levels, weights=[50, 35, 12, 3], k=1  # Heavily favor general/teen
-        )[0]
 
         # Add entropy to the prompt to force variation
         random_seed = random.randint(1000, 9999)
@@ -73,7 +69,7 @@ Seed: {random_seed} | Timestamp: {timestamp}
 The user has requested a world with these characteristics:
 - Narrative preset: {selected_preset}
 - Visual style: {selected_style}
-- Maturity level: {selected_maturity}
+- Maturity level: {maturity_level}
 
 GENERATION STRATEGY - Follow this distribution:
 - 50% of concepts should be FAMILIAR and approachable (cozy fantasy villages, mystery academies, adventure guilds, space exploration, magical schools, merchant cities)
@@ -86,7 +82,7 @@ Most worlds should feel like something readers would recognize or enjoy reading.
 Return a JSON object with these fields:
 - title: A compelling title (2-5 words) that matches the {selected_preset} tone and is inviting and clear
 - theme: One sentence describing the world's core concept - be specific and vivid, matching the {selected_preset} style
-- memory: A short paragraph (2-4 sentences) of essential world lore/backstory with specific details that establish the setting, atmosphere, and key elements suitable for {selected_maturity} audiences
+- memory: A short paragraph (2-4 sentences) of essential world lore/backstory with specific details that establish the setting, atmosphere, and key elements suitable for {maturity_level} audiences
 
 Make everything cohesive with the selected preset and engaging. Most concepts should feel like something people would want to read.""",
             },
@@ -108,7 +104,6 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
             **world,
             "style_pack": selected_style,
             "preset": selected_preset,
-            "maturity_level": selected_maturity,
         }
 
     except Exception as e:
@@ -186,12 +181,17 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
                 "memory": "Every night, millions of dreamers contribute to the City's existence—a skyscraper from Tokyo, a cafe from Paris, a park from memories of childhood. The permanent residents are those who've learned to never fully wake, navigating the shifting architecture and investigating crimes that blur the line between dream and reality. But recently, nightmares have been taking physical form, and some dreamers aren't waking up at all.",
             },
         ]
-        return {**random.choice(fallbacks), "is_sample": True}
+        fitting = [
+            world
+            for world in fallbacks
+            if MATURITY_LEVELS.index(world.pop("maturity_level")) <= MATURITY_LEVELS.index(maturity_level)
+        ]
+        return {**random.choice(fitting), "is_sample": True}
 
 
 @router.get("/world", response_model=WorldResponse)
-async def generate_world():
-    """Generate a complete random world configuration using AI"""
+async def generate_world(maturity_level: Literal["general", "teen", "mature", "explicit"] = "general"):
+    """Generate a complete random world configuration using AI, for the audience the reader chose"""
     loop = asyncio.get_event_loop()
-    world_data = await loop.run_in_executor(executor, _generate_random_world)
+    world_data = await loop.run_in_executor(executor, _generate_random_world, maturity_level)
     return WorldResponse(**world_data)

@@ -24,7 +24,7 @@ from ..versions import use_version
 from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
 from .dependencies import get_validated_world_slug, load_world_async
-from .world_operations import active_world_operations, check_world_idle, world_operation
+from .world_operations import active_world_operations, release_world, reserve_world, world_operation
 
 router = APIRouter(prefix="/api/worlds/{slug}/chapters", tags=["chapters"])
 
@@ -32,7 +32,6 @@ executor = ThreadPoolExecutor(max_workers=4)
 active_jobs: Dict[str, ChapterProgress] = {}
 _JOB_TTL = 600
 _MAX_FINISHED_JOBS = 100
-active_slug_jobs = active_world_operations
 
 
 class ChapterOptions(BaseModel):
@@ -64,8 +63,22 @@ class VersionRequest(BaseModel):
     version: int = Field(..., ge=1)
 
 
-def _claim_job_slot(slug: str) -> None:
-    check_world_idle(slug)
+def _start_job(slug: str, request: ChapterOptions, chapter_num: Optional[int] = None) -> dict:
+    try:
+        slug = validate_slug(slug)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if not (WORLDS_DIR / slug).exists():
+        raise HTTPException(status_code=404, detail="World not found")
+
+    job_id = str(uuid.uuid4())
+    reserve_world(slug, job_id)
+    _prune_jobs()
+    queue = ChapterProgress(slug, job_id)
+    active_jobs[job_id] = queue
+    asyncio.create_task(_run_job_with_cleanup(slug, request, queue, job_id, chapter_num=chapter_num))
+    return {"job_id": job_id}
 
 
 async def _run_job_with_cleanup(
@@ -92,28 +105,12 @@ async def _run_job_with_cleanup(
                 await queue.put({"stage": "error", "error": "Generation stopped before completing."})
             _prune_jobs()
             asyncio.get_running_loop().call_later(_JOB_TTL + 1, _prune_jobs)
-        if active_slug_jobs.get(slug) == job_id:
-            active_slug_jobs.pop(slug, None)
+        release_world(slug, job_id)
 
 
 @router.post("")
 async def start_chapter_generation(slug: str, request: ChapterGenerateRequest):
-    try:
-        slug = validate_slug(slug)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    if not (WORLDS_DIR / slug).exists():
-        raise HTTPException(status_code=404, detail="World not found")
-
-    _claim_job_slot(slug)
-    job_id = str(uuid.uuid4())
-    _prune_jobs()
-    queue = ChapterProgress(slug, job_id)
-    active_jobs[job_id] = queue
-    active_slug_jobs[slug] = job_id
-    asyncio.create_task(_run_job_with_cleanup(slug, request, queue, job_id))
-    return {"job_id": job_id}
+    return _start_job(slug, request)
 
 
 def _prune_jobs() -> None:
@@ -143,7 +140,7 @@ async def current_chapter_job(slug: str):
         validate_slug(slug)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    job_id = active_slug_jobs.get(slug)
+    job_id = active_world_operations.get(slug)
     job = active_jobs.get(job_id) if job_id else None
     return job.snapshot() if job and job.finished_at is None else None
 
@@ -241,47 +238,19 @@ async def choose_version(
 async def reroll_chapter(
     slug: str, chapter_num: int, request: Optional[ChapterRewriteRequest] = None
 ):
-    try:
-        slug = validate_slug(slug)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    if not (WORLDS_DIR / slug).exists():
-        raise HTTPException(status_code=404, detail="World not found")
-
-    _claim_job_slot(slug)
-    job_id = str(uuid.uuid4())
-    _prune_jobs()
-    queue = ChapterProgress(slug, job_id)
-    active_jobs[job_id] = queue
-    active_slug_jobs[slug] = job_id
-    asyncio.create_task(
-        _run_job_with_cleanup(
-            slug,
-            request or ChapterRewriteRequest(),
-            queue,
-            job_id,
-            chapter_num=chapter_num,
-        )
-    )
-    return {"job_id": job_id}
+    return _start_job(slug, request or ChapterRewriteRequest(), chapter_num)
 
 
 @router.delete("/{chapter_num}")
-async def delete_chapter(slug: str, chapter_num: int):
+async def delete_chapter(
+    chapter_num: int, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+) -> dict:
+    slug, _ = world_info
     with world_operation(slug):
         return await _delete_chapter(slug, chapter_num)
 
 
-async def _delete_chapter(slug: str, chapter_num: int):
-    try:
-        slug = validate_slug(slug)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    if not (WORLDS_DIR / slug).exists():
-        raise HTTPException(status_code=404, detail="World not found")
-
+async def _delete_chapter(slug: str, chapter_num: int) -> dict:
     loop = asyncio.get_event_loop()
     cfg, state, dirs = await loop.run_in_executor(executor, load_world, slug)
 

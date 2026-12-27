@@ -57,6 +57,9 @@ export function PeoplePanel({
   const { here, others } = peopleAt(world, chapter);
   const places = Object.values(world.state.locations);
   const root = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // On a phone the panel covers the page.
+  useEffect(() => heading.current!.focus({ preventScroll: true }), []);
   useEffect(() => {
     const names = root.current!.querySelectorAll("h3, dt");
     [...names]
@@ -79,7 +82,9 @@ export function PeoplePanel({
   return (
     <aside ref={root} className="people" aria-label="People">
       <header>
-        <h2>People</h2>
+        <h2 ref={heading} tabIndex={-1}>
+          People
+        </h2>
         <IconButton icon={X} label="Close people" onClick={onClose} />
       </header>
       {cards(here)}

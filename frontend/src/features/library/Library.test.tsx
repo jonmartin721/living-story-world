@@ -6,7 +6,19 @@ import { Library } from "./Library";
 const show = (worlds: WorldSummary[], writing?: string) => {
   const actions = { onSearch: vi.fn(), onExport: vi.fn(), onDelete: vi.fn() };
   render(
-    <Library worlds={worlds} writing={writing} colors="pictures" {...actions} />,
+    <Library
+      worlds={worlds}
+      damaged={[
+        {
+          title: "Old",
+          folder: "/worlds/old",
+          problem: "Its world.json is damaged.",
+        },
+      ]}
+      writing={writing}
+      colors="pictures"
+      {...actions}
+    />,
   );
   return actions;
 };
@@ -21,6 +33,14 @@ it("says where the world read last goes on", () => {
   expect(screen.getByRole("link", { name: "Continue" })).toHaveAttribute(
     "href",
     "#/worlds/Harbor",
+  );
+});
+
+it("lists the worlds that can't be opened", () => {
+  show([summary("Harbor")]);
+  const list = screen.getByRole("region", { name: "Can't be opened" });
+  expect(within(list).getByRole("listitem")).toHaveTextContent(
+    "OldIts world.json is damaged./worlds/old",
   );
 });
 

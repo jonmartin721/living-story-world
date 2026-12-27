@@ -201,9 +201,11 @@ class WorldState:
         if isinstance(data, WorldState):
             return data
         payload = dict(data)
+        numbers = [Chapter.from_dict(chapter).number for chapter in payload.get("chapters", [])]
         return cls(
             tick=payload.get("tick", 0),
-            next_chapter=payload.get("next_chapter", 1),
+            # A counter that is behind would write over a chapter that is already there.
+            next_chapter=max([payload.get("next_chapter", 1), *(number + 1 for number in numbers)]),
             characters={
                 key: Character.from_dict(value)
                 for key, value in payload.get("characters", {}).items()
