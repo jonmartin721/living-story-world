@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from .api import chapters, characters, export, generate, images, narration, search, settings, worlds
+from .api import chapters, characters, export, generate, images, narration, sample, search, settings, worlds
 from .exceptions import describe_error
 from .providers.local import is_home_host
 from .world import DamagedWorldError
@@ -128,7 +128,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Living Storyworld",
     description="Web interface for Living Storyworld narrative generator",
-    version="3.0.1",
+    version="3.1.0",
     lifespan=lifespan,
 )
 
@@ -161,6 +161,7 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 # Include API routers
 app.include_router(worlds.router)
+app.include_router(sample.router)
 app.include_router(chapters.router)
 app.include_router(images.router)
 app.include_router(characters.router)

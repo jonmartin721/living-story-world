@@ -1,0 +1,16 @@
+{
+  "title": "The Lantern Orchard",
+  "slug": "the-lantern-orchard",
+  "theme": "An orchard keeper and a retired mapmaker follow a trail of lanterns that bloom only in the rain. The orchard is about to be sold, and nobody in the coastal village agrees on who planted it.",
+  "style_pack": "gouache",
+  "text_model": "",
+  "text_provider": "",
+  "image_model": "",
+  "image_provider": "",
+  "maturity_level": "general",
+  "preset": "cozy-adventure",
+  "enable_choices": true,
+  "memory": null,
+  "authors_note": null,
+  "world_instructions": null
+}

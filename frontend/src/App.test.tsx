@@ -12,7 +12,7 @@ import type { ChapterSummary, WorldDetail, WorldSummary } from "./api/types";
 import { go } from "./hooks/useRoute";
 import { FakeAudio } from "./testing/fakeAudio";
 import { FakeStream } from "./testing/fakeStream";
-import { chapter, detail, settings, summary } from "./testing/samples";
+import { chapter, colors, detail, settings, summary } from "./testing/samples";
 
 vi.mock("./api/client");
 
@@ -78,6 +78,95 @@ it("can try again when the app does not answer at first", async () => {
   expect(
     await screen.findByRole("heading", { name: "Harbor", level: 1 }),
   ).toBeInTheDocument();
+});
+
+describe("the library without worlds", () => {
+  beforeEach(() => {
+    details.Harbor = detail("Harbor");
+    worlds = [];
+    vi.mocked(api.getSample).mockResolvedValue({
+      picture: "/api/sample/picture",
+      colors: { ...colors, dark: ["#321", ...colors.dark.slice(1)] },
+    });
+  });
+
+  it("opens the sample at its first chapter", async () => {
+    vi.mocked(api.openSample).mockImplementation(async () => {
+      worlds = [summary("Harbor")];
+      return { slug: "Harbor" };
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Read a sample" }));
+    expect(document.documentElement.style.getPropertyValue("--ground")).toBe("#321");
+    click("button", "Read a sample");
+    expect(await screen.findByText("Text 1 of Harbor.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/worlds/Harbor/1");
+    expect(api.openSample).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't leave a page that was opened while the sample was copied", async () => {
+    let copied = (_: { slug: string }) => {};
+    vi.mocked(api.openSample).mockReturnValue(
+      new Promise((resolve) => (copied = resolve)),
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Read a sample" }));
+    click("link", "New world");
+    worlds = [summary("Harbor")];
+    await act(async () => copied({ slug: "Harbor" }));
+    expect(window.location.hash).toBe("#/new");
+    act(() => go({ page: "library" }));
+    expect(await screen.findByRole("heading", { name: "Harbor", level: 1 })).toBeInTheDocument();
+  });
+
+  it("finds the model server that is started after reading the sample", async () => {
+    vi.mocked(api.openSample).mockImplementation(async () => {
+      worlds = [summary("Harbor")];
+      return { slug: "Harbor" };
+    });
+    const { unmount } = render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Read a sample" }));
+    await screen.findByText("Text 1 of Harbor.");
+    unmount();
+    vi.mocked(api.getLocalServers).mockResolvedValue({
+      text: [
+        {
+          provider: "local",
+          name: "llama.cpp",
+          base_url: "http://127.0.0.1:8080/v1",
+          models: [{ id: "story-model", context_tokens: 32768, automatic_tokens: 32768, loaded: true }],
+        },
+      ],
+      comfyui: [],
+      speech: [],
+    });
+    render(<App />);
+    expect(
+      await screen.findByText("llama.cpp is running. It writes the next chapters."),
+    ).toBeInTheDocument();
+    expect(saved).toMatchObject({ text_provider: "local", default_text_model: "story-model" });
+  });
+
+  it("says why the sample could not be opened", async () => {
+    const problem = "The sample could not be copied to your worlds: Access is denied";
+    vi.mocked(api.openSample).mockRejectedValue(new Error(problem));
+    render(<App />);
+    const read = await screen.findByRole("button", { name: "Read a sample" });
+    read.focus();
+    fireEvent.click(read);
+    expect(await screen.findByText(problem)).toBeInTheDocument();
+    expect(read).toHaveFocus();
+    fireEvent.click(read);
+    await waitFor(() => expect(api.openSample).toHaveBeenCalledTimes(2));
+  });
+
+  it("still leads to a new world when the sample is missing", async () => {
+    vi.mocked(api.getSample).mockRejectedValue(new Error("Not found"));
+    render(<App />);
+    expect(await screen.findByRole("link", { name: "New world" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Read a sample" })).toBeNull();
+    expect(screen.queryByText("Not found")).toBeNull();
+  });
 });
 
 describe("opening a world", () => {

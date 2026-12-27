@@ -1,0 +1,591 @@
+{
+  "tick": 0,
+  "characters": {
+    "harold": {
+      "id": "harold",
+      "name": "Harold",
+      "epithet": null,
+      "traits": [],
+      "description": "The keeper of the Lantern Orchard who has worked there for twelve years.",
+      "looks": "a tall man in his sixties with grey hair, a lined face, and worn brown work trousers and a dark green jacket",
+      "portrait": "harold.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek with the mayor, William, Agnes, Winnie, Veronica and villagers; he has shown the mayor the lit blossoms and the dated stone.",
+      "last_seen": 4
+    },
+    "william": {
+      "id": "william",
+      "name": "William",
+      "epithet": null,
+      "traits": [],
+      "description": "A retired county mapmaker who lives in a cottage near the orchard and wants to prove the old border protects it.",
+      "looks": "a short, stocky man in his seventies with white hair, round spectacles, a tweed jacket, and brown trousers",
+      "portrait": "william.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek, soaked, having held back a low branch on the path.",
+      "last_seen": 4
+    },
+    "agnes": {
+      "id": "agnes",
+      "name": "Agnes",
+      "epithet": null,
+      "traits": [],
+      "description": "The village baker who had planned to make a lantern-blossom pie from the petals.",
+      "looks": "a sturdy woman in her fifties with dark hair pulled back, a floral dress, and a stained white apron",
+      "portrait": "agnes.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek, soaked, with an empty basket.",
+      "last_seen": 4
+    },
+    "mayors-clerk": {
+      "id": "mayors-clerk",
+      "name": "Mayor's clerk",
+      "epithet": null,
+      "traits": [],
+      "description": "The clerk who delivers news that the county buyer has arrived early at the gate.",
+      "looks": "a middle-aged man with short dark hair, a grey suit, and a dark overcoat",
+      "portrait": "mayors-clerk.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek with the mayor, holding a wet sheet of paper.",
+      "last_seen": 4
+    },
+    "winnie-marsh": {
+      "id": "winnie-marsh",
+      "name": "Winnie Marsh",
+      "epithet": null,
+      "traits": [],
+      "description": "A county ferry worker buying Lantern Orchard for a car park by the water.",
+      "looks": "a woman in her forties with her hair in a practical bun, a county jacket half-zipped over a checked shirt, and mud on one boot",
+      "portrait": "winnie-marsh.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek, having come down after the blossoms began to close.",
+      "last_seen": 4
+    },
+    "mayor": {
+      "id": "mayor",
+      "name": "Mayor",
+      "epithet": null,
+      "traits": [],
+      "description": "The local mayor who comes to see the lights and the stone and must decide about the orchard sale.",
+      "looks": "a man in his fifties with dark hair greying at the temples, a navy suit, and a dark overcoat",
+      "portrait": "mayor.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek, having seen the stone and the lights and asking what he is meant to tell the council.",
+      "last_seen": 4
+    },
+    "peter": {
+      "id": "peter",
+      "name": "Peter",
+      "epithet": null,
+      "traits": [],
+      "description": "A butcher from the village who comes to see the lights before they stop.",
+      "looks": "a man in his forties with short brown hair, a white butcher's apron over a dark coat",
+      "portrait": "peter.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "Returning up the unmarked orchard path with the crowd after seeing the stone.",
+      "last_seen": 4
+    },
+    "veronica": {
+      "id": "veronica",
+      "name": "Veronica",
+      "epithet": null,
+      "traits": [],
+      "description": "A neighbour across the road who photographs the stone and lights for the village notice board.",
+      "looks": "a woman in her fifties with dark hair tied up tight, a dark blue waterproof coat, and sensible shoes",
+      "portrait": "veronica.png",
+      "previous_portrait": null,
+      "visual_profile": {},
+      "status": "At the stone marker at the creek, having taken two photographs of the stone, date, and line.",
+      "last_seen": 4
+    }
+  },
+  "locations": {
+    "lantern-orchard-south-fence-and-pear-row": {
+      "id": "lantern-orchard-south-fence-and-pear-row",
+      "name": "Lantern Orchard south fence and pear row",
+      "description": "A wet orchard with green apples, muddy grass, and old pear trees where glowing blossoms first appear.",
+      "tags": []
+    },
+    "unmarked-orchard-path-to-the-creek": {
+      "id": "unmarked-orchard-path-to-the-creek",
+      "name": "Unmarked orchard path to the creek",
+      "description": "A sloping, muddy path between orchard rows that lights and darkens as rain falls on the blossoms.",
+      "tags": []
+    },
+    "stone-marker-at-the-creek": {
+      "id": "stone-marker-at-the-creek",
+      "name": "Stone marker at the creek",
+      "description": "A moss-covered standing stone at the bottom of the path under a low wet branch, carved with a date, a circle, and a line.",
+      "tags": []
+    },
+    "south-gate-and-yard": {
+      "id": "south-gate-and-yard",
+      "name": "South gate and yard",
+      "description": "The south gate of Lantern Orchard opening into a yard where a blue hatchback is parked.",
+      "tags": []
+    }
+  },
+  "items": {},
+  "next_chapter": 5,
+  "chapters": [
+    {
+      "number": 1,
+      "title": "The First Rain",
+      "filename": "chapter-0001.md",
+      "summary": "Harold, keeper of the Lantern Orchard for twelve years, was mending the south fence in rain when glowing lantern-blossoms appeared under the old pear row and led him along an unmarked path between rows. William, a retired county mapmaker worried that a new survey would put the orchard line through his cottage, joined him hoping the blossoms marked the true border, and Agnes, the village baker, arrived and picked some blossoms, causing them to brighten and spill from her basket before she fell in the mud. Together they followed the path to a moss-covered stone marker at the creek, dated 1803, carved with a circle and a line along the path, older than the village, cottage, and bakery. As the rain thinned and the blossoms faded, William sketched the stone to show the mayor, and the mayor's clerk arrived to say the county buyer was at the gate early and would sign at the office in ten minutes if no one came.",
+      "ai_summary": null,
+      "scene_prompt": null,
+      "image_prompt": "In heavy rain under dark clouds, Harold, William and Agnes walk toward us along a muddy path in an old orchard, where hundreds of round pale blossoms glow gold on the wet branches and light the puddles. Harold walks in front and reaches up to one of the glowing blossoms. William follows with a small notebook pressed to his chest, and Agnes looks around in wonder with an empty basket on her arm.",
+      "characters_in_scene": [
+        "Harold",
+        "William",
+        "Agnes",
+        "Mayor's clerk"
+      ],
+      "choices": [
+        {
+          "id": "choice-1",
+          "text": "Take William and Agnes with him to the gate",
+          "description": "They can witness the stone and blossoms together, but the buyer may be less likely to wait for a group."
+        },
+        {
+          "id": "choice-2",
+          "text": "Go alone to the gate with the sketch",
+          "description": "He can act quickly to delay signing, but William and Agnes will have no part in presenting the evidence."
+        },
+        {
+          "id": "choice-3",
+          "text": "Tell the clerk to wait while they return to the stone",
+          "description": "They can gather more proof before facing the buyer, but the ten-minute deadline may pass."
+        }
+      ],
+      "selected_choice_id": null,
+      "own_choice": "Harold goes to the gate alone. The buyer is Winnie Marsh, who stole pears here as a girl, and she wants the land for a car park for the ferry.",
+      "generated_at": "2026-12-26T16:41:44.650144Z",
+      "text_model_used": "Muse-Glimmer-1.5-30B",
+      "image_model_used": "FLUX.2 klein 4B",
+      "entity_context": {
+        "tick": 0,
+        "characters": {},
+        "locations": {},
+        "items": {}
+      },
+      "scene_filename": "scene-0001-sample.png",
+      "previous_scene": null,
+      "version": 1,
+      "other_versions": [],
+      "previous_image_model": null
+    },
+    {
+      "number": 2,
+      "title": "The Gate",
+      "filename": "chapter-0002.md",
+      "summary": "Harold left William sketching and Agnes kneeling at the stone marker and went alone to the south gate, where the mayor's clerk gave him an envelope for the sale of Lantern Orchard for county use. Winnie Marsh, a county ferry worker who grew up nearby and stole pears from the orchard as a child, was waiting in a blue hatchback in the yard and wanted to sign for flat ground by the water for a ferry car park. Harold asked for ten minutes to show her the creek path and the carved stone, and Winnie agreed only until the rain stopped, demanding proof the county could file rather than stories. The rain stopped, and Winnie pressed Harold to return the envelope or keep it.",
+      "ai_summary": null,
+      "scene_prompt": null,
+      "image_prompt": "In the yard by the gate of an old pear orchard, a blue hatchback is parked side-on with its back door open. Winnie Marsh sits in the back seat with her boots on the ground and a sandwich in her hand, looking up at Harold, who stands in front of her holding a damp brown envelope. The mayor's clerk waits by the gate behind them with a key. Pale flat daylight, wet leaves and still puddles.",
+      "characters_in_scene": [
+        "Harold",
+        "William",
+        "Agnes",
+        "Mayor's clerk",
+        "Winnie Marsh"
+      ],
+      "choices": [
+        {
+          "id": "choice-1",
+          "text": "Walk to the creek and fetch proof of the stone",
+          "description": "This could give Winnie evidence the county can file, but it risks losing time while she waits to sign."
+        },
+        {
+          "id": "choice-2",
+          "text": "Give the envelope back to Winnie now",
+          "description": "This could end the argument quickly but would let her sign without seeing the creek or the stone."
+        },
+        {
+          "id": "choice-3",
+          "text": "Keep the envelope and stall for more time",
+          "description": "This could delay the sale, but Winnie may pressure him or sign another way if he refuses to act."
+        }
+      ],
+      "selected_choice_id": "choice-1",
+      "own_choice": null,
+      "generated_at": "2026-12-26T16:49:32.013364Z",
+      "text_model_used": "Muse-Glimmer-1.5-30B",
+      "image_model_used": "FLUX.2 klein 4B",
+      "entity_context": {
+        "tick": 0,
+        "characters": {
+          "harold": {
+            "id": "harold",
+            "name": "Harold",
+            "epithet": null,
+            "traits": [],
+            "description": "The keeper of the Lantern Orchard who has worked there for twelve years.",
+            "looks": "a tall man in his sixties with grey hair, a lined face, and worn brown work trousers and a dark green jacket",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "At the stone marker at the bottom of the orchard path by the creek, with William and Agnes, holding William's sketch in view and deciding who to take to the gate before the buyer signs.",
+            "last_seen": 1
+          },
+          "william": {
+            "id": "william",
+            "name": "William",
+            "epithet": null,
+            "traits": [],
+            "description": "A retired county mapmaker who lives in a cottage near the orchard and wants to prove the old border protects it.",
+            "looks": "a short, stocky man in his seventies with white hair, round spectacles, a tweed jacket, and brown trousers",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "At the stone marker by the creek, sketching the carving in his notebook despite the rain, determined to show the mayor.",
+            "last_seen": 1
+          },
+          "agnes": {
+            "id": "agnes",
+            "name": "Agnes",
+            "epithet": null,
+            "traits": [],
+            "description": "The village baker who had planned to make a lantern-blossom pie from the petals.",
+            "looks": "a sturdy woman in her fifties with dark hair pulled back, a floral dress, and a stained white apron",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Kneeling in the mud by the stone marker with her empty basket, one glowing blossom having dimmed when it touched the carving.",
+            "last_seen": 1
+          },
+          "mayors-clerk": {
+            "id": "mayors-clerk",
+            "name": "Mayor's clerk",
+            "epithet": null,
+            "traits": [],
+            "description": "The clerk who delivers news that the county buyer has arrived early at the gate.",
+            "looks": "a middle-aged man with short dark hair, a grey suit, and a dark overcoat",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Behind the hedge on the wet path near the orchard, holding the gate key and a wet envelope, waiting for Harold and William.",
+            "last_seen": 1
+          }
+        },
+        "locations": {
+          "lantern-orchard-south-fence-and-pear-row": {
+            "id": "lantern-orchard-south-fence-and-pear-row",
+            "name": "Lantern Orchard south fence and pear row",
+            "description": "A wet orchard with green apples, muddy grass, and old pear trees where glowing blossoms first appear.",
+            "tags": []
+          },
+          "unmarked-orchard-path-to-the-creek": {
+            "id": "unmarked-orchard-path-to-the-creek",
+            "name": "Unmarked orchard path to the creek",
+            "description": "A sloping, muddy path between orchard rows that lights and darkens as rain falls on the blossoms.",
+            "tags": []
+          },
+          "stone-marker-at-the-creek": {
+            "id": "stone-marker-at-the-creek",
+            "name": "Stone marker at the creek",
+            "description": "A moss-covered standing stone at the bottom of the path under a low wet branch, carved with a date, a circle, and a line.",
+            "tags": []
+          }
+        },
+        "items": {}
+      },
+      "scene_filename": "scene-0002-sample.png",
+      "previous_scene": null,
+      "version": 1,
+      "other_versions": [],
+      "previous_image_model": null
+    },
+    {
+      "number": 3,
+      "title": "The Rubbing",
+      "filename": "chapter-0003.md",
+      "summary": "Harold went back to the stone marker at the creek to get proof for Winnie Marsh, who wanted something the county could file rather than stories. With William's sketch and date of 1803, and Agnes's help holding William's handkerchief, Harold made a rubbing of the stone showing the date, a circle, and a line into the trees, which they all saw dim the blossoms on contact. Harold took the rubbing and sketch to Winnie at the south gate; she accepted them as fileable proof, said she would not sign today, but would sign tomorrow morning unless the mayor has seen the stone and the lights for himself. Harold kept the envelope unsigned, promising to bring the mayor down, and the clerk then arrived saying the mayor is on his way and asking whether Harold or William told him first.",
+      "ai_summary": null,
+      "scene_prompt": null,
+      "image_prompt": "In an old pear orchard by a creek, a white handkerchief is spread flat over the top of a low mossy stone. Harold kneels on the left and holds the cloth down with both hands, Agnes kneels on the right and holds the other corners, and William bends over the middle and rubs the cloth with a pencil. All three look down at it closely. Pale daylight, wet grass and still puddles.",
+      "characters_in_scene": [
+        "Harold",
+        "William",
+        "Agnes",
+        "Mayor's clerk",
+        "Winnie Marsh"
+      ],
+      "choices": [
+        {
+          "id": "choice-1",
+          "text": "Tell the clerk Harold told the mayor first",
+          "description": "This could claim credit for Harold but risk William's resentment if William was the actual source."
+        },
+        {
+          "id": "choice-2",
+          "text": "Tell the clerk William told the mayor first",
+          "description": "This could protect William's claim but might anger the mayor or clerk if Harold is expected to have reported it."
+        },
+        {
+          "id": "choice-3",
+          "text": "Say neither told him and wait for the mayor",
+          "description": "This could avoid choosing a side but leave the question unanswered when the mayor arrives."
+        }
+      ],
+      "selected_choice_id": null,
+      "own_choice": "It rains again before anyone is ready, and the whole village comes to look.",
+      "generated_at": "2026-12-26T16:50:08.001456Z",
+      "text_model_used": "Muse-Glimmer-1.5-30B",
+      "image_model_used": "FLUX.2 klein 4B",
+      "entity_context": {
+        "tick": 0,
+        "characters": {
+          "harold": {
+            "id": "harold",
+            "name": "Harold",
+            "epithet": null,
+            "traits": [],
+            "description": "The keeper of the Lantern Orchard who has worked there for twelve years.",
+            "looks": "a tall man in his sixties with grey hair, a lined face, and worn brown work trousers and a dark green jacket",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "At the south gate and yard, holding the sale envelope and deciding whether to return it to Winnie Marsh or keep it while he goes to the creek.",
+            "last_seen": 2
+          },
+          "william": {
+            "id": "william",
+            "name": "William",
+            "epithet": null,
+            "traits": [],
+            "description": "A retired county mapmaker who lives in a cottage near the orchard and wants to prove the old border protects it.",
+            "looks": "a short, stocky man in his seventies with white hair, round spectacles, a tweed jacket, and brown trousers",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Left bent over his sketch at the stone marker at the creek, with rain running off his notebook.",
+            "last_seen": 2
+          },
+          "agnes": {
+            "id": "agnes",
+            "name": "Agnes",
+            "epithet": null,
+            "traits": [],
+            "description": "The village baker who had planned to make a lantern-blossom pie from the petals.",
+            "looks": "a sturdy woman in her fifties with dark hair pulled back, a floral dress, and a stained white apron",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Left on her knees at the stone marker at the creek, picking moss out of the carving.",
+            "last_seen": 2
+          },
+          "mayors-clerk": {
+            "id": "mayors-clerk",
+            "name": "Mayor's clerk",
+            "epithet": null,
+            "traits": [],
+            "description": "The clerk who delivers news that the county buyer has arrived early at the gate.",
+            "looks": "a middle-aged man with short dark hair, a grey suit, and a dark overcoat",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Standing just outside the south gate after giving the envelope to Harold.",
+            "last_seen": 2
+          },
+          "winnie-marsh": {
+            "id": "winnie-marsh",
+            "name": "Winnie Marsh",
+            "epithet": null,
+            "traits": [],
+            "description": "A county ferry worker buying Lantern Orchard for a car park by the water.",
+            "looks": "a woman in her forties with her hair in a practical bun, a county jacket half-zipped over a checked shirt, and mud on one boot",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "In the yard by her blue hatchback after the rain stopped, waiting for Harold to return the envelope or go to the creek for proof.",
+            "last_seen": 2
+          }
+        },
+        "locations": {
+          "lantern-orchard-south-fence-and-pear-row": {
+            "id": "lantern-orchard-south-fence-and-pear-row",
+            "name": "Lantern Orchard south fence and pear row",
+            "description": "A wet orchard with green apples, muddy grass, and old pear trees where glowing blossoms first appear.",
+            "tags": []
+          },
+          "unmarked-orchard-path-to-the-creek": {
+            "id": "unmarked-orchard-path-to-the-creek",
+            "name": "Unmarked orchard path to the creek",
+            "description": "A sloping, muddy path between orchard rows that lights and darkens as rain falls on the blossoms.",
+            "tags": []
+          },
+          "stone-marker-at-the-creek": {
+            "id": "stone-marker-at-the-creek",
+            "name": "Stone marker at the creek",
+            "description": "A moss-covered standing stone at the bottom of the path under a low wet branch, carved with a date, a circle, and a line.",
+            "tags": []
+          },
+          "south-gate-and-yard": {
+            "id": "south-gate-and-yard",
+            "name": "South gate and yard",
+            "description": "The south gate of Lantern Orchard opening into a yard where a blue hatchback is parked.",
+            "tags": []
+          }
+        },
+        "items": {}
+      },
+      "scene_filename": "scene-0003-sample.png",
+      "previous_scene": null,
+      "version": 1,
+      "other_versions": [],
+      "previous_image_model": null
+    },
+    {
+      "number": 4,
+      "title": "The Second Rain",
+      "filename": "chapter-0004.md",
+      "summary": "The mayor's clerk arrives at Lantern Orchard to say the mayor is coming about lights in the trees and a stone older than the village, and Harold denies calling him. Rain falls and blossoms along the pear row and fence line light up in a line, drawing villagers including Peter, Agnes, William, and Winnie to the orchard. Harold leads the mayor down the unmarked path to the creek, where the stone dated 1803 with a circle and a line is revealed, and Veronica photographs it before the blossoms close as the rain eases. The mayor acknowledges Harold brought witnesses and photographs, then asks what he is meant to tell the council.",
+      "ai_summary": null,
+      "scene_prompt": null,
+      "image_prompt": "In heavy rain under a dark evening sky, hundreds of round pale blossoms glow gold on the wet branches of an old orchard. In the middle stands an old mossy stone with a circle carved into it. Harold stands on the left with one hand on the stone. The Mayor stands on the right in his navy suit, looking down at the stone with wide open eyes. Behind the Mayor stands William with his notebook. Veronica kneels in the mud in front and photographs the stone. A crowd of villagers watches from the path in the background.",
+      "characters_in_scene": [
+        "Harold",
+        "William",
+        "Agnes",
+        "Mayor's clerk",
+        "Winnie Marsh",
+        "Mayor",
+        "Peter",
+        "Veronica"
+      ],
+      "choices": [
+        {
+          "id": "choice-1",
+          "text": "Ask for a week to have the stone examined",
+          "description": "An expert could confirm how old it is, but Winnie wants an answer by the morning."
+        },
+        {
+          "id": "choice-2",
+          "text": "Offer Winnie the yard for her car park",
+          "description": "The buses could turn there and the trees would stay, but Harold would give up part of the orchard."
+        },
+        {
+          "id": "choice-3",
+          "text": "Let the village answer him",
+          "description": "Half the street has just seen the lights, but nobody agrees on who planted the orchard."
+        }
+      ],
+      "selected_choice_id": null,
+      "own_choice": null,
+      "generated_at": "2026-12-26T16:50:46.526062Z",
+      "text_model_used": "Muse-Glimmer-1.5-30B",
+      "image_model_used": "FLUX.2 klein 4B",
+      "entity_context": {
+        "tick": 0,
+        "characters": {
+          "harold": {
+            "id": "harold",
+            "name": "Harold",
+            "epithet": null,
+            "traits": [],
+            "description": "The keeper of the Lantern Orchard who has worked there for twelve years.",
+            "looks": "a tall man in his sixties with grey hair, a lined face, and worn brown work trousers and a dark green jacket",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "At the south gate and yard, holding the unsigned envelope, having just given Winnie the rubbing and William's sketch.",
+            "last_seen": 3
+          },
+          "william": {
+            "id": "william",
+            "name": "William",
+            "epithet": null,
+            "traits": [],
+            "description": "A retired county mapmaker who lives in a cottage near the orchard and wants to prove the old border protects it.",
+            "looks": "a short, stocky man in his seventies with white hair, round spectacles, a tweed jacket, and brown trousers",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Still at the stone marker at the creek with Agnes, having given Harold the sketch from his notebook, told to stay and not move the stone.",
+            "last_seen": 3
+          },
+          "agnes": {
+            "id": "agnes",
+            "name": "Agnes",
+            "epithet": null,
+            "traits": [],
+            "description": "The village baker who had planned to make a lantern-blossom pie from the petals.",
+            "looks": "a sturdy woman in her fifties with dark hair pulled back, a floral dress, and a stained white apron",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Still at the stone marker at the creek beside William, having helped make the rubbing.",
+            "last_seen": 3
+          },
+          "mayors-clerk": {
+            "id": "mayors-clerk",
+            "name": "Mayor's clerk",
+            "epithet": null,
+            "traits": [],
+            "description": "The clerk who delivers news that the county buyer has arrived early at the gate.",
+            "looks": "a middle-aged man with short dark hair, a grey suit, and a dark overcoat",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "Hurrying from the lane into the south gate and yard, holding a wet sheet of paper over his head, asking who told the mayor first.",
+            "last_seen": 3
+          },
+          "winnie-marsh": {
+            "id": "winnie-marsh",
+            "name": "Winnie Marsh",
+            "epithet": null,
+            "traits": [],
+            "description": "A county ferry worker buying Lantern Orchard for a car park by the water.",
+            "looks": "a woman in her forties with her hair in a practical bun, a county jacket half-zipped over a checked shirt, and mud on one boot",
+            "portrait": null,
+            "previous_portrait": null,
+            "visual_profile": {},
+            "status": "At the south gate and yard, having put the rubbing and sketch in her coat pocket, refusing to sign today but threatening to sign tomorrow if the mayor does not see the stone.",
+            "last_seen": 3
+          }
+        },
+        "locations": {
+          "lantern-orchard-south-fence-and-pear-row": {
+            "id": "lantern-orchard-south-fence-and-pear-row",
+            "name": "Lantern Orchard south fence and pear row",
+            "description": "A wet orchard with green apples, muddy grass, and old pear trees where glowing blossoms first appear.",
+            "tags": []
+          },
+          "unmarked-orchard-path-to-the-creek": {
+            "id": "unmarked-orchard-path-to-the-creek",
+            "name": "Unmarked orchard path to the creek",
+            "description": "A sloping, muddy path between orchard rows that lights and darkens as rain falls on the blossoms.",
+            "tags": []
+          },
+          "stone-marker-at-the-creek": {
+            "id": "stone-marker-at-the-creek",
+            "name": "Stone marker at the creek",
+            "description": "A moss-covered standing stone at the bottom of the path under a low wet branch, carved with a date, a circle, and a line.",
+            "tags": []
+          },
+          "south-gate-and-yard": {
+            "id": "south-gate-and-yard",
+            "name": "South gate and yard",
+            "description": "The south gate of Lantern Orchard opening into a yard where a blue hatchback is parked.",
+            "tags": []
+          }
+        },
+        "items": {}
+      },
+      "scene_filename": "scene-0004-sample.png",
+      "previous_scene": null,
+      "version": 1,
+      "other_versions": [],
+      "previous_image_model": null
+    }
+  ]
+}

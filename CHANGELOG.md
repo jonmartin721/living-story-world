@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-27
+
+### Added
+- Read a sample story on the first start, before you have a model. Once you have one, you can go on with it
+- The app keeps looking for a model server until you have one. Before, it only looked while there were no worlds
+
 ## [3.0.1] - 2026-12-27
 
 ### Added
@@ -140,7 +146,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.0.1...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/jonmartin721/living-story-world/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jonmartin721/living-story-world/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jonmartin721/living-story-world/compare/v2.2.0...v3.0.0
 [2.2.0]: https://github.com/jonmartin721/living-story-world/compare/v2.1.0...v2.2.0

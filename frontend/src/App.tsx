@@ -5,6 +5,7 @@ import type {
   ChapterSummary,
   DamagedWorld,
   FinishedChapter,
+  Sample,
   SearchHit,
   SettingsResponse,
   SettingsUpdateRequest,
@@ -21,11 +22,12 @@ import { draftOf, Reader, type WorldActions } from "./features/reader/Reader";
 import { placeSaved } from "./features/reader/readingPlace";
 import { SearchDialog } from "./features/search/SearchDialog";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { useFirstServer } from "./features/settings/useFirstServer";
 import { ExportDialog } from "./features/worlds/ExportDialog";
 import { WorldEditor } from "./features/worlds/WorldEditor";
 import { type Failure, useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
-import { go, goBack, topOfPage, useRoute } from "./hooks/useRoute";
+import { go, goBack, routeAt, topOfPage, useRoute } from "./hooks/useRoute";
 import { useToastQueue } from "./hooks/useToastQueue";
 import { useWorld } from "./hooks/useWorld";
 import { applyColors } from "./shared/colors";
@@ -56,6 +58,7 @@ export function App() {
   const { toasts, pushToast, dismissToast } = useToastQueue();
   const [worlds, setWorlds] = useState<WorldSummary[] | null>(null);
   const [damaged, setDamaged] = useState<DamagedWorld[]>([]);
+  const [sample, setSample] = useState<Sample | null>(null);
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const lastChange = useRef(0);
   const [loadError, setLoadError] = useState("");
@@ -89,7 +92,9 @@ export function App() {
   const loadWorlds = async () => {
     await placeSaved();
     const all = await api.listWorlds();
-    setWorlds(all.filter((item): item is WorldSummary => "slug" in item));
+    const found = all.filter((item): item is WorldSummary => "slug" in item);
+    if (!found.length) setSample(await api.getSample().catch(() => null));
+    setWorlds(found);
     setDamaged(all.filter((item): item is DamagedWorld => "problem" in item));
   };
   const load = () => {
@@ -235,7 +240,8 @@ export function App() {
   const palette =
     world?.colors ??
     worlds?.find((item) => item.slug === slug)?.colors ??
-    worlds?.[0]?.colors;
+    worlds?.[0]?.colors ??
+    sample?.colors;
   const colors = settings?.reader_colors ?? "pictures";
   useEffect(() => {
     if (palette && settings) applyColors(palette, colors);
@@ -266,6 +272,19 @@ export function App() {
       if (turn === lastChange.current) setSettings(saved);
     }
   };
+
+  const firstServer = useFirstServer({
+    settings,
+    shown: route.page === "library" && !worlds?.length,
+    onChange: (change) => void changeSettings(change).catch(fail),
+    onFound: ({ name }) =>
+      pushToast(`${name} is running. It writes the next chapters.`, {
+        action: {
+          label: "Settings",
+          run: () => go({ page: "settings" }),
+        },
+      }),
+  });
 
   /** Resolves to whether it worked. */
   const perform = async (work: Task, run: () => Promise<unknown>) => {
@@ -434,8 +453,23 @@ export function App() {
       ) : (
         <FirstRun
           settings={settings}
+          sample={sample}
           damaged={damaged}
-          onSettings={(change) => void changeSettings(change).catch(fail)}
+          servers={firstServer.servers}
+          looking={firstServer.looking}
+          onRead={async () => {
+            try {
+              const opened = await api.openSample();
+              // Another page may have been opened while it was copied.
+              if (routeAt(window.location.hash).page === "library")
+                go({ page: "read", slug: opened.slug, chapter: 1 });
+              await loadWorlds();
+            } catch (error) {
+              fail(error);
+            }
+          }}
+          onUse={firstServer.use}
+          onLook={firstServer.look}
         />
       );
     if (!world) return null;

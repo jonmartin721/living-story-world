@@ -183,18 +183,43 @@ h1 {
 }
 
 .first-run {
-  display: grid;
-  justify-items: start;
-  gap: 32px;
-  width: min(560px, 100% - 40px);
-  margin: 0 auto;
-  padding: 14vh 0 60px;
+  padding-bottom: 60px;
 }
 
-.first-run section {
+/* Leaves room for the model below on the first screen. */
+.first-run .picture {
+  height: min(100vh - 290px, 54vw);
+}
+
+/* It always has the same title, on the darkest part of the picture. */
+@media (min-width: 761px) {
+  .first-run .picture {
+    mask:
+      linear-gradient(#000 52%, transparent 98%) intersect,
+      radial-gradient(
+        680px 330px at 250px 100%,
+        rgb(0 0 0 / 0.2) 45%,
+        #000 100%
+      );
+  }
+}
+
+.first-run .cta--quiet {
+  background: color-mix(in srgb, var(--raised) 88%, transparent);
+  color: var(--ink);
+}
+
+.first-run__model {
   display: grid;
   gap: 14px;
-  width: 100%;
+  width: min(560px, 100% - 96px);
+  margin: 14px 48px 0;
+}
+
+.first-run__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
 }
 
 .first-run h2 {
@@ -203,7 +228,7 @@ h1 {
 }
 
 .first-run .damaged {
-  padding: 0;
+  margin-top: 40px;
 }
 
 @media (max-width: 760px) {
@@ -223,6 +248,15 @@ h1 {
 
   .picture {
     height: 74vw;
+  }
+
+  .first-run .picture {
+    height: 68vw;
+  }
+
+  .first-run__model {
+    width: auto;
+    margin: 30px 20px 0;
   }
 
   .hero__text,

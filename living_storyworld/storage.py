@@ -37,7 +37,9 @@ def resolve_storage_root() -> Path:
 ROOT = resolve_storage_root()
 WORLDS_DIR = ROOT / "worlds"
 CURRENT_FILE = ROOT / ".lsw_current"
+# Folders that are not worlds, or not any more
 DELETED = ".deleted-"
+COPYING = ".copying-"
 
 
 def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
@@ -132,6 +134,10 @@ def delete_folder(folder: Path) -> None:
 def delete_leftovers() -> None:
     for folder in WORLDS_DIR.glob(f"{DELETED}*/"):
         delete_folder(folder)
+    for folder in WORLDS_DIR.glob(f"{COPYING}*/"):
+        # Another copy of the app may still be filling it.
+        with suppress(WorldBusyError, ValueError), WorldLock(folder.name.removeprefix(COPYING)):
+            delete_folder(folder)
 
 
 def write_json(path: Path, data: Any) -> None:

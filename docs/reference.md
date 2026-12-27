@@ -116,8 +116,9 @@ Some basic protections are in place:
 
 ## Known limits
 
-- Only one change per world runs at a time, and only within one running app. Don't run two copies, or the command line and the app, on the same world
+- Only one change per world runs at a time. A second copy of the app or the command line has to wait until it's done. Some network drives don't support this, so don't open worlds on them twice
 - Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
+- The sample was written by Muse Glimmer 1.5 30B and illustrated by FLUX.2 klein 4B. Its pictures are the best of several, and details in the text that didn't match were corrected by hand
 - Chapter length is a target. In testing, Muse Glimmer 1.5 30B wrote between 0.8 and 1.4 times the chosen length
 - ComfyUI and AI Horde pictures time out after five minutes
 - The narrator reads everyone in the same voice

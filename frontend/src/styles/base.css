@@ -204,6 +204,7 @@ mark {
 }
 
 .cta:disabled,
+.cta[aria-disabled="true"],
 .button:disabled,
 .icon-button:disabled,
 .text-button:disabled {

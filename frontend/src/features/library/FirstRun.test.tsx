@@ -5,7 +5,8 @@ import type {
   LocalServers,
   SettingsResponse,
 } from "../../api/types";
-import { settings } from "../../testing/samples";
+import { colors, settings } from "../../testing/samples";
+import { useFirstServer } from "../settings/useFirstServer";
 import { FirstRun } from "./FirstRun";
 
 vi.mock("../../api/client");
@@ -33,17 +34,43 @@ const running = (...text: LocalServer[]) =>
   vi
     .mocked(api.getLocalServers)
     .mockResolvedValue({ text, comfyui: [], speech: [] });
+function Start({
+  settings,
+  onSettings,
+}: {
+  settings: SettingsResponse;
+  onSettings: () => void;
+}) {
+  const { servers, looking, look, use } = useFirstServer({
+    settings,
+    shown: true,
+    onChange: onSettings,
+    onFound: vi.fn(),
+  });
+  return (
+    <FirstRun
+      settings={settings}
+      sample={{ picture: "/api/sample/picture", colors }}
+      damaged={[]}
+      servers={servers}
+      looking={looking}
+      onRead={vi.fn()}
+      onUse={use}
+      onLook={look}
+    />
+  );
+}
+const page = (
+  onSettings: () => void,
+  changes: Partial<SettingsResponse> = {},
+) => <Start settings={{ ...settings, ...changes }} onSettings={onSettings} />;
 const show = (changes: Partial<SettingsResponse> = {}) => {
   const onSettings = vi.fn();
-  render(
-    <FirstRun
-      settings={{ ...settings, ...changes }}
-      damaged={[]}
-      onSettings={onSettings}
-    />,
-  );
+  render(page(onSettings, changes));
   return onSettings;
 };
+
+beforeEach(() => localStorage.clear());
 
 it("takes the server that answers when the one in use doesn't", async () => {
   running({ ...llamaCpp, name: "Empty", models: [] }, llamaCpp);
@@ -108,16 +135,8 @@ it.each([
     new Promise((resolve) => (answer = resolve)),
   );
   const onSettings = vi.fn();
-  const { rerender } = render(
-    <FirstRun settings={settings} damaged={[]} onSettings={onSettings} />,
-  );
-  rerender(
-    <FirstRun
-      settings={{ ...settings, ...changes }}
-      damaged={[]}
-      onSettings={onSettings}
-    />,
-  );
+  const { rerender } = render(page(onSettings));
+  rerender(page(onSettings, changes));
   await act(async () => answer({ text: [llamaCpp], comfyui: [], speech: [] }));
   expect(screen.getByText("llama.cpp")).toBeInTheDocument();
   expect(onSettings).not.toHaveBeenCalled();
@@ -140,4 +159,18 @@ it("says that no model is running before a world is planned", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Look again" }));
   await screen.findByText("llama.cpp");
   expect(onSettings).toHaveBeenCalledTimes(1);
+});
+
+it("looks again when someone comes back from starting a server", async () => {
+  running();
+  const onSettings = show();
+  await screen.findByText(/No model server is running/);
+  running(llamaCpp);
+  fireEvent.focus(window);
+  await screen.findByText("llama.cpp");
+  expect(onSettings).toHaveBeenCalledTimes(1);
+  // It has one now.
+  vi.mocked(api.getLocalServers).mockClear();
+  fireEvent.focus(window);
+  expect(api.getLocalServers).not.toHaveBeenCalled();
 });
