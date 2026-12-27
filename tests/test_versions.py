@@ -72,6 +72,23 @@ class TestVersions:
             ]
 
     @pytest.mark.asyncio
+    async def test_someone_else_does_not_get_the_face_of_who_was_there_before(self, client, stored_world):
+        """Ids only have the letters a to z, so these two names lead to the same one."""
+        slug = stored_world[0].slug
+        mira, oleg = "\u041c\u0438\u0440\u0430", "\u041e\u043b\u0435\u0433"
+        await write(slug, "First try.", notes(mira))
+        cfg, state, dirs = load_world(slug)
+        (person,) = state.characters.values()
+        person.looks, person.portrait = "A red coat", "mira.png"
+        save_world(slug, cfg, state, dirs)
+        await write(slug, "Second try.", notes(oleg), rewrite=1)
+        (person,) = load_world(slug)[1].characters.values()
+        assert (person.name, person.looks, person.portrait) == (oleg, f"{oleg}'s looks", None)
+        assert client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1}).status_code == 200
+        (person,) = load_world(slug)[1].characters.values()
+        assert (person.name, person.looks, person.portrait) == (mira, "A red coat", "mira.png")
+
+    @pytest.mark.asyncio
     async def test_looks_stay_as_they_are_now(self, client, stored_world):
         slug = stored_world[0].slug
         await write(slug, "First try.", notes("Bryn"))
