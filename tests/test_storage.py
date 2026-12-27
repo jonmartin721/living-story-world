@@ -9,7 +9,7 @@ import pytest
 from living_storyworld.storage import (
     WorldBusyError,
     WorldLock,
-    free_slug,
+    new_world,
     read_json,
     read_text,
     resolve_storage_root,
@@ -163,9 +163,34 @@ class TestLibraryOfTheDownloadedApp:
 def test_new_worlds_get_a_free_folder_name(tmp_path, monkeypatch):
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
     for title, slug in (("\u6d77", "world"), ("\u661f", "world-2"), ("Lake", "lake"), ("Lake", "lake-2")):
-        assert free_slug(title) == slug
-        (tmp_path / slug).mkdir()
-    assert validate_slug(free_slug("a" * 200))
+        with new_world(title) as name:
+            assert name == slug
+            (tmp_path / slug).mkdir()
+    with new_world("a" * 200) as name:
+        assert validate_slug(name)
+
+
+def test_a_folder_name_is_never_used_again(tmp_path, monkeypatch):
+    """A page that still shows a deleted world would change the new one."""
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    with new_world("Lake") as name:
+        (tmp_path / name).mkdir()
+    (tmp_path / name).rmdir()
+    with new_world("Lake") as name:
+        assert name == "lake-2"
+    # A world that could not be made leaves its name to the next one.
+    with pytest.raises(OSError), new_world("Pier"):
+        raise OSError(28, "No space left on device")
+    with new_world("Pier") as name:
+        assert name == "pier"
+
+
+def test_two_programs_cannot_make_the_same_world(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    with new_world("Lake") as first, new_world("Lake") as second:
+        assert (first, second) == ("lake", "lake-2")
+        with pytest.raises(WorldBusyError), new_world("Lake", slug="lake"):
+            pass
 
 
 def test_only_one_program_at_a_time_can_change_a_world(tmp_path):

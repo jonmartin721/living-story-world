@@ -34,17 +34,22 @@ Models get things wrong when they take these notes, so you can correct them in *
 
 | Request | What it does |
 | --- | --- |
-| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person. A name that someone else has is refused |
+| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person. A name that someone else has, or had in earlier chapters, is refused |
 | `PUT /api/worlds/{slug}/locations/{id}` with `{"name":"...","description":"..."}` | Changes a place |
-| `POST /api/worlds/{slug}/characters/{id}/join` or `/locations/{id}/join` with `{"into":"..."}` | Makes two entries one. The second keeps its details and gets the ones it has none of |
+| `POST /api/worlds/{slug}/characters/{id}/join` or `/locations/{id}/join` with `{"into":"..."}` | Makes two entries one. The second keeps its details and gets the ones it has none of. `"changes":{...}` corrects the first one before that, in the same step |
 | `DELETE /api/worlds/{slug}/characters/{id}` or `/locations/{id}` | Removes a person with their portrait, or a place |
 | `PUT /api/worlds/{slug}/chapters/{number}/summary` with `{"summary":"..."}` | Replaces the summary of a chapter |
 
-All of them need the number and version of the latest chapter on the page, as in `?latest=3&version=1`. If there is a newer one, the app refuses the correction, because it could replace what that chapter brought.
+An old page must not undo what a newer one did, so two things are checked first:
+
+- **The latest chapter.** Every chapter and version has a file name of its own, and `?latest=<filename>` says which one the page shows last. If it isn't the latest one anymore, the app refuses with a 409. That goes for these requests and for writing, rewriting, deleting and choosing a version. Leave `latest` empty for a world without chapters
+- **The text itself.** A correction can include what the page has now, as in `"shown":{"description":"..."}`. If that field is different by then, nothing changes
+
+For the same reason, the folder name of a deleted world isn't given to a new one.
 
 What you've corrected is marked, so later chapters don't change it. Only a person's status moves on when they appear again. A new name isn't put into the chapters and notes that are already written. The app remembers the old one instead, so "Tomas" in a chapter still leads to Anton, and tells the model to write Anton from now on. Without that instruction, models go on with the name they find in the latest chapters.
 
-Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again.
+Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again. Someone you've corrected who isn't in the version you choose is set aside in `world.json`, for the next version they are in.
 
 ## Writing a chapter
 
@@ -78,10 +83,10 @@ Chapters are streamed with Server-Sent Events. If the connection drops, the page
 
 | Request | Response |
 | --- | --- |
-| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. With `"after":3`, it's refused unless chapter 3 is the last one |
-| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"..."}`; `stopped` means it was stopped before it was saved |
+| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. It stays with the services Settings has at that moment |
+| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"...","unsaved":"..."}`, with the text of a chapter that couldn't be saved; `stopped` means it was stopped before it was saved |
 | `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, `stopped`, or `error`) plus progress, chapter, and error fields |
-| `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Stops the job. Once the chapter is saved, this skips its illustration |
+| `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Discards the chapter, or ends it there with `{"keep":true}`. From the moment it's saved, that's refused. `{"picture":true}` skips its illustration |
 
 Listen with `addEventListener("progress", ...)` and `addEventListener("complete", ...)`, rather than `onmessage`, because the stream uses named events. The React [useEventStream hook](../frontend/src/hooks/useEventStream.ts) handles terminal events and status recovery.
 
@@ -165,8 +170,7 @@ worlds/<slug>/
     ├── scenes/          # Scene illustrations (PNG)
     ├── portraits/       # Character portraits (PNG)
     ├── narration/       # Recordings of chapters read aloud (MP3)
-    ├── small/           # Small copies of the pictures (JPEG)
-    └── index.json       # Media metadata registry
+    └── small/           # Small copies of the pictures (JPEG)
 ```
 
 ## Design decisions

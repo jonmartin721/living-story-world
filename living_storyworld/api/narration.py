@@ -36,7 +36,7 @@ def read_parts(
 ) -> list[Part]:
     try:
         return split_chapter((world[1] / "chapters" / filename).read_text("utf-8"))
-    except FileNotFoundError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=404, detail="Chapter not found") from exc
 
 

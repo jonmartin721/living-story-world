@@ -66,7 +66,6 @@ export function WorldEditor({
   }, []);
   const guard = useUnsavedChanges(
     !saving && JSON.stringify(value) !== baseline,
-    onClose,
   );
   const set = (change: Partial<WorldInput>) =>
     setValue((before) => ({ ...before, ...change }));
@@ -128,7 +127,7 @@ export function WorldEditor({
   return (
     <Page
       title={world ? "Edit world" : "New world"}
-      onBack={guard.close}
+      onBack={() => guard.leave(onClose)}
       actions={
         !world && (
           <>

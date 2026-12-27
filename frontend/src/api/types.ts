@@ -255,6 +255,8 @@ export type SearchHit = {
   slug: string;
   world: string;
   name: string;
+  /** Of a person or place. */
+  id?: string | null;
   /** For a person, the first one they are in. */
   chapter?: number | null;
   picture?: string | null;
@@ -266,6 +268,7 @@ export type JobProgress = {
     | "init"
     | "text"
     | "post-processing"
+    | "saving"
     | "image"
     | "complete"
     | "error";

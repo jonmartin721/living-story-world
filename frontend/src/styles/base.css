@@ -555,6 +555,17 @@ a.pill:hover,
   min-height: 80dvh;
 }
 
+/* Only when it takes long enough to notice */
+.loading {
+  animation: appear 0s 0.4s both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
 .note {
   color: var(--soft);
   font-weight: 400;

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Iterable, Iterator, Literal, Optional, Union
 
-from .memory import find_entry, same_name
+from .memory import find_entry, new_id, same_name
 from .models import Chapter, Character, Location, WorldState
 
 Kind = Literal["characters", "locations"]
@@ -17,8 +17,13 @@ Entries = dict[str, Entry]
 
 
 class NameTakenError(ValueError):
-    def __init__(self, name: str) -> None:
-        super().__init__(f"{name} already exists. Choose another name, or join the two.")
+    def __init__(self, other: Entry, name: str) -> None:
+        if same_name(other.name, name):
+            reason = f"{other.name} already exists. Choose another name, or join the two."
+        else:
+            # The old chapters would be about both.
+            reason = f"Earlier chapters call {other.name} {name}. Choose another name."
+        super().__init__(reason)
 
 
 def correct(state: WorldState, kind: Kind, key: str, changes: dict[str, Optional[str]]) -> None:
@@ -28,10 +33,10 @@ def correct(state: WorldState, kind: Kind, key: str, changes: dict[str, Optional
     changes = {field: value for field, value in changes.items() if value != getattr(entry, field)}
     if name := changes.get("name"):
         for other in entries.values():
-            if other is not entry and same_name(other.name, name):
-                raise NameTakenError(other.name)
+            if other is not entry and find_entry({"": other}, name):
+                raise NameTakenError(other, name)
         _spell_out_casts(state)
-        entry.other_names = [other for other in _used_names(state, kind, entry) if not same_name(other, name)]
+        entry.other_names = [other for other in _used_names(state, kind, entry) if other != name]
     for field, value in changes.items():
         setattr(entry, field, value)
     entry.corrected = _unique([*entry.corrected, *changes])
@@ -45,7 +50,10 @@ def join(state: WorldState, kind: Kind, key: str, into: str) -> None:
     _merge(kept, other)
     del entries[key]
     kept.joined = True
-    details = [field for field in ("name", "description", "looks") if getattr(kept, field, None)]
+    # What the reader has emptied stays empty too.
+    details = [
+        field for field in ("name", "description", "looks") if getattr(kept, field, None) or field in other.corrected
+    ]
     kept.corrected = _unique([*kept.corrected, *details])
 
 
@@ -53,17 +61,22 @@ def forget(state: WorldState, kind: Kind, key: str) -> None:
     """Remove a person or place, also from what is stored, or they would be back with an older version."""
     entries: Entries = getattr(state, kind)
     entry = entries[key]
-    for copy in _copies(state):
-        stored = copy.get(kind, {})
-        for stored_key in [k for k, item in stored.items() if _now(k, item["name"], entries) is entry]:
-            del stored[stored_key]
     if kind == "characters":
         _spell_out_casts(state)
-        names = [entry.name, *entry.other_names]
+    names = {entry.name, *entry.other_names}
+    for copy in _copies(state):
+        stored = copy.get(kind, {})
+        now = _match({stored_key: item["name"] for stored_key, item in stored.items()}, entries, kind == "characters")
+        for stored_key in [stored_key for stored_key, current in now.items() if current is entry]:
+            names.add(stored.pop(stored_key)["name"])
+    if kind == "characters":
         for chapter, _ in _casts(state):
             chapter.characters_in_scene = [
                 mention for mention in chapter.characters_in_scene if not any(same_name(mention, name) for name in names)
             ]
+    absent: Entries = getattr(state, f"absent_{kind}")
+    for absent_key in [absent_key for absent_key, other in absent.items() if any(find_entry({"": other}, name) for name in names)]:
+        del absent[absent_key]
     del entries[key]
 
 
@@ -71,20 +84,40 @@ def keep_corrections(earlier: WorldState, now: WorldState, chapter: int) -> None
     """Give the people and places of an earlier or rewritten state what has been corrected since.
 
     People also get the looks and portraits they have now. chapter is the number of the one that
-    is not the same in both, so a status from it is left alone.
+    is not the same in both, so a status from it is left alone. Who and what isn't in the earlier
+    state is set aside there, because another version may have them.
     """
     for kind in ("characters", "locations"):
-        _keep(getattr(earlier, kind), getattr(now, kind), chapter, partial=kind == "characters")
+        entries, absent_kind = getattr(earlier, kind), f"absent_{kind}"
+        kept: set[str] = set()
+        seen: Entries = {}
+        absent: Entries = {}
+        for latest in (getattr(now, kind), getattr(now, absent_kind)):
+            matched = _keep(entries, latest, chapter, kept, partial=kind == "characters")
+            for key, entry in latest.items():
+                if find_entry(seen, entry.name):
+                    # Set aside before the reader corrected them once more
+                    continue
+                key = new_id(seen, entry.name) if key in seen else key
+                seen[key] = entry
+                if id(entry) not in matched and (entry.corrected or entry.joined):
+                    absent[key] = entry
+        setattr(earlier, absent_kind, absent)
 
 
-def _keep(entries: Entries, latest: Entries, chapter: int, partial: bool) -> None:
-    now = {key: _now(key, entry.name, latest) for key, entry in entries.items()}
-    if partial:
-        found = [id(entry) for entry in now.values()]
-        for key, entry in entries.items():
-            similar = now[key] or _now(key, entry.name, latest, partial=True)
-            if similar and id(similar) not in found:
-                now[key] = similar
+def corrected_since(earlier: WorldState, now: WorldState) -> list[Entry]:
+    """The people and places with corrections that the earlier state doesn't have yet."""
+    return [
+        entry
+        for kind in ("characters", "locations")
+        for entry in getattr(now, kind).values()
+        if entry.corrected and not find_entry(getattr(earlier, kind), entry.name, partial=kind == "characters")
+    ]
+
+
+def _keep(entries: Entries, latest: Entries, chapter: int, kept: set[str], partial: bool) -> set[int]:
+    """Correct the entries that are not in kept yet, and return the ids of the objects they are now."""
+    now = _match({key: entry.name for key, entry in entries.items() if key not in kept}, latest, partial)
     corrected: dict[str, Entry] = {}
     for key in sorted(now, key=lambda key: latest.get(key) is not now[key]):
         entry = now[key]
@@ -99,6 +132,8 @@ def _keep(entries: Entries, latest: Entries, chapter: int, partial: bool) -> Non
     for key, entry in corrected.items():
         name_is_free = not any(same_name(entry.name, name) for name in others)
         _apply(entries[key], entry, chapter, name_is_free)
+    kept.update(corrected)
+    return {id(entry) for entry in corrected.values()}
 
 
 def _apply(entry: Entry, now: Entry, chapter: int, name_is_free: bool) -> None:
@@ -106,8 +141,8 @@ def _apply(entry: Entry, now: Entry, chapter: int, name_is_free: bool) -> None:
     if isinstance(entry, Character) and isinstance(now, Character):
         entry.looks = now.looks or entry.looks
         if now.portrait or now.joined:
-            entry.portrait, entry.previous_portrait = now.portrait, now.previous_portrait
-            entry.previous_looks = now.previous_looks
+            entry.portrait, entry.drawn_from = now.portrait, now.drawn_from
+            entry.previous_portrait, entry.previous_looks = now.previous_portrait, now.previous_looks
         if entry.last_seen != now.last_seen or (now.last_seen or 0) >= chapter:
             fields = [field for field in fields if field != "status"]
     if "name" in fields:
@@ -123,13 +158,25 @@ def _merge(kept: Entry, other: Entry) -> None:
     if not isinstance(kept, Character) or not isinstance(other, Character):
         return
     if not kept.looks and not kept.portrait:
-        kept.looks, kept.portrait = other.looks, other.portrait
+        kept.looks, kept.portrait, kept.drawn_from = other.looks, other.portrait, other.drawn_from
         kept.previous_looks, kept.previous_portrait = other.previous_looks, other.previous_portrait
     if other.status and ((other.last_seen or 0) > (kept.last_seen or 0) or not kept.status):
         kept.status = other.status
         kept.corrected = [field for field in kept.corrected if field != "status"]
         kept.corrected += [field for field in other.corrected if field == "status"]
     kept.last_seen = max(kept.last_seen or 0, other.last_seen or 0) or None
+
+
+def _match(stored: dict[str, str], latest: Entries, partial: bool) -> dict[str, Optional[Entry]]:
+    """Who or what each of the stored names is now. partial also accepts a missing surname or title."""
+    now = {key: _now(key, name, latest) for key, name in stored.items()}
+    if partial:
+        found = [id(entry) for entry in now.values()]
+        for key, name in stored.items():
+            similar = now[key] or _now(key, name, latest, partial=True)
+            if similar and id(similar) not in found:
+                now[key] = similar
+    return now
 
 
 def _now(key: str, name: str, latest: Entries, *, partial: bool = False) -> Optional[Entry]:

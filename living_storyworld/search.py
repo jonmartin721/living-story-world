@@ -23,6 +23,7 @@ class Hit:
     chapter: Optional[int] = None  # For a person, the first one they are in
     picture: Optional[str] = None
     passage: Optional[str] = None
+    id: Optional[str] = None  # Of a person or place
 
 
 def _comparable(text: str) -> str:
@@ -58,10 +59,10 @@ def search_world(slug: str, wanted: str) -> Iterator[Hit]:
     for person in state.characters.values():
         if wanted in _comparable(person.name):
             portrait = f"/worlds/{slug}/media/portraits/{person.portrait}" if person.portrait else None
-            yield Hit("person", slug, cfg.title, person.name, first_seen.get(person.id), portrait)
+            yield Hit("person", slug, cfg.title, person.name, first_seen.get(person.id), portrait, id=person.id)
     for place in state.locations.values():
         if wanted in _comparable(place.name):
-            yield Hit("place", slug, cfg.title, place.name)
+            yield Hit("place", slug, cfg.title, place.name, id=place.id)
     for chapter in state.chapters:
         try:
             text = " ".join(paragraphs(read_text(dirs["chapters"] / chapter.filename)))

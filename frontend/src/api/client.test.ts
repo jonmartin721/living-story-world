@@ -16,28 +16,51 @@ describe("api client", () => {
       ),
     );
     await expect(
-      api.startChapterGeneration("world", {
-        after: 0,
+      api.startChapterGeneration("world", "", {
         no_images: true,
         chapter_length: "short",
       }),
     ).rejects.toThrow("A chapter is already running.");
   });
 
-  it("says which chapter was the latest when something is corrected", async () => {
+  it("says what the page shows when something is corrected", async () => {
     const send = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => new Response(null, { status: 204 }));
     const world = detail("harbor");
-    world.chapters = [chapter(1), chapter(2, { version: 3 })];
-    await api.joinEntries(world, "characters", "mara/vell", "bryn");
+    world.chapters = [chapter(1, { summary: "Sun." }), chapter(2)];
+    world.state.characters["mara/vell"] = {
+      id: "mara/vell",
+      name: "Mara",
+      looks: "tall",
+    };
+    const changes = { looks: "short", status: "at sea" };
+    await api.correctEntry(world, "characters", "mara/vell", changes);
+    await api.joinEntries(world, "characters", "mara/vell", "bryn", {});
     await api.correctSummary(world, 1, "Rain.");
+    await api.deleteChapter(world, 2);
     world.chapters = [];
     await api.forgetEntry(world, "locations", "mill");
-    expect(send.mock.calls.map(([address]) => address)).toEqual([
-      "/api/worlds/harbor/characters/mara%2Fvell/join?latest=2&version=3",
-      "/api/worlds/harbor/chapters/1/summary?latest=2&version=3",
-      "/api/worlds/harbor/locations/mill?latest=0&version=1",
+    const sent = send.mock.calls.map(([address, init]) => [
+      address,
+      init?.body ? JSON.parse(init.body as string) : undefined,
+    ]);
+    const mara = "/api/worlds/harbor/characters/mara%2Fvell";
+    expect(sent).toEqual([
+      [
+        `${mara}?latest=chapter-0002.md`,
+        { ...changes, shown: { looks: "tall", status: null } },
+      ],
+      [
+        `${mara}/join?latest=chapter-0002.md`,
+        { into: "bryn", changes: { shown: {} } },
+      ],
+      [
+        "/api/worlds/harbor/chapters/1/summary?latest=chapter-0002.md",
+        { summary: "Rain.", shown: "Sun." },
+      ],
+      ["/api/worlds/harbor/chapters/2?latest=chapter-0002.md", undefined],
+      ["/api/worlds/harbor/locations/mill?latest=", undefined],
     ]);
   });
 

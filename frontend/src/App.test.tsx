@@ -284,7 +284,8 @@ describe("opening a world", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenCalledWith(
         "Harbor",
-        expect.objectContaining({ after: 0, choice_id: undefined }),
+        "",
+        expect.objectContaining({ choice_id: undefined }),
       ),
     );
   });
@@ -402,8 +403,7 @@ describe("writing", () => {
 
   it("starts with the picked choice and follows the new chapter", async () => {
     await start();
-    expect(api.startChapterGeneration).toHaveBeenCalledWith("Harbor", {
-      after: 2,
+    expect(api.startChapterGeneration).toHaveBeenCalledWith("Harbor", "chapter-0002.md", {
       no_images: false,
       chapter_length: "medium",
       choice_id: "run",
@@ -435,6 +435,7 @@ describe("writing", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenCalledWith(
         "Harbor",
+        expect.any(String),
         expect.objectContaining({
           own_choice: "The bell rings.",
           chapter_length: "short",
@@ -451,7 +452,55 @@ describe("writing", () => {
     expect(await screen.findByText("Text 3 of Harbor.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stay" })).toBeEnabled();
     click("button", "Skip picture");
-    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", false);
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", {
+      picture: true,
+    });
+  });
+
+  it("can't be stopped once the chapter is being saved", async () => {
+    await start();
+    write("# The Lantern\n\nBryn climbed.");
+    progress("text", "4 words");
+    click("button", "Stop");
+    expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
+    progress("saving", "Saving the chapter...");
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("asks before a chapter that waited goes to another service", async () => {
+    details.Forest.chapters = [chapter(1), chapter(2, { choices })];
+    await start();
+    act(() => go({ page: "read", slug: "Forest", chapter: 2 }));
+    await screen.findByText("Text 2 of Forest.");
+    click("button", "Stay");
+    saved = { ...saved, text_provider: "gemini", image_provider: "openai" };
+    store("Harbor", chapter(3));
+    await finish(chapter(3));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "It would now go to Google Gemini and OpenAI.",
+    );
+    expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);
+    click("button", "Write it");
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+        "Forest",
+        "chapter-0002.md",
+        expect.objectContaining({ choice_id: "stay" }),
+      ),
+    );
+    await waitFor(() => expect(FakeStream.all).toHaveLength(2));
+  });
+
+  it("keeps the text of a chapter that could not be saved until it is dismissed", async () => {
+    await start();
+    const failure = { error: "The disk is full.", unsaved: "# The Lantern" };
+    await act(async () => FakeStream.latest.emit("error", failure));
+    vi.mocked(api.startChapterGeneration).mockRejectedValue(new Error("No"));
+    click("button", "Try again");
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Copy the chapter" })).toBeEnabled();
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
   });
 
   it("puts a choice made during the picture in line", async () => {
@@ -465,6 +514,7 @@ describe("writing", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
         "Harbor",
+        expect.any(String),
         expect.objectContaining({ choice_id: "stay" }),
       ),
     );
@@ -489,6 +539,7 @@ describe("writing", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
         "Forest",
+        expect.any(String),
         expect.objectContaining({ choice_id: "stay", chapter_length: "long" }),
       ),
     );
@@ -515,6 +566,7 @@ describe("writing", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
         "Forest",
+        expect.any(String),
         expect.objectContaining({ choice_id: "stay" }),
       ),
     );
@@ -559,7 +611,7 @@ describe("writing", () => {
 
   it("keeps a waiting choice when the page is loaded again", async () => {
     const options = { no_images: true, chapter_length: "long" };
-    const request = { kind: "next", slug: "Harbor", number: 3, after: 2 };
+    const request = { kind: "next", slug: "Harbor", number: 3, latest: "chapter-0002.md" };
     sessionStorage.setItem(
       "storyworld.queue",
       JSON.stringify([{ ...request, options }]),
@@ -577,7 +629,8 @@ describe("writing", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenCalledWith(
         "Harbor",
-        expect.objectContaining({ after: 2, chapter_length: "long" }),
+        "chapter-0002.md",
+        expect.objectContaining({ chapter_length: "long" }),
       ),
     );
     expect(sessionStorage.getItem("storyworld.queue")).toBe("[]");
@@ -660,7 +713,9 @@ describe("writing", () => {
     await start();
     progress("text", "Planning");
     click("button", "Stop");
-    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", false);
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", {
+      keep: false,
+    });
     expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
     act(() => FakeStream.latest.emit("stopped", {}));
     expect(await screen.findByText("Text 2 of Harbor.")).toBeInTheDocument();
@@ -675,7 +730,9 @@ describe("writing", () => {
     click("button", "Stop");
     expect(api.stopChapterJob).not.toHaveBeenCalled();
     click("button", "Keep this much");
-    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", true);
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", {
+      keep: true,
+    });
   });
 
   it("keeps a finished text while its notes are taken", async () => {
@@ -687,7 +744,9 @@ describe("writing", () => {
     expect(api.stopChapterJob).not.toHaveBeenCalled();
     click("button", "Stop");
     click("button", "Discard");
-    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", false);
+    expect(api.stopChapterJob).toHaveBeenCalledWith("Harbor", "job", {
+      keep: false,
+    });
   });
 
   it("reports on every page and leads to the finished chapter", async () => {
@@ -722,6 +781,7 @@ describe("writing", () => {
     );
     expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
       "Harbor",
+      expect.any(String),
       expect.objectContaining({ choice_id: "run" }),
     );
     expect(screen.queryByRole("alert")).toBeNull();
@@ -794,7 +854,7 @@ describe("writing", () => {
     vi.mocked(window.scrollTo).mockClear();
     fireEvent.click(screen.getAllByRole("button", { name: "Rewrite" })[1]);
     await waitFor(() =>
-      expect(api.rerollChapter).toHaveBeenCalledWith("Harbor", 2, {
+      expect(api.rerollChapter).toHaveBeenCalledWith("Harbor", "chapter-0002.md", 2, {
         no_images: false,
         chapter_length: "medium",
         change: "More rain",
@@ -840,13 +900,14 @@ it("shows another version of a chapter", async () => {
     return details.Harbor.chapters[1];
   });
   await open("Harbor", 2);
+  const before = details.Harbor;
   vi.mocked(api.getChapterContent).mockResolvedValue({ content: "It was dry." });
   click("button", "Earlier version");
   expect(await screen.findByText("It was dry.")).toBeInTheDocument();
-  expect(api.chooseVersion).toHaveBeenCalledWith("Harbor", 2, 1);
+  expect(api.chooseVersion).toHaveBeenCalledWith(before, 2, 1);
   expect(screen.getByText("Version 1 of 2")).toBeInTheDocument();
   await act(async () => click("button", "Later version"));
-  expect(api.chooseVersion).toHaveBeenLastCalledWith("Harbor", 2, 2);
+  expect(api.chooseVersion).toHaveBeenLastCalledWith(details.Harbor, 2, 2);
 });
 
 it("goes back to the picture before", async () => {
@@ -1189,6 +1250,7 @@ describe("a new world", () => {
     await waitFor(() => expect(FakeStream.all).toHaveLength(1));
     expect(api.startChapterGeneration).toHaveBeenCalledWith(
       "Ferry",
+      "",
       expect.anything(),
     );
     act(() =>

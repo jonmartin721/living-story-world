@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -29,10 +29,15 @@ def load_reading(base_dir: Path) -> Optional[Reading]:
     """The saved place, or None if there is none or it makes no sense."""
     try:
         reading = Reading(**read_json(base_dir / "reading.json"))
-        datetime.fromisoformat(reading.at)
+        # Browsers read fewer kinds of dates than Python does.
+        reading = replace(reading, at=_iso(datetime.fromisoformat(reading.at)))
         return reading if 0 <= reading.place <= 1 and reading.chapter + reading.latest >= 0 else None
-    except (TypeError, ValueError):
+    except (OSError, OverflowError, TypeError, ValueError):
         return None
+
+
+def _iso(time: datetime) -> str:
+    return time.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def resume(base_dir: Path, state: WorldState) -> Optional[tuple[int, float]]:
@@ -49,9 +54,8 @@ def resume(base_dir: Path, state: WorldState) -> Optional[tuple[int, float]]:
 
 
 def save_reading(base_dir: Path, state: WorldState, chapter: int, place: float) -> None:
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     latest = state.chapters[-1].number if state.chapters else 0
-    write_json(base_dir / "reading.json", asdict(Reading(chapter, place, now, latest)))
+    write_json(base_dir / "reading.json", asdict(Reading(chapter, place, _iso(datetime.now()), latest)))
 
 
 def words_in(base_dir: Path, filename: str) -> int:

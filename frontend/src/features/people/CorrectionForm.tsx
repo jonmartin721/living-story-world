@@ -1,5 +1,6 @@
 import { Pencil, Trash2 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -10,24 +11,46 @@ import type { Correction } from "../../api/types";
 import { Confirmation } from "../../components/Dialog";
 import { IconButton } from "../../components/IconButton";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
+import { fold } from "../../shared/text";
+
+/** What every form of a card gets from useForms. */
+type FormProps = {
+  onDirty: (dirty: boolean) => void;
+  /** Asks first if there are changes. */
+  onClose: () => void;
+  onSaved: () => void;
+};
 
 /** Which form of a card is open. Its button gets the focus back when it closes. */
 export function useForms<Form extends string>() {
   const [open, setOpen] = useState<Form | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const { leave, confirmation } = useUnsavedChanges(dirty);
   const button = useRef<HTMLButtonElement>(null);
+  const show = (form: Form | null) => {
+    setDirty(false);
+    setOpen(form);
+  };
   useEffect(() => {
     if (!open) button.current?.focus({ preventScroll: true });
   }, [open]);
   return {
     open,
-    close: () => setOpen(null),
+    confirmation,
+    /** For the form that is open. */
+    props: {
+      onDirty: setDirty,
+      onClose: () => leave(() => show(null)),
+      onSaved: () => show(null),
+    } satisfies FormProps,
     /** For the button that opens a form. */
     opens: (form: Form) => ({
       "aria-expanded": open === form,
-      onClick: (event: MouseEvent<HTMLButtonElement>) => {
-        button.current = event.currentTarget;
-        setOpen(open === form ? null : form);
-      },
+      onClick: ({ currentTarget }: MouseEvent<HTMLButtonElement>) =>
+        leave(() => {
+          button.current = currentTarget;
+          show(open === form ? null : form);
+        }),
     }),
   };
 }
@@ -50,22 +73,40 @@ export function EditableHeading({
   );
 }
 
-/** Lets a form save once at a time, and asks before it is left with changes. */
-function useSaving(dirty: boolean, onClose: () => void) {
+/** Lets a form save once at a time, and says whether it has changes to lose. */
+function useSaving(
+  dirty: boolean,
+  { onDirty, onSaved }: Pick<FormProps, "onDirty" | "onSaved">,
+) {
   const [saving, setSaving] = useState(false);
-  const { confirmation } = useUnsavedChanges(dirty && !saving, onClose);
+  // Also while it saves, because that can fail.
+  useEffect(() => onDirty(dirty), [dirty]);
   return {
     saving,
-    confirmation,
     /** Closes the form if it worked. */
     save: async (run: () => Promise<boolean>) => {
       if (saving) return;
       setSaving(true);
       const saved = await run();
       setSaving(false);
-      if (saved) onClose();
+      if (saved) onSaved();
     },
   };
+}
+
+/** What a field has by now, if another page changed it while it was edited here. */
+function ChangedMeanwhile({
+  before = "",
+  now = "",
+  typed,
+}: Partial<Record<"before" | "now" | "typed", string | null>>) {
+  if (typed == null || (now ?? "") === (before ?? "") || typed === now)
+    return null;
+  return (
+    <p className="note" role="status">
+      {now ? `Changed somewhere else to: ${now}` : "Emptied somewhere else"}
+    </p>
+  );
 }
 
 /** The names of someone in what was written before their name was changed. */
@@ -88,7 +129,8 @@ export function TextForm({
   working = false,
   onSubmit,
   onClose,
-}: {
+  ...form
+}: FormProps & {
   label: ReactNode;
   saved: string;
   maxLength: number;
@@ -98,13 +140,11 @@ export function TextForm({
   working?: boolean;
   /** Resolves to whether it worked. */
   onSubmit: (text: string) => Promise<boolean>;
-  onClose: () => void;
 }) {
-  const [text, setText] = useState(saved);
-  const { saving, save, confirmation } = useSaving(
-    text !== saved && !working,
-    onClose,
-  );
+  const [before] = useState(saved);
+  const [typed, setTyped] = useState<string>();
+  const text = typed ?? saved;
+  const { saving, save } = useSaving(text !== saved && !working, form);
   return (
     <form
       onKeyDown={(event) => {
@@ -125,10 +165,12 @@ export function TextForm({
           rows={5}
           maxLength={maxLength}
           value={text}
+          readOnly={saving}
           disabled={working}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => setTyped(event.target.value)}
         />
       </label>
+      <ChangedMeanwhile before={before} now={saved} typed={typed} />
       <div className="person__actions">
         <button type="submit" className="button" disabled={busy && !saving}>
           {action}
@@ -142,22 +184,18 @@ export function TextForm({
           Cancel
         </button>
       </div>
-      {confirmation}
     </form>
   );
 }
 
 /** Names that the app takes for the same one: capitals, order and articles don't count. */
 function plain(name: string) {
-  const words = name
-    .normalize("NFC")
-    .toLowerCase()
-    .match(/[\p{L}\p{N}_]+/gu);
+  const words = fold(name.normalize("NFC")).match(/[\p{L}\p{N}_]+/gu);
   const shown = [...new Set(words)]
     .filter((word) => !["a", "an", "the"].includes(word))
     .sort()
     .join(" ");
-  return shown || name.trim().toLowerCase();
+  return shown || fold(name.trim());
 }
 
 type Field = keyof Correction;
@@ -174,23 +212,24 @@ export function CorrectionForm({
   onJoin,
   onForget,
   onClose,
-}: {
+  ...form
+}: FormProps & {
   what: "person" | "place";
   /** The fields besides the name. */
   labels: Partial<Record<Field, string>>;
   entry: { name: string } & Partial<Record<Field, string | null>>;
-  /** Everyone or every place else. */
-  others: { id: string; name: string }[];
+  /** Everyone or every place else. Someone who only appears later can't be joined yet. */
+  others: { id: string; name: string; later?: boolean }[];
   /** What else is deleted along with it. */
   loses?: string;
   busy: boolean;
   /** Gets what has changed. Resolves to whether it worked. */
   onSave: (changes: Correction) => Promise<boolean>;
-  /** Makes it one with another, which keeps its details. Resolves to whether it worked. */
-  onJoin: (into: string) => Promise<boolean>;
+  /** Makes it one with another, which keeps its details. Gets what else has changed. */
+  onJoin: (into: string, changes: Correction) => Promise<boolean>;
   onForget: () => void;
-  onClose: () => void;
 }) {
+  const [before] = useState(entry);
   const [typed, setTyped] = useState<Correction>({});
   const [asking, setAsking] = useState<"join" | "delete" | null>(null);
   const changes: Correction = Object.fromEntries(
@@ -199,13 +238,15 @@ export function CorrectionForm({
     ),
   );
   const changed = !!Object.keys(changes).length;
-  const { saving, save, confirmation } = useSaving(changed, onClose);
+  const { saving, save } = useSaving(changed, form);
   const name = (changes.name ?? entry.name).trim();
   const renamed = !!name && name !== entry.name;
   const taken =
     renamed && others.find((other) => plain(other.name) === plain(name));
+  const canJoin = taken && !taken.later;
   const field = (key: Field) => ({
     value: typed[key] ?? entry[key] ?? "",
+    readOnly: saving,
     onChange: (event: { target: { value: string } }) =>
       setTyped({ ...typed, [key]: event.target.value }),
   });
@@ -218,7 +259,9 @@ export function CorrectionForm({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (taken) setAsking("join");
+        if (taken) {
+          if (canJoin) setAsking("join");
+        }
         else if (changed) void save(() => onSave(changes));
         else onClose();
       }}
@@ -227,20 +270,38 @@ export function CorrectionForm({
         Name
         <input autoFocus required maxLength={200} {...field("name")} />
       </label>
+      <ChangedMeanwhile
+        before={before.name}
+        now={entry.name}
+        typed={typed.name}
+      />
       {(Object.keys(labels) as Field[]).map((key) => (
-        <label key={key}>
-          {labels[key]}
-          <textarea rows={2} maxLength={2000} {...field(key)} />
-        </label>
+        <Fragment key={key}>
+          <label>
+            {labels[key]}
+            <textarea rows={2} maxLength={2000} {...field(key)} />
+          </label>
+          <ChangedMeanwhile
+            before={before[key]}
+            now={entry[key]}
+            typed={typed[key]}
+          />
+        </Fragment>
       ))}
       <p className="note" role="status">
-        {taken
+        {canJoin
           ? `${taken.name} already exists. Join them into one ${what}?`
-          : renamed && "Everything written so far keeps the old name."}
+          : taken
+            ? "This name is taken. Choose another one."
+            : renamed && "Everything written so far keeps the old name."}
       </p>
       <div className="person__actions">
-        <button type="submit" className="button" disabled={busy && !saving}>
-          {taken ? "Join" : "Save"}
+        <button
+          type="submit"
+          className="button"
+          disabled={(busy && !saving) || (!!taken && !canJoin)}
+        >
+          {canJoin ? "Join" : "Save"}
         </button>
         <button
           type="button"
@@ -257,20 +318,15 @@ export function CorrectionForm({
           onClick={() => setAsking("delete")}
         />
       </div>
-      {confirmation}
       {asking === "join" && taken && (
         <Confirmation
           title={`Join ${entry.name} and ${taken.name}?`}
           action="Join"
           onClose={() => setAsking(null)}
-          onConfirm={() =>
-            void save(async () => {
-              const { name: _, ...details } = changes;
-              const ready =
-                !Object.keys(details).length || (await onSave(details));
-              return ready && (await onJoin(taken.id));
-            })
-          }
+          onConfirm={() => {
+            const { name: _, ...details } = changes;
+            void save(() => onJoin(taken.id, details));
+          }}
         >
           What {taken.name} has is kept, and what is missing comes from{" "}
           {entry.name}. This can't be undone.

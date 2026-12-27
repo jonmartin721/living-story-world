@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An API key that is set in the environment is no longer copied into the settings file or removed from use by **Delete all keys**. A new key that couldn't be saved is no longer used
 - Mistakes on the command line are explained in a sentence instead of a Python traceback, and `use` no longer accepts a world with the wrong capitals
 - A picture that is drawn again on the command line can be undone in the app. Asking for one for a chapter that doesn't exist no longer draws anything
+- A page that was left open can no longer change or delete a newer chapter, or a new world with the name of a deleted one
+- When a chapter can't be saved, its text really can be copied now, and it stays there when you try again. The command line shows it
+- A chapter is written by the services you had when you asked for it. If one would now go to another service because Settings changed while it waited, the app asks first
+- A chapter can no longer be saved after you chose to discard it. Once it's being saved, there's no **Stop** button
+- Two copies of the app that make a world with the same name at the same moment no longer damage each other's
+- Folders you made yourself in `worlds`, such as `.deleted-backup`, are no longer cleaned up with the app's own leftovers
+- Pictures that were replaced twice are deleted, where they used to stay on disk for good
+- If the file of a chapter is missing, the reader says where it should be
+- People are found in the description of a picture when their name is in capitals or in a language without spaces, so they are drawn with their own looks
+- One very long description no longer keeps everyone else out of what the model is told
 
 ### Removed
 - The `tick` command, which only added to a number that nothing used

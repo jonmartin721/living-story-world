@@ -60,7 +60,7 @@ export function PeoplePanel({
   chapter: ChapterSummary | null;
   /** Earlier chapters don't say what becomes of someone. */
   latest: boolean;
-  /** The person or place to show first. */
+  /** The person or place to show first, as in "locations/mill". */
   wanted?: string;
   busy: boolean;
   /** Whose portrait is being drawn. */
@@ -73,7 +73,12 @@ export function PeoplePanel({
     id: string,
     changes: Correction,
   ) => Promise<boolean>;
-  onJoin: (kind: EntryKind, id: string, into: string) => Promise<boolean>;
+  onJoin: (
+    kind: EntryKind,
+    id: string,
+    into: string,
+    changes: Correction,
+  ) => Promise<boolean>;
   onForget: (kind: EntryKind, id: string) => Promise<boolean>;
   onSummary: (chapter: number, summary: string) => Promise<boolean>;
   onPrevious: (id: string) => void;
@@ -81,7 +86,11 @@ export function PeoplePanel({
   onClose: () => void;
 }) {
   const { here, others } = peopleAt(world, chapter);
-  const everyone = Object.values(world.state.characters);
+  const everyone = Object.values(world.state.characters).map((person) => ({
+    id: person.id,
+    name: person.name,
+    later: !here.includes(person) && !others.includes(person),
+  }));
   const places = Object.values(world.state.locations);
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -89,16 +98,16 @@ export function PeoplePanel({
   // On a phone the panel covers the page.
   useEffect(focusHeading, []);
   useEffect(() => {
-    const names = root.current!.querySelectorAll("h3");
-    [...names]
-      .find((name) => name.textContent === wanted)
-      ?.scrollIntoView?.({ block: "center" });
+    const cards = root.current!.querySelectorAll<HTMLElement>("[data-entry]");
+    [...cards]
+      .find((card) => card.dataset.entry === wanted)
+      ?.scrollIntoView?.({ block: "start" });
   }, [wanted]);
   /** For the card of a person or place, which is gone once it's joined or deleted. */
   const corrections = (kind: EntryKind, id: string) => ({
     onSave: (changes: Correction) => onCorrect(kind, id, changes),
-    onJoin: async (into: string) => {
-      const joined = await onJoin(kind, id, into);
+    onJoin: async (into: string, changes: Correction) => {
+      const joined = await onJoin(kind, id, into, changes);
       if (joined) focusHeading();
       return joined;
     },
@@ -110,7 +119,7 @@ export function PeoplePanel({
     <PersonCard
       key={item.id}
       person={item}
-      others={everyone.filter((other) => other !== item)}
+      others={everyone.filter(({ id }) => id !== item.id)}
       slug={world.config.slug}
       status={latest}
       busy={busy}
@@ -175,12 +184,12 @@ function PlaceCard({
   others: Place[];
   busy: boolean;
   onSave: (changes: Correction) => Promise<boolean>;
-  onJoin: (into: string) => Promise<boolean>;
+  onJoin: (into: string, changes: Correction) => Promise<boolean>;
   onForget: () => void;
 }) {
   const form = useForms<"details">();
   return (
-    <article className="person">
+    <article className="person" data-entry={`locations/${place.id}`}>
       <div>
         <EditableHeading
           label={`Edit ${place.name}`}
@@ -206,9 +215,10 @@ function PlaceCard({
           onSave={onSave}
           onJoin={onJoin}
           onForget={onForget}
-          onClose={form.close}
+          {...form.props}
         />
       )}
+      {form.confirmation}
     </article>
   );
 }
@@ -244,9 +254,10 @@ function Summary({
           action="Save"
           busy={busy}
           onSubmit={onSave}
-          onClose={form.close}
+          {...form.props}
         />
       )}
+      {form.confirmation}
     </section>
   );
 }

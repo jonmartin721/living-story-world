@@ -9,21 +9,23 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
 from ..corrections import keep_corrections
 from ..generator import find_chapter_scene_path, serialize_chapter_response
-from ..image import delete_unused_portraits
+from ..image import delete_unused_pictures
 from ..models import Chapter, WorldState
 from ..narration import delete_unused_narration
 from ..pictures import delete_small_copies
-from ..storage import WORLDS_DIR, delete_file, validate_slug
+from ..settings import UserSettings, load_user_settings
+from ..storage import WORLDS_DIR, delete_file, read_text, validate_slug
 from ..versions import use_version
-from ..world import load_world, save_world
+from ..world import StoryChangedError, check_latest, load_world, save_world
 from .chapter_progress import ChapterProgress
-from .dependencies import get_validated_world_slug, load_world_async
+from .dependencies import Latest, get_validated_world_slug, load_world_async
 from .world_operations import active_world_operations, release_world, reserve_world, world_operation
 
 router = APIRouter(prefix="/api/worlds/{slug}/chapters", tags=["chapters"])
@@ -44,9 +46,6 @@ class ChapterOptions(BaseModel):
 
 
 class ChapterGenerateRequest(ChapterOptions):
-    after: Optional[int] = Field(
-        default=None, ge=0, description="The chapter it follows, 0 for none. Anything but the latest one is refused"
-    )
     choice_id: Optional[str] = Field(default=None, description="ID of the choice made at the end of the previous chapter")
     own_choice: Optional[str] = Field(default=None, max_length=2000, description="What happens next, instead of a choice")
 
@@ -56,14 +55,17 @@ class ChapterRewriteRequest(ChapterOptions):
 
 
 class StopRequest(BaseModel):
-    keep: bool = Field(False, description="Make what is written so far the chapter")
+    keep: bool = Field(default=False, description="Make what is written so far the chapter")
+    picture: bool = Field(default=False, description="Only skip the picture of a chapter that is saved")
 
 
 class VersionRequest(BaseModel):
     version: int = Field(..., ge=1)
 
 
-def _start_job(slug: str, request: ChapterOptions, chapter_num: Optional[int] = None) -> dict:
+async def _start_job(
+    slug: str, request: ChapterOptions, latest: Optional[str], chapter_num: Optional[int] = None
+) -> dict:
     try:
         slug = validate_slug(slug)
     except ValueError as exc:
@@ -72,12 +74,16 @@ def _start_job(slug: str, request: ChapterOptions, chapter_num: Optional[int] = 
     if not (WORLDS_DIR / slug).exists():
         raise HTTPException(status_code=404, detail="World not found")
 
+    # The services are those of this moment, even if Settings change before the job gets going.
+    settings = await run_in_threadpool(load_user_settings)
     job_id = str(uuid.uuid4())
     reserve_world(slug, job_id)
     _prune_jobs()
     queue = ChapterProgress(slug, job_id)
     active_jobs[job_id] = queue
-    asyncio.create_task(_run_job_with_cleanup(slug, request, queue, job_id, chapter_num=chapter_num))
+    asyncio.create_task(
+        _run_job_with_cleanup(slug, request, queue, job_id, settings=settings, latest=latest, chapter_num=chapter_num)
+    )
     return {"job_id": job_id}
 
 
@@ -87,6 +93,8 @@ async def _run_job_with_cleanup(
     queue: ProgressSink,
     job_id: str,
     *,
+    settings: UserSettings,
+    latest: Optional[str] = None,
     chapter_num: Optional[int] = None,
 ) -> None:
     try:
@@ -96,6 +104,8 @@ async def _run_job_with_cleanup(
             queue,
             job_id,
             executor,
+            settings=settings,
+            latest=latest,
             chapter_num=chapter_num,
             stop=queue.stop if isinstance(queue, ChapterProgress) else None,
         )
@@ -109,8 +119,8 @@ async def _run_job_with_cleanup(
 
 
 @router.post("")
-async def start_chapter_generation(slug: str, request: ChapterGenerateRequest):
-    return _start_job(slug, request)
+async def start_chapter_generation(slug: str, request: ChapterGenerateRequest, latest: Latest = None):
+    return await _start_job(slug, request, latest)
 
 
 def _prune_jobs() -> None:
@@ -154,7 +164,12 @@ async def chapter_job_status(slug: str, job_id: str):
 async def stop_chapter_job(slug: str, job_id: str, request: Optional[StopRequest] = None):
     """End the writing, or skip the illustration once the chapter is saved."""
     stop = _get_job(slug, job_id).stop
-    stop.keep = bool(request and request.keep)
+    request = request or StopRequest()
+    if stop.saving and not request.picture:
+        if request.keep:
+            return {"message": "The chapter is finished"}
+        raise HTTPException(status_code=409, detail="The chapter is already saved. You can delete it instead.")
+    stop.keep = request.keep
     stop.set()
     return {"message": "Stopping"}
 
@@ -170,7 +185,8 @@ async def stream_chapter_progress(slug: str, job_id: str):
             elif update["stage"] == "complete":
                 yield f"event: complete\ndata: {json.dumps(update['chapter'])}\n\n"
             elif update["stage"] == "error":
-                yield f"event: error\ndata: {json.dumps({'error': update['error']})}\n\n"
+                failure = {"error": update["error"], "unsaved": update.get("unsaved")}
+                yield f"event: error\ndata: {json.dumps(failure)}\n\n"
             elif update["stage"] == "stopped":
                 yield "event: stopped\ndata: {}\n\n"
             elif update["stage"] == "draft":
@@ -205,21 +221,26 @@ async def get_chapter_content(slug: str, chapter_num: int):
         raise HTTPException(status_code=404, detail="Chapter not found")
 
     chapter_path = dirs["base"] / "chapters" / chapter_file
-    if not chapter_path.exists():
-        raise HTTPException(status_code=404, detail="Chapter file not found")
-
-    content = await loop.run_in_executor(executor, chapter_path.read_text, "utf-8")
-    return {"content": content}
+    try:
+        return {"content": await loop.run_in_executor(executor, read_text, chapter_path)}
+    except (OSError, UnicodeDecodeError) as exc:
+        problem = "is missing" if isinstance(exc, FileNotFoundError) else "can't be read"
+        detail = f"The file of this chapter {problem}. If you have a backup, put it back: {chapter_path}"
+        raise HTTPException(status_code=404, detail=detail) from exc
 
 
 @router.put("/{chapter_num}/version")
 async def choose_version(
-    chapter_num: int, request: VersionRequest, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+    chapter_num: int,
+    request: VersionRequest,
+    world_info: tuple[str, Path] = Depends(get_validated_world_slug),
+    latest: Latest = None,
 ) -> dict:
     """Go back to another version of the latest chapter."""
     slug, _ = world_info
     with world_operation(slug):
         cfg, state, dirs = await load_world_async(slug)
+        _refuse_old_page(state, latest)
         if not state.chapters or state.chapters[-1].number != chapter_num:
             raise HTTPException(
                 status_code=409, detail="Only the latest chapter's version can be changed. Later chapters depend on it."
@@ -231,28 +252,29 @@ async def choose_version(
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             await asyncio.get_running_loop().run_in_executor(executor, save_world, slug, cfg, state, dirs)
         chapter = state.chapters[-1]
-        return serialize_chapter_response(slug, chapter, scene=find_chapter_scene_path(dirs["base"], slug, chapter))
+        return serialize_chapter_response(slug, chapter, state, scene=find_chapter_scene_path(dirs["base"], slug, chapter))
 
 
 @router.put("/{chapter_num}/reroll")
 async def reroll_chapter(
-    slug: str, chapter_num: int, request: Optional[ChapterRewriteRequest] = None
+    slug: str, chapter_num: int, request: Optional[ChapterRewriteRequest] = None, latest: Latest = None
 ):
-    return _start_job(slug, request or ChapterRewriteRequest(), chapter_num)
+    return await _start_job(slug, request or ChapterRewriteRequest(), latest, chapter_num)
 
 
 @router.delete("/{chapter_num}")
 async def delete_chapter(
-    chapter_num: int, world_info: tuple[str, Path] = Depends(get_validated_world_slug)
+    chapter_num: int, world_info: tuple[str, Path] = Depends(get_validated_world_slug), latest: Latest = None
 ) -> dict:
     slug, _ = world_info
     with world_operation(slug):
-        return await _delete_chapter(slug, chapter_num)
+        return await _delete_chapter(slug, chapter_num, latest)
 
 
-async def _delete_chapter(slug: str, chapter_num: int) -> dict:
+async def _delete_chapter(slug: str, chapter_num: int, latest: Optional[str]) -> dict:
     loop = asyncio.get_event_loop()
     cfg, state, dirs = await loop.run_in_executor(executor, load_world, slug)
+    _refuse_old_page(state, latest)
 
     chapter_index = None
     chapter = None
@@ -272,6 +294,9 @@ async def _delete_chapter(slug: str, chapter_num: int) -> dict:
 
     state.chapters.pop(chapter_index)
     state.next_chapter = chapter_num
+    if state.chapters:
+        # What was chosen led to the chapter that is gone.
+        state.chapters[-1].selected_choice_id = state.chapters[-1].own_choice = None
     if chapter.entity_context is not None:
         restored = WorldState.from_dict(chapter.entity_context)
         keep_corrections(restored, state, chapter_num)
@@ -280,16 +305,28 @@ async def _delete_chapter(slug: str, chapter_num: int) -> dict:
         state.items = restored.items
     await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
     await loop.run_in_executor(
-        executor, _delete_chapter_assets, dirs["base"], chapter
+        executor, _delete_chapter_assets, dirs["base"], chapter, state
     )
-    await loop.run_in_executor(executor, delete_unused_portraits, dirs["base"], state)
+    await loop.run_in_executor(executor, delete_unused_pictures, dirs["base"], state)
     await loop.run_in_executor(executor, delete_unused_narration, dirs["base"], state)
     return {"success": True, "message": f"Chapter {chapter_num} deleted"}
 
 
-def _delete_chapter_assets(base_dir: Path, chapter: Chapter) -> None:
-    for version in (chapter, *(other.chapter for other in chapter.other_versions)):
-        delete_file(base_dir / "chapters" / version.filename)
+def _refuse_old_page(state: WorldState, latest: Optional[str]) -> None:
+    try:
+        check_latest(state, latest)
+    except StoryChangedError as exc:
+        raise HTTPException(status_code=409, detail=exc.explain()) from exc
+
+
+def _files(*chapters: Chapter) -> set[str]:
+    return {name for chapter in chapters for name in (chapter.filename, *(v.chapter.filename for v in chapter.other_versions))}
+
+
+def _delete_chapter_assets(base_dir: Path, chapter: Chapter, state: WorldState) -> None:
+    # In a damaged world.json, another chapter can have the same file.
+    for filename in _files(chapter) - _files(*state.chapters):
+        delete_file(base_dir / "chapters" / filename)
 
     # Most images are in revisions/<id>/, one folder per generated image.
     delete_small_copies(base_dir, f"scene-{chapter.number:04d}-*")

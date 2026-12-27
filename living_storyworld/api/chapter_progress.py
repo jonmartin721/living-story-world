@@ -1,5 +1,6 @@
 import asyncio
 import time
+from contextlib import suppress
 
 from ..chapter_jobs import StopSignal
 
@@ -49,12 +50,14 @@ class ChapterProgress:
         version, sent = 0, ""
         while True:
             async with self.changed:
-                try:
+                with suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self.changed.wait_for(lambda: version != self.version), 15)
-                except asyncio.TimeoutError:
-                    yield None
-                    continue
+                is_new = version != self.version
                 version, update, text = self.version, self.latest, self.text
+            # A reader who is slow to take this must not hold up the others.
+            if not is_new:
+                yield None
+                continue
             yield update
             if update["stage"] in FINISHED_STAGES:
                 return

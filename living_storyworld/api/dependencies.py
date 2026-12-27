@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Tuple
+from typing import Annotated, Optional, Tuple
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
 from fastapi import Path as PathParam
 
 from ..models import WorldConfig, WorldState
 from ..storage import WORLDS_DIR, validate_slug
 from ..world import load_world
+
+Latest = Annotated[
+    Optional[str],
+    Query(description="The file of the latest chapter on the page, empty for none. If it is another one by now, nothing changes"),
+]
 
 # Thread executor for blocking operations
 executor = ThreadPoolExecutor(max_workers=4)

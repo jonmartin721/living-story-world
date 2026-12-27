@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import random
-from typing import NamedTuple, Optional, Union
+from typing import NamedTuple, Optional, Sequence, Union
 
 from .models import Character, Location, WorldConfig, WorldState
 from .presets import DEFAULT_PRESET, PRESETS, Preset
@@ -105,13 +105,18 @@ def with_other_names(entry: Union[Character, Location]) -> str:
     return f"{entry.name} (called {old} in earlier chapters)" if old else entry.name
 
 
-def _changed_names(state: WorldState) -> str:
+def _changed_names(state: WorldState, more: Sequence[Union[Character, Location]] = ()) -> str:
     """Without this, a model goes on with the name it finds in the latest chapters."""
-    entries: list[Union[Character, Location]] = [*state.characters.values(), *state.locations.values()]
+    entries: list[Union[Character, Location]] = [*state.characters.values(), *state.locations.values(), *more]
     changed = [f"{entry.name}, no longer {_old_names(entry)}" for entry in entries if _old_names(entry)]
     if not changed:
         return ""
     return "Some names are different from this chapter on. The narrator and everyone else now say:\n- " + "\n- ".join(changed)
+
+
+def _as_corrected(entry: Union[Character, Location]) -> str:
+    looks = f" Looks: {entry.looks}" if isinstance(entry, Character) and entry.looks else ""
+    return f"- {entry.name}: {entry.description or 'no description'}{looks}"
 
 
 class Revision(NamedTuple):
@@ -119,6 +124,7 @@ class Revision(NamedTuple):
 
     chapter: str
     change: str
+    corrected: Sequence[Union[Character, Location]] = ()  # Who and what first appears in it, as corrected since
 
 
 def expected_words(chapter_length: str, revision: Optional[Revision]) -> int:
@@ -214,6 +220,7 @@ def chapter_messages(
         ]
         more = [
             (f"Chapter {state.next_chapter} as it is now", revision.chapter),
+            ("What the reader has corrected since", "\n".join(map(_as_corrected, revision.corrected))),
             ("The change the reader asks for", revision.change),
         ]
     else:
@@ -227,7 +234,7 @@ def chapter_messages(
             f"{target_words(chapter_length):,} words. Keep to this length even if earlier chapters were longer.",
         ]
         more = [("Plan for this chapter", plan)]
-    task += [_changed_names(state), _new_names(cfg, state)]
+    task += [_changed_names(state, revision.corrected if revision else ()), _new_names(cfg, state)]
     more.append((f"Write chapter {state.next_chapter}", "\n\n".join(filter(None, task))))
     return [
         {"role": "system", "content": _instructions(WRITER, cfg, global_instructions)},

@@ -27,7 +27,7 @@ export function PersonCard({
   onForget,
 }: {
   person: Character;
-  others: Character[];
+  others: { id: string; name: string; later?: boolean }[];
   slug: string;
   /** Whether to say what became of them. */
   status: boolean;
@@ -39,7 +39,7 @@ export function PersonCard({
   onPrevious: () => void;
   onPicture: (picture: Picture) => void;
   onSave: (changes: Correction) => Promise<boolean>;
-  onJoin: (into: string) => Promise<boolean>;
+  onJoin: (into: string, changes: Correction) => Promise<boolean>;
   onForget: () => void;
 }) {
   const form = useForms<"details" | "portrait">();
@@ -47,7 +47,11 @@ export function PersonCard({
   const editing = form.open === "details";
 
   return (
-    <article className="person" aria-busy={drawing}>
+    <article
+      className="person"
+      aria-busy={drawing}
+      data-entry={`characters/${person.id}`}
+    >
       {portrait && (
         <button
           type="button"
@@ -121,7 +125,7 @@ export function PersonCard({
           onSave={onSave}
           onJoin={onJoin}
           onForget={onForget}
-          onClose={form.close}
+          {...form.props}
         />
       )}
       {form.open === "portrait" && (
@@ -133,9 +137,10 @@ export function PersonCard({
           busy={busy}
           working={drawing}
           onSubmit={onDraw}
-          onClose={form.close}
+          {...form.props}
         />
       )}
+      {form.confirmation}
     </article>
   );
 }

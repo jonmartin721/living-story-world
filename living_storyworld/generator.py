@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .chapter_text import ends_with_abbreviation, without_comments
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
-from .memory import cuts_previous_chapter, remember, story_so_far, without_number
+from .memory import cuts_previous_chapter, people_of, remember, story_so_far, without_number
 from .models import (
     Chapter,
     ChapterNotes,
@@ -334,30 +334,41 @@ def cut_short(cfg: WorldConfig, state: WorldState, text: str, settings: UserSett
     return _read_chapter(text, state.next_chapter, resolve_text_model(cfg, settings), cut_off=True)
 
 
+class ChapterNotSavedError(LivingStoryworldError):
+    """The chapter comes along, so that the reader can still copy it."""
+
+    def __init__(self, number: int, reason: OSError, chapter: str, file: Optional[Path] = None) -> None:
+        super().__init__(
+            f"Chapter {number} could not be saved: {reason.strerror or reason}",
+            help_text=f"Its text is in {file}" if file else None,
+        )
+        self.chapter = chapter
+
+
 def persist_generated_chapter(
     base_dir: Path,
     state: WorldState,
     draft: GeneratedChapterDraft,
     notes: ChapterNotes,
     chapter_number: int,
-    filename: Optional[str] = None,
 ) -> Chapter:
     entity_context = state.entities()
     remember(state, notes, chapter_number)
 
     chapters_dir = base_dir / "chapters"
-    chapter_filename = filename or f"chapter-{chapter_number:04d}.md"
-    if (chapters_dir / chapter_filename).exists():
-        # From an earlier try whose world.json could not be saved. It may be the only copy of that text.
-        chapter_filename = f"chapter-{chapter_number:04d}-{uuid4().hex}.md"
-    chapter_path = chapters_dir / chapter_filename
-    chapters_dir.mkdir(exist_ok=True)
-    write_text(chapter_path, draft.markdown)
+    # Every chapter and version has a name of its own, which tells them apart on a page that is out of date.
+    # It also never replaces the only copy of a chapter whose world.json could not be saved.
+    filename = f"chapter-{chapter_number:04d}-{uuid4().hex[:12]}.md"
+    try:
+        chapters_dir.mkdir(exist_ok=True)
+        write_text(chapters_dir / filename, draft.markdown)
+    except OSError as exc:
+        raise ChapterNotSavedError(chapter_number, exc, draft.markdown) from exc
 
     chapter = Chapter(
         number=chapter_number,
         title=draft.title,
-        filename=chapter_filename,
+        filename=filename,
         summary=notes.summary,
         image_prompt=notes.image_prompt,
         characters_in_scene=[entry["name"] for entry in notes.characters],
@@ -412,12 +423,7 @@ def find_latest_scene_path(
     return f"/worlds/{slug}/media/scenes/{scene_files[0].name}"
 
 
-def serialize_chapter_response(
-    slug: str,
-    chapter: Chapter,
-    *,
-    scene: Optional[str] = None,
-) -> dict:
+def serialize_chapter_response(slug: str, chapter: Chapter, state: WorldState, *, scene: Optional[str] = None) -> dict:
     return {
         "number": chapter.number,
         "title": chapter.title,
@@ -425,7 +431,7 @@ def serialize_chapter_response(
         "summary": chapter.summary,
         "scene_prompt": chapter.scene_prompt,
         "image_prompt": chapter.image_prompt,
-        "characters_in_scene": list(chapter.characters_in_scene),
+        "characters_in_scene": [person.name for person in people_of(chapter, state)],
         "choices": [choice.to_dict() for choice in chapter.choices],
         "selected_choice_id": chapter.selected_choice_id,
         "own_choice": chapter.own_choice,

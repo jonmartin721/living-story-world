@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, AsyncIterator, NamedTuple
+from typing import Annotated, AsyncIterator, NamedTuple, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field
 
 from ..corrections import Entry, Kind, NameTakenError, correct, forget, join
-from ..image import delete_unused_portraits
+from ..image import delete_unused_pictures
 from ..models import WorldState
-from ..world import save_world
-from .dependencies import get_validated_world_slug, load_world_async
+from ..world import StoryChangedError, check_latest, save_world
+from .dependencies import Latest, get_validated_world_slug, load_world_async
 from .world_operations import world_operation
 
 router = APIRouter(prefix="/api/worlds/{slug}", tags=["corrections"])
@@ -25,11 +25,21 @@ Name = Annotated[str, Field(max_length=200), OneLine]
 Line = Annotated[str, Field(max_length=2000), OneLine]
 
 
+class Shown(BaseModel):
+    """What the page has in the fields that are changed. If one is different by now, nothing changes."""
+
+    name: Optional[str] = None
+    description: Optional[str] = None
+    looks: Optional[str] = None
+    status: Optional[str] = None
+
+
 class PlaceCorrection(BaseModel):
     """Only the fields that are sent are changed."""
 
     name: Name = ""
     description: Line = ""
+    shown: Shown = Shown()
 
 
 class PersonCorrection(PlaceCorrection):
@@ -37,61 +47,64 @@ class PersonCorrection(PlaceCorrection):
     status: Line = Field("", description="Where they are and what is true for them after the last chapter they were in")
 
 
-class Join(BaseModel):
+class JoinPlaces(BaseModel):
     into: str = Field(description="The id of the one that keeps its details")
+    changes: Optional[PlaceCorrection] = Field(None, description="Corrections to the other one before they are joined")
+
+
+class JoinPeople(JoinPlaces):
+    changes: Optional[PersonCorrection] = None
 
 
 class SummaryCorrection(BaseModel):
     summary: str = Field(max_length=10_000)
+    shown: Optional[str] = Field(None, description="The summary on the page. If it is different by now, nothing changes")
 
 
 class Page(NamedTuple):
-    """What the reader had in front of them when they made the correction."""
-
     slug: str
-    latest: int  # The number of the latest chapter, or 0
-    version: int  # Its version
+    latest: Optional[str]
 
 
-def _page(latest: int, version: int, world_info: tuple[str, Path] = Depends(get_validated_world_slug)) -> Page:
-    return Page(world_info[0], latest, version)
+def _page(latest: Latest = None, world_info: tuple[str, Path] = Depends(get_validated_world_slug)) -> Page:
+    return Page(world_info[0], latest)
 
 
-Shown = Annotated[Page, Depends(_page)]
+OnPage = Annotated[Page, Depends(_page)]
 
 
 @router.put("/characters/{entry_id:path}", status_code=204)
-async def correct_person(entry_id: str, request: PersonCorrection, page: Shown) -> None:
+async def correct_person(entry_id: str, request: PersonCorrection, page: OnPage) -> None:
     await _correct(page, "characters", entry_id, request)
 
 
 @router.post("/characters/{entry_id:path}/join", status_code=204)
-async def join_people(entry_id: str, request: Join, page: Shown) -> None:
+async def join_people(entry_id: str, request: JoinPeople, page: OnPage) -> None:
     await _join(page, "characters", entry_id, request)
 
 
 @router.delete("/characters/{entry_id:path}", status_code=204)
-async def forget_person(entry_id: str, page: Shown) -> None:
+async def forget_person(entry_id: str, page: OnPage) -> None:
     await _forget(page, "characters", entry_id)
 
 
 @router.put("/locations/{entry_id:path}", status_code=204)
-async def correct_place(entry_id: str, request: PlaceCorrection, page: Shown) -> None:
+async def correct_place(entry_id: str, request: PlaceCorrection, page: OnPage) -> None:
     await _correct(page, "locations", entry_id, request)
 
 
 @router.post("/locations/{entry_id:path}/join", status_code=204)
-async def join_places(entry_id: str, request: Join, page: Shown) -> None:
+async def join_places(entry_id: str, request: JoinPlaces, page: OnPage) -> None:
     await _join(page, "locations", entry_id, request)
 
 
 @router.delete("/locations/{entry_id:path}", status_code=204)
-async def forget_place(entry_id: str, page: Shown) -> None:
+async def forget_place(entry_id: str, page: OnPage) -> None:
     await _forget(page, "locations", entry_id)
 
 
 @router.put("/chapters/{chapter_num}/summary", status_code=204)
-async def correct_summary(chapter_num: int, request: SummaryCorrection, page: Shown) -> None:
+async def correct_summary(chapter_num: int, request: SummaryCorrection, page: OnPage) -> None:
     """Change what later chapters are told about a chapter once it no longer fits in full."""
     summary = request.summary.strip()
     if not summary:
@@ -100,6 +113,8 @@ async def correct_summary(chapter_num: int, request: SummaryCorrection, page: Sh
         chapter = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
         if chapter is None:
             raise HTTPException(status_code=404, detail="Chapter not found")
+        if request.shown is not None:
+            _refuse_other(chapter.summary, request.shown)
         chapter.summary = summary
 
 
@@ -108,14 +123,13 @@ async def _changing(page: Page) -> AsyncIterator[WorldState]:
     """The people and places, which are saved afterwards."""
     with world_operation(page.slug):
         cfg, state, dirs = await load_world_async(page.slug)
-        latest = state.chapters[-1] if state.chapters else None
-        if (page.latest, page.version) != ((latest.number, latest.version) if latest else (0, 1)):
-            raise HTTPException(
-                status_code=409, detail="The story has changed since you opened it. Check your correction and save it again."
-            )
+        try:
+            check_latest(state, page.latest)
+        except StoryChangedError as exc:
+            raise HTTPException(status_code=409, detail=exc.explain()) from exc
         yield state
         await run_in_threadpool(save_world, page.slug, cfg, state, dirs)
-        await run_in_threadpool(delete_unused_portraits, dirs["base"], state)
+        await run_in_threadpool(delete_unused_pictures, dirs["base"], state)
 
 
 def _entry(state: WorldState, kind: Kind, entry_id: str) -> Entry:
@@ -125,22 +139,35 @@ def _entry(state: WorldState, kind: Kind, entry_id: str) -> Entry:
     return entry
 
 
+def _refuse_other(now: Optional[str], shown: Optional[str]) -> None:
+    if (now or "") != (shown or ""):
+        raise HTTPException(status_code=409, detail="This was changed somewhere else in the meantime. Take a look, then save again.")
+
+
 async def _correct(page: Page, kind: Kind, entry_id: str, request: PlaceCorrection) -> None:
-    changes = request.model_dump(exclude_unset=True)
+    async with _changing(page) as state:
+        _change(state, kind, entry_id, request)
+
+
+def _change(state: WorldState, kind: Kind, entry_id: str, request: PlaceCorrection) -> None:
+    changes = request.model_dump(exclude_unset=True, exclude={"shown"})
     if changes.get("name") == "":
         raise HTTPException(status_code=400, detail="Enter a name.")
-    async with _changing(page) as state:
-        _entry(state, kind, entry_id)
-        try:
-            correct(state, kind, entry_id, {field: value or None for field, value in changes.items()})
-        except NameTakenError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    entry = _entry(state, kind, entry_id)
+    for field in request.shown.model_fields_set:
+        _refuse_other(getattr(entry, field, None), getattr(request.shown, field))
+    try:
+        correct(state, kind, entry_id, {field: value or None for field, value in changes.items()})
+    except NameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-async def _join(page: Page, kind: Kind, entry_id: str, request: Join) -> None:
+async def _join(page: Page, kind: Kind, entry_id: str, request: JoinPlaces) -> None:
     async with _changing(page) as state:
         if _entry(state, kind, entry_id) is _entry(state, kind, request.into):
             raise HTTPException(status_code=400, detail="Choose another one to join it with.")
+        if request.changes:
+            _change(state, kind, entry_id, request.changes)
         join(state, kind, entry_id, request.into)
 
 

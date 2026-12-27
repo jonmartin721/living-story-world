@@ -38,5 +38,6 @@ def use_version(state: WorldState, number: int) -> Chapter:
     after = WorldState.from_dict(version.after)
     keep_corrections(after, state, current.number)
     state.characters, state.locations, state.items = after.characters, after.locations, after.items
+    state.absent_characters, state.absent_locations = after.absent_characters, after.absent_locations
     state.chapters[-1] = chapter
     return chapter

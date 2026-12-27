@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Dict, List, Optional
 
 
@@ -13,8 +13,9 @@ class Character:
     description: Optional[str] = None
     looks: Optional[str] = None  # For illustrations: age, build, hair, face and clothes
     portrait: Optional[str] = None  # File in media/portraits
+    drawn_from: Optional[str] = None  # The looks at that time
     previous_portrait: Optional[str] = None
-    previous_looks: Optional[str] = None  # What the previous portrait was drawn from
+    previous_looks: Optional[str] = None  # What they looked like with it
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints
@@ -191,42 +192,25 @@ class WorldState:
     locations: Dict[str, Location] = field(default_factory=dict)
     items: Dict[str, Item] = field(default_factory=dict)
     chapters: List[Chapter] = field(default_factory=list)
+    # Corrected by the reader, but not in the version of the latest chapter that is in use
+    absent_characters: Dict[str, Character] = field(default_factory=dict)
+    absent_locations: Dict[str, Location] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        self.characters = {
-            key: Character.from_dict(value) for key, value in self.characters.items()
-        }
-        self.locations = {
-            key: Location.from_dict(value) for key, value in self.locations.items()
-        }
+        self.characters = {key: Character.from_dict(value) for key, value in self.characters.items()}
+        self.locations = {key: Location.from_dict(value) for key, value in self.locations.items()}
         self.items = {key: Item.from_dict(value) for key, value in self.items.items()}
         self.chapters = [Chapter.from_dict(chapter) for chapter in self.chapters]
+        self.absent_characters = {key: Character.from_dict(value) for key, value in self.absent_characters.items()}
+        self.absent_locations = {key: Location.from_dict(value) for key, value in self.absent_locations.items()}
+        # A counter that is behind would write over a chapter that is already there.
+        self.next_chapter = max([self.next_chapter, *(chapter.number + 1 for chapter in self.chapters)])
 
     @classmethod
     def from_dict(cls, data: "WorldState | dict") -> "WorldState":
         if isinstance(data, WorldState):
             return data
-        payload = dict(data)
-        numbers = [Chapter.from_dict(chapter).number for chapter in payload.get("chapters", [])]
-        return cls(
-            # A counter that is behind would write over a chapter that is already there.
-            next_chapter=max([payload.get("next_chapter", 1), *(number + 1 for number in numbers)]),
-            characters={
-                key: Character.from_dict(value)
-                for key, value in payload.get("characters", {}).items()
-            },
-            locations={
-                key: Location.from_dict(value)
-                for key, value in payload.get("locations", {}).items()
-            },
-            items={
-                key: Item.from_dict(value)
-                for key, value in payload.get("items", {}).items()
-            },
-            chapters=[
-                Chapter.from_dict(chapter) for chapter in payload.get("chapters", [])
-            ],
-        )
+        return cls(**{field.name: data[field.name] for field in fields(cls) if field.name in data})
 
     def entities(self) -> dict:
         """Everything but the chapters."""
@@ -245,6 +229,8 @@ class WorldState:
             **self.entities(),
             "next_chapter": self.next_chapter,
             "chapters": [chapter.to_dict() for chapter in self.chapters],
+            "absent_characters": {key: character.to_dict() for key, character in self.absent_characters.items()},
+            "absent_locations": {key: location.to_dict() for key, location in self.absent_locations.items()},
         }
 
 

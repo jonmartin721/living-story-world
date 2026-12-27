@@ -21,8 +21,10 @@ import type {
 import { Confirmation } from "../../components/Dialog";
 import { IconButton } from "../../components/IconButton";
 import { Link } from "../../components/Link";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { go, leave } from "../../hooks/useRoute";
 import { isForPage } from "../../shared/keys";
+import { latestOf } from "../../shared/latest";
 import { PeoplePanel } from "../people/PeoplePanel";
 import { hasProviderKey } from "../settings/connections";
 import { ChapterOptionsRow } from "../writing/ChapterOptionsRow";
@@ -47,7 +49,12 @@ export type WorldActions = {
     id: string,
     changes: Correction,
   ) => Promise<boolean>;
-  join: (kind: EntryKind, id: string, into: string) => Promise<boolean>;
+  join: (
+    kind: EntryKind,
+    id: string,
+    into: string,
+    changes: Correction,
+  ) => Promise<boolean>;
   forget: (kind: EntryKind, id: string) => Promise<boolean>;
   correctSummary: (number: number, summary: string) => Promise<boolean>;
   deleteChapter: (number: number) => void;
@@ -120,6 +127,8 @@ export function Reader({
   const moved = useRef(false);
   const peopleButton = useRef<HTMLButtonElement>(null);
   if (number !== opened.current) moved.current = true;
+  // On a small screen the panel is on top of the page.
+  const covered = useMediaQuery("(max-width: 1100px)");
 
   const draft = draftOf(world, writer);
   const live = !!draft && draft.number === number;
@@ -164,13 +173,19 @@ export function Reader({
   ) =>
     writer.start(
       request.kind === "rewrite"
-        ? { ...request, slug, options, number: number! }
+        ? {
+            ...request,
+            slug,
+            options,
+            latest: latestOf(world),
+            number: number!,
+          }
         : {
             ...request,
             slug,
             options,
+            latest: latestOf(world),
             number: world.state.next_chapter,
-            after: chapter?.number ?? 0,
           },
     );
 
@@ -360,7 +375,7 @@ export function Reader({
           onClick={onSearch}
         />
       </header>
-      <main>{page}</main>
+      <main inert={!!people && covered}>{page}</main>
       {textError && (
         <div className="problem" role="alert">
           <p>{textError}</p>

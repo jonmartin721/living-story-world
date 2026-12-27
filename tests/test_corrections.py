@@ -58,8 +58,23 @@ class TestCorrect:
         correct(state, "characters", "tomas", {"name": "Tomas", "description": None})
         tomas = state.characters["tomas"]
         assert (tomas.description, tomas.looks, tomas.corrected, tomas.other_names) == (None, "see-through", ["description"], [])
-        correct(state, "characters", "tomas", {"name": "The tomas"})
-        assert (tomas.name, tomas.other_names) == ("The tomas", [])
+
+    def test_another_spelling_is_still_found_in_older_text(self):
+        state = story(person("Hélène", looks="tall"), chapters=[chapter(1, "Hélène", image_prompt="Hélène waves.")])
+        correct(state, "characters", "hélène", {"name": "HÉLÈNE"})
+        helene = state.characters["hélène"]
+        assert helene.other_names == ["Hélène"]
+        assert people_in("Hélène waves.", state) == people_in("HÉLÈNE waves.", state) == [helene]
+
+    def test_a_name_from_earlier_chapters_stays_with_its_owner(self):
+        """Those chapters and their pictures would be about both."""
+        state = story(person("Ines"), person("Tomas"), chapters=[chapter(1, "Ines", "Tomas")])
+        correct(state, "characters", "tomas", {"name": "Anton"})
+        with pytest.raises(NameTakenError, match="Earlier chapters call Anton Tomas. Choose another name."):
+            correct(state, "characters", "ines", {"name": "Tomas"})
+        assert names(state) == ["Ines", "Anton"]
+        correct(state, "characters", "tomas", {"name": "Tomas"})
+        assert state.characters["tomas"].other_names == []
 
     def test_a_new_name_leaves_what_is_written_alone(self):
         state = story(
@@ -161,6 +176,13 @@ class TestJoin:
         assert (ines.status.removesuffix(" at last"), ines.last_seen) == expected
         assert ("status" in ines.corrected) == (expected[0] == "awake")
 
+    def test_what_was_emptied_stays_empty(self):
+        state = story(person("Ava", description="A ghost"), person("Bea"), chapters=[chapter(1, "Ava", "Bea")])
+        correct(state, "characters", "ava", {"description": None})
+        join(state, "characters", "ava", "bea")
+        remember(state, ChapterNotes(characters=[{"name": "Ava", "description": "A ghost"}]), 2)
+        assert state.characters["bea"].description is None
+
     def test_places_can_be_joined(self):
         state = story(places=[Location(id="mill", name="The Mill"), Location(id="old", name="Ruin", description="Burnt")])
         join(state, "locations", "old", "mill")
@@ -201,6 +223,13 @@ class TestForget:
         forget(state, "characters", "tom-hale")
         assert state.chapters[0].characters_in_scene == []
 
+    def test_another_version_can_have_someone_under_a_shorter_name(self):
+        captain, other = person("Captain Tomas"), after(1, person("Tomas"))
+        state = story(captain, chapters=[chapter(1, "Captain Tomas", versions=[other])])
+        forget(state, "characters", "captain-tomas")
+        (version,) = state.chapters[0].other_versions
+        assert version.after["characters"] == {} and version.chapter.characters_in_scene == []
+
     def test_an_entry_without_a_name_can_be_forgotten(self):
         nobody = Character(id="x", name="")
         state = story(nobody, chapters=[chapter(1, before=entities(nobody))])
@@ -208,7 +237,7 @@ class TestForget:
         assert not state.characters and not state.chapters[0].entity_context["characters"]
 
     def test_someone_else_with_the_id_in_another_version_is_left_alone(self):
-        other = Character(id="tomas", name="Tomas Reed", description="A sailor")
+        other = Character(id="tomas", name="Olin", description="A sailor")
         state = story(person("Tomas", description="A baker"), chapters=[chapter(1, "Tomas", versions=[after(1, other)])])
         forget(state, "characters", "tomas")
         assert not state.characters and state.chapters[0].other_versions[0].after == entities(other)
@@ -252,17 +281,6 @@ class TestKeep:
             (anton,) = rewritten.characters.values()
             assert (anton.name, anton.description, anton.other_names) == ("Anton", None, ["Tomas"])
             assert set(anton.corrected) == {"name", "description"}
-
-    def test_two_people_whose_names_changed_places(self):
-        now = story(person("Tomas"), person("Olin"), chapters=[chapter(1, "Tomas", "Olin")])
-        for key, name in (("tomas", "Anton"), ("olin", "Tomas"), ("tomas", "Olin")):
-            correct(now, "characters", key, {"name": name})
-        earlier = story(person("Tomas", description="A smith"), person("Olin", description="A sailor"))
-        keep_corrections(earlier, now, 2)
-        assert [(item.name, item.description) for item in earlier.characters.values()] == [
-            ("Olin", "A smith"),
-            ("Tomas", "A sailor"),
-        ]
 
     def test_a_place_with_a_similar_name_is_another_one(self):
         now = story(places=[Location(id="mill", name="Mill")])
@@ -349,10 +367,9 @@ class TestApi:
         (portraits / "ines.png").write_bytes(b"")
         client = TestClient(app)
 
-        def send(method, path, page=(1, 1), **body):
-            params = dict(zip(("latest", "version"), page))
+        def send(method, path, latest="chapter-0001.md", **body):
             address = f"/api/worlds/{cfg.slug}/{path}"
-            return client.request(method, address, params=params, **({"json": body} if body else {}))
+            return client.request(method, address, params={"latest": latest}, **({"json": body} if body else {}))
 
         return send
 
@@ -382,15 +399,24 @@ class TestApi:
         assert send("POST", "locations/mill/join", into="ines").status_code == 404
         assert send("POST", "characters/tomas/join", into="ines").status_code == 404
 
+    def test_joining_changes_everything_or_nothing(self, send, stored_world):
+        changes = {"status": "at sea", "shown": {"status": None}}
+        before = load_world("harbor")[1].to_dict()
+        for into, more, status in (("nobody", {}, 404), ("tomas", {}, 400), ("ines", {"shown": {"status": "hurt"}}, 409)):
+            answer = send("POST", "characters/tomas/join", into=into, changes={**changes, **more})
+            assert answer.status_code == status and load_world("harbor")[1].to_dict() == before
+        assert send("POST", "characters/tomas/join", into="ines", changes=changes).status_code == 204
+        assert load_world("harbor")[1].characters["ines"].status == "at sea"
+
     def test_a_page_from_before_another_chapter_changes_nothing(self, send, stored_world):
         """Its status would replace the one from the new chapter."""
         before = load_world("harbor")[1].to_dict()
-        for page in ((0, 1), (2, 1), (1, 2)):
+        for latest in ("", "chapter-0002.md", "chapter-0001-again.md"):
             for answer in (
-                send("PUT", "characters/tomas", page, status="at home"),
-                send("POST", "characters/tomas/join", page, into="ines"),
-                send("DELETE", "locations/mill", page),
-                send("PUT", "chapters/1/summary", page, summary="Nothing"),
+                send("PUT", "characters/tomas", latest, status="at home"),
+                send("POST", "characters/tomas/join", latest, into="ines"),
+                send("DELETE", "locations/mill", latest),
+                send("PUT", "chapters/1/summary", latest, summary="Nothing"),
             ):
                 assert answer.status_code == 409 and "has changed since" in answer.json()["detail"]
         assert load_world("harbor")[1].to_dict() == before
@@ -398,7 +424,33 @@ class TestApi:
         state.chapters.clear()
         state.characters["mara"] = person("Mara")
         save_world(cfg.slug, cfg, state)
-        assert send("DELETE", "characters/mara", (0, 1)).status_code == 204
+        assert send("DELETE", "characters/mara", "").status_code == 204
+
+    def test_a_correction_from_another_page_is_not_overwritten(self, send):
+        """Only the fields that are changed count."""
+        shown = {"description": "Ines's son"}
+        assert send("PUT", "characters/tomas", description="A watchman", shown=shown).status_code == 204
+        assert send("PUT", "characters/tomas", looks="tall", shown={"looks": None}).status_code == 204
+        late = send("PUT", "characters/tomas", description="A groom", shown=shown)
+        assert late.status_code == 409 and "changed somewhere else" in late.json()["detail"]
+        tomas = load_world("harbor")[1].characters["tomas"]
+        assert (tomas.description, tomas.looks) == ("A watchman", "tall")
+
+        shown = "Tomas is Ines's son."
+        assert send("PUT", "chapters/1/summary", summary="They meet.", shown=shown).status_code == 204
+        assert send("PUT", "chapters/1/summary", summary="They part.", shown=shown).status_code == 409
+        assert load_world("harbor")[1].chapters[0].summary == "They meet."
+
+    def test_another_version_with_unknown_details_is_no_problem(self, send, stored_world):
+        base = stored_world[2]
+        cfg, state, _ = load_world("harbor")
+        other = after(1, person("Olin", portrait="olin.png"))
+        other.after["characters"]["olin"]["mood"] = "calm"
+        state.chapters[0].other_versions.append(other)
+        save_world(cfg.slug, cfg, state)
+        (base / "media" / "portraits" / "olin.png").write_bytes(b"")
+        assert send("PUT", "chapters/1/summary", summary="They meet.").status_code == 204
+        assert (base / "media" / "portraits" / "olin.png").exists()
 
     @pytest.mark.parametrize(
         "path, body, status",
@@ -425,15 +477,15 @@ class TestApi:
 
     def test_ids_from_older_worlds_can_be_anything(self, send, stored_world):
         cfg, state, _ = stored_world
-        for number, entry_id in enumerate(("npc:mara", "mara/vell", "mara#1/portrait")):
+        for number, entry_id in enumerate(("npc:mara", "mara", "mara/vell", "mara#1/portrait", "mara/portrait/previous", "mara/join")):
             state.characters[entry_id] = Character(id=entry_id, name=f"Mara {number}", previous_portrait="old.png")
         state.chapters.clear()
         save_world(cfg.slug, cfg, state)
         for entry_id in list(state.characters):
             path = f"characters/{quote(entry_id, safe='')}"
-            assert send("PUT", path, (0, 1), description="A pilot").status_code == 204
+            assert send("PUT", path, "", description="A pilot").status_code == 204
             assert load_world(cfg.slug)[1].characters[entry_id].description == "A pilot"
-            assert send("DELETE", path, (0, 1)).status_code == 204
+            assert send("DELETE", path, "").status_code == 204
         assert not load_world(cfg.slug)[1].characters
 
 

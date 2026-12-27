@@ -21,6 +21,7 @@ import type {
   WorldInput,
   WorldSummary,
 } from "./types";
+import { latestOf } from "../shared/latest";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -63,9 +64,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** With the latest chapter on the page, so that an old page can't undo what a newer one has brought. */
-function ofPage({ config, chapters }: WorldDetail, path: string) {
-  const { number = 0, version = 1 } = chapters[chapters.length - 1] ?? {};
-  return `/api/worlds/${config.slug}/${path}?latest=${number}&version=${version}`;
+const since = (latest = "") => `?latest=${encodeURIComponent(latest)}`;
+const ofPage = (world: WorldDetail, path: string) =>
+  `/api/worlds/${world.config.slug}/${path}${since(latestOf(world))}`;
+
+/** A correction, with what the page has now, so that it can't undo one from another page. */
+function corrected(
+  world: WorldDetail,
+  kind: EntryKind,
+  id: string,
+  changes: Correction,
+) {
+  const entry: { [field in keyof Correction]?: string | null } =
+    world.state[kind][id];
+  const fields = Object.keys(changes) as (keyof Correction)[];
+  const shown = fields.map((field) => [field, entry[field] ?? null]);
+  return { ...changes, shown: Object.fromEntries(shown) };
 }
 
 /** The address of a short recording in one voice. */
@@ -149,40 +163,39 @@ export const api = {
     request<ChapterJobStatus | null>(
       `/api/worlds/${slug}/chapters/jobs/current`,
     ),
-  stopChapterJob: (slug: string, jobId: string, keep = false) =>
+  stopChapterJob: (
+    slug: string,
+    jobId: string,
+    what: { keep: boolean } | { picture: true },
+  ) =>
     request<{ message: string }>(
       `/api/worlds/${slug}/chapters/jobs/${jobId}/stop`,
-      { method: "POST", body: JSON.stringify({ keep }) },
+      { method: "POST", body: JSON.stringify(what) },
     ),
   startChapterGeneration: (
     slug: string,
-    input: ChapterOptions & {
-      after: number;
-      choice_id?: string;
-      own_choice?: string;
-    },
+    latest: string,
+    input: ChapterOptions & { choice_id?: string; own_choice?: string },
   ) =>
-    request<{ job_id: string }>(`/api/worlds/${slug}/chapters`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+    request<{ job_id: string }>(
+      `/api/worlds/${slug}/chapters${since(latest)}`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
   rerollChapter: (
     slug: string,
+    latest: string,
     chapterNumber: number,
     input: ChapterOptions & { change?: string },
   ) =>
     request<{ job_id: string }>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/reroll`,
-      {
-        method: "PUT",
-        body: JSON.stringify(input),
-      },
+      `/api/worlds/${slug}/chapters/${chapterNumber}/reroll${since(latest)}`,
+      { method: "PUT", body: JSON.stringify(input) },
     ),
-  chooseVersion: (slug: string, chapterNumber: number, version: number) =>
-    request<ChapterSummary>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/version`,
-      { method: "PUT", body: JSON.stringify({ version }) },
-    ),
+  chooseVersion: (world: WorldDetail, chapterNumber: number, version: number) =>
+    request<ChapterSummary>(ofPage(world, `chapters/${chapterNumber}/version`), {
+      method: "PUT",
+      body: JSON.stringify({ version }),
+    }),
   regenerateImage: (slug: string, chapterNumber: number) =>
     request<{ scene: string; chapter: number }>(`/api/worlds/${slug}/images`, {
       method: "POST",
@@ -196,12 +209,12 @@ export const api = {
   checkExport: (slug: string) => request<void>(`/api/worlds/${slug}/export`),
   drawPortrait: (slug: string, characterId: string, looks: string) =>
     request<Character>(
-      `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait`,
+      `/api/worlds/${slug}/portraits/${encodeURIComponent(characterId)}`,
       { method: "POST", body: JSON.stringify({ looks }) },
     ),
   usePreviousPortrait: (slug: string, characterId: string) =>
     request<Character>(
-      `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait/previous`,
+      `/api/worlds/${slug}/portraits/${encodeURIComponent(characterId)}`,
       { method: "PUT" },
     ),
   correctEntry: (
@@ -212,12 +225,21 @@ export const api = {
   ) =>
     request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
       method: "PUT",
-      body: JSON.stringify(changes),
+      body: JSON.stringify(corrected(world, kind, id, changes)),
     }),
-  joinEntries: (world: WorldDetail, kind: EntryKind, id: string, into: string) =>
+  joinEntries: (
+    world: WorldDetail,
+    kind: EntryKind,
+    id: string,
+    into: string,
+    changes: Correction,
+  ) =>
     request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}/join`), {
       method: "POST",
-      body: JSON.stringify({ into }),
+      body: JSON.stringify({
+        into,
+        changes: corrected(world, kind, id, changes),
+      }),
     }),
   forgetEntry: (world: WorldDetail, kind: EntryKind, id: string) =>
     request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
@@ -226,11 +248,16 @@ export const api = {
   correctSummary: (world: WorldDetail, chapterNumber: number, summary: string) =>
     request<void>(ofPage(world, `chapters/${chapterNumber}/summary`), {
       method: "PUT",
-      body: JSON.stringify({ summary }),
+      body: JSON.stringify({
+        summary,
+        shown:
+          world.chapters.find(({ number }) => number === chapterNumber)
+            ?.summary ?? "",
+      }),
     }),
-  deleteChapter: (slug: string, chapterNumber: number) =>
+  deleteChapter: (world: WorldDetail, chapterNumber: number) =>
     request<{ success: boolean; message: string }>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}`,
+      ofPage(world, `chapters/${chapterNumber}`),
       { method: "DELETE" },
     ),
 };

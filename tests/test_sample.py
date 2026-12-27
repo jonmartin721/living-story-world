@@ -11,7 +11,7 @@ from PIL import Image
 
 from living_storyworld import sample
 from living_storyworld.sample import SAMPLE, add_sample
-from living_storyworld.storage import COPYING, WorldLock, delete_leftovers, get_current_world
+from living_storyworld.storage import WorldLock, copying_name, delete_leftovers, get_current_world
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world
 
@@ -88,22 +88,22 @@ def test_a_picture_that_is_open_for_a_moment_does_not_stop_the_copy(client, tmp_
 
 
 def test_an_unfinished_copy_is_deleted_at_the_next_start(client, tmp_path):
-    (tmp_path / f"{COPYING}1" / "media").mkdir(parents=True)
+    (tmp_path / copying_name("lake") / "media").mkdir(parents=True)
+    (tmp_path / ".copying-backup").mkdir()
     assert client.get("/api/worlds").json() == []
     delete_leftovers()
-    assert worlds_in(tmp_path) == []
+    assert worlds_in(tmp_path) == [".copying-backup"]
 
 
 def test_a_second_copy_of_the_app_leaves_an_unfinished_copy_alone(client, tmp_path):
-    copy = tmp_path / f"{COPYING}the-lantern-orchard"
+    copy = tmp_path / copying_name("the-lantern-orchard")
     copy.mkdir()
     with WorldLock("the-lantern-orchard"):
         delete_leftovers()
         assert copy.exists()
-        answer = client.post("/api/sample")
-        assert answer.status_code == 409 and "Another program is changing this world" in answer.json()["detail"]
-    assert client.post("/api/sample").json() == {"slug": "the-lantern-orchard"}
-    assert worlds_in(tmp_path) == ["the-lantern-orchard"]
+        assert client.post("/api/sample").json() == {"slug": "the-lantern-orchard-2"}
+    delete_leftovers()
+    assert worlds_in(tmp_path) == ["the-lantern-orchard-2"]
 
 
 def test_the_download_stays_small():

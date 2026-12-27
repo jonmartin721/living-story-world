@@ -417,7 +417,7 @@ class TestSaving:
         model.replies = ["# The Lantern\n\nBryn climbed.", json.dumps(NOTES)]
         state = WorldState()
         chapter = generate_chapter(tmp_path, world(enable_choices=True), state)
-        assert (tmp_path / "chapters" / "chapter-0001.md").read_text(encoding="utf-8") == "# The Lantern\n\nBryn climbed."
+        assert (tmp_path / "chapters" / chapter.filename).read_text(encoding="utf-8") == "# The Lantern\n\nBryn climbed."
         assert (chapter.number, chapter.title, chapter.summary) == (1, "The Lantern", "Bryn finds the lantern.")
         assert chapter.characters_in_scene == ["Bryn"]
         assert len(chapter.choices) == 3
@@ -425,12 +425,12 @@ class TestSaving:
         assert state.characters["bryn"].status == "At the pier with the lantern."
         assert state.locations["the-pier"].description == "Half of it is under water."
 
-    def test_text_from_a_failed_save_is_not_overwritten(self, tmp_path):
-        (tmp_path / "chapters").mkdir()
-        (tmp_path / "chapters" / "chapter-0001.md").write_text("The only copy")
-        chapter = persist_generated_chapter(tmp_path, WorldState(), GeneratedChapterDraft("Rain.", "One"), ChapterNotes(), 1)
-        assert (tmp_path / "chapters" / "chapter-0001.md").read_text() == "The only copy"
-        assert (tmp_path / "chapters" / chapter.filename).read_text() == "Rain."
+    def test_every_chapter_gets_a_file_of_its_own(self, tmp_path):
+        """The first one may be the only copy, and a page may still show it after it was deleted."""
+        drafts = [GeneratedChapterDraft(text, "One") for text in ("Rain.", "Snow.")]
+        files = [persist_generated_chapter(tmp_path, WorldState(), draft, ChapterNotes(), 1).filename for draft in drafts]
+        assert [(tmp_path / "chapters" / file).read_text() for file in files] == ["Rain.", "Snow."]
+        assert all(file.startswith("chapter-0001-") for file in files)
 
     def test_a_chapter_is_kept_when_its_notes_fail(self, model, tmp_path):
         model.replies = ["# The Lantern\n\nBryn climbed.", "No.", "No."]

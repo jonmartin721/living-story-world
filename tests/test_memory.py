@@ -183,6 +183,18 @@ def test_the_people_in_a_picture_are_described(scene, drawn):
     assert with_looks(scene, state) == drawn
 
 
+def test_one_long_description_leaves_room_for_everyone_else(tmp_path):
+    long = "very old " * 220
+    vera = Character(id="vera", name="Captain Vera", description=long, looks=long, status=long, last_seen=2)
+    cora = Character(id="cora", name="Cora", description="A baker", last_seen=1)
+    chapters = [Chapter(number=1, title="One", filename="1.md", summary="They meet.")]
+    state = WorldState(characters={"vera": vera, "cora": cora}, chapters=chapters)
+    told = story_so_far(state, tmp_path, "", 8000)
+    assert "- Captain Vera: very old" in told and "After chapter 2: very old" in told
+    assert "- Cora: A baker\n" in told
+    assert len(told) < 2000
+
+
 @pytest.mark.parametrize("provider, context", [("local", 4096), ("local", 8192), ("ollama", 32768), ("openrouter", 32768)])
 @pytest.mark.parametrize("length", ["short", "long"])
 def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, provider, context, length):

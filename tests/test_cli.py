@@ -1,9 +1,10 @@
 import json
+from unittest.mock import patch
 
 import pytest
 
 from living_storyworld.cli import main
-from living_storyworld.models import Chapter, Choice
+from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft
 from living_storyworld.providers.image import ImageGenerationResult
 from living_storyworld.settings import UserSettings, load_user_settings, save_user_settings
 from living_storyworld.storage import get_current_world, set_current_world
@@ -129,6 +130,23 @@ def test_a_choice_can_be_a_number_random_or_own_words(harbor, writer, choice, ex
     # There is nothing left to choose, so a script can always add this.
     main(["chapter", "--choice", "random"])
     assert [chapter.number for chapter in load_world("harbor")[1].chapters] == [1, 2, 3]
+
+
+def test_a_chapter_that_could_not_be_saved_is_printed(harbor, monkeypatch, capsys):
+    draft = GeneratedChapterDraft(markdown="# The Gate\n\nIt rains.", title="The Gate")
+    monkeypatch.setattr("living_storyworld.generator.write_chapter", lambda *args, **options: draft)
+    monkeypatch.setattr("living_storyworld.generator.take_notes", lambda *args, **options: ChapterNotes())
+    with patch("living_storyworld.generator.write_text", side_effect=OSError(28, "No space left on device")):
+        with pytest.raises(SystemExit, match="Chapter 2 could not be saved: No space left on device."):
+            main(["chapter", "--choice", "1"])
+    assert draft.markdown in capsys.readouterr().out
+
+
+def test_a_world_is_there_even_if_it_cannot_become_the_current_one(stored_world, saved_settings, capsys):
+    with patch("living_storyworld.world.set_current_world", side_effect=PermissionError("in use")):
+        main(["init", "--title", "The Pier", "--theme", "Fog"])
+    assert load_world("the-pier")[0].title == "The Pier"
+    assert "current world" not in capsys.readouterr().out
 
 
 def test_a_chapter_keeps_the_picture_it_had(harbor, painter):

@@ -82,7 +82,10 @@ const show = (number: number, canDraw = true) => {
   };
   actions.onForget.mockImplementation(remove);
   actions.onJoin.mockImplementation(remove);
-  return { ...actions, turnTo: (to: number) => rerender(panel(cast, to)) };
+  return {
+    ...actions,
+    turnTo: (to: number, people = cast) => rerender(panel(people, to)),
+  };
 };
 const names = () =>
   screen
@@ -150,6 +153,7 @@ it("keeps the edited looks when the drawing fails, and drops them with Escape", 
   await waitFor(() => expect(onDraw).toHaveBeenCalled());
   expect(looks).toHaveValue("older");
   fireEvent.keyDown(looks, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 
@@ -228,11 +232,81 @@ describe("corrections", () => {
     expect(field("Name")).toHaveValue(" keeper");
     press("Join");
     await answer("Join Tomas and The Keeper?", "Join");
-    expect(onCorrect.mock.calls).toEqual([
-      ["characters", "tomas", { looks: "a boy" }],
+    expect(onCorrect).not.toHaveBeenCalled();
+    expect(onJoin.mock.calls).toEqual([
+      ["characters", "tomas", "the keeper", { looks: "a boy" }],
     ]);
-    expect(onJoin.mock.calls).toEqual([["characters", "tomas", "the keeper"]]);
     expect(screen.getByRole("heading", { name: "People" })).toHaveFocus();
+  });
+
+  it("takes names for the same one like the server does", () => {
+    const { turnTo } = show(3);
+    turnTo(3, [person("Stra\u00dfe"), person("Bryn")]);
+    press("Edit Bryn");
+    type("Name", "STRASSE");
+    expect(screen.getByText(/Stra\u00dfe already exists/)).toBeInTheDocument();
+  });
+
+  it("doesn't join someone with a person who only appears later", () => {
+    const { onCorrect } = show(1);
+    press("Edit Mara");
+    type("Name", "Tomas");
+    expect(screen.getByText(/This name is taken/)).toBeInTheDocument();
+    expect(screen.queryByText(/Tomas already exists/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.submit(field("Name").closest("form")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onCorrect).not.toHaveBeenCalled();
+  });
+
+  it.each(["the pencil", "Cancel", "another form", "Escape"])(
+    "asks before changes are lost with %s",
+    async (way) => {
+      show(3);
+      press("Edit The Mill");
+      type("Description", "On the hill");
+      press("Draw portrait of Bryn");
+      type("Looks", "older");
+      const close = () => {
+        const looks = field("Looks");
+        if (way === "Escape") fireEvent.keyDown(looks, { key: "Escape" });
+        else if (way === "Cancel")
+          fireEvent.click(within(looks.closest("form")!).getByText("Cancel"));
+        else if (way === "the pencil") press("Draw portrait of Bryn");
+        else press("Edit Bryn");
+      };
+      close();
+      await answer("Leave without saving?", "Keep editing");
+      expect(field("Looks")).toHaveValue("older");
+      close();
+      await answer("Leave without saving?", "Discard changes");
+      expect(screen.queryByDisplayValue("older")).toBeNull();
+      // The other form still has changes.
+      const left = vi.fn();
+      act(() => leave(left));
+      expect(left).not.toHaveBeenCalled();
+      expect(field("Description")).toHaveValue("On the hill");
+    },
+  );
+
+  it("shows what was changed on another page in the meantime", () => {
+    const { turnTo } = show(3);
+    press("Edit Mara");
+    type("Who they are", "A smuggler");
+    press("Edit the summary of chapter 3");
+    type("Summary of chapter 3", "Tomas sails.");
+    expect(screen.queryByText(/somewhere else/)).toBeNull();
+    const [mara, ...others] = cast;
+    turnTo(3, [{ ...mara, description: "A thief", looks: "tall" }, ...others]);
+    expect(
+      screen.getByText("Changed somewhere else to: A thief"),
+    ).toBeInTheDocument();
+    expect(field("Who they are")).toHaveValue("A smuggler");
+    // Nothing was typed here, so there is nothing to compare.
+    expect(field("Looks")).toHaveValue("tall");
+    expect(screen.getAllByText(/somewhere else/)).toHaveLength(1);
+    turnTo(3, [{ ...mara, description: null }, ...others]);
+    expect(screen.getByText("Emptied somewhere else")).toBeInTheDocument();
   });
 
   it("asks before a form with changes is left", async () => {
@@ -270,7 +344,10 @@ describe("corrections", () => {
     await act(async () => fireEvent.click(save));
     await act(async () => fireEvent.click(save));
     expect(onCorrect).toHaveBeenCalledTimes(1);
+    // What is typed now would not be saved.
+    expect(field("Looks")).toHaveAttribute("readonly");
     await act(async () => finish(false));
+    expect(field("Looks")).not.toHaveAttribute("readonly");
     expect(save).toHaveFocus();
     expect(field("Looks")).toHaveValue("a tall woman");
   });
@@ -283,6 +360,7 @@ describe("corrections", () => {
     await act(async () => press("Save"));
     expect(field("Description")).toHaveValue("On the hill");
     fireEvent.keyDown(field("Description"), { key: "Escape" });
+    await answer("Leave without saving?", "Discard changes");
     expect(screen.getByText("By the river")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit The Mill" })).toHaveFocus();
     expect(onClose).not.toHaveBeenCalled();

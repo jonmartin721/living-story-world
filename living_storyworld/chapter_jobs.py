@@ -5,15 +5,14 @@ import concurrent.futures
 import logging
 import threading
 import time
-import uuid
 from datetime import datetime, timezone
 from functools import partial
-from pathlib import Path
 from typing import Callable, Optional, Protocol
 
-from .corrections import keep_corrections
-from .exceptions import GenerationStopped, LivingStoryworldError, describe_error
+from .corrections import corrected_since, keep_corrections
+from .exceptions import GenerationStopped, describe_error
 from .generator import (
+    ChapterNotSavedError,
     cut_short,
     find_chapter_scene_path,
     persist_generated_chapter,
@@ -22,14 +21,14 @@ from .generator import (
     take_notes,
     write_chapter,
 )
-from .image import delete_unused_portraits, illustrate
+from .image import delete_unused_pictures, illustrate
 from .models import ChapterNotes, WorldState
 from .narration import delete_unused_narration
 from .prompts import Revision, expected_words
-from .settings import load_user_settings
+from .settings import UserSettings
 from .storage import read_text
 from .versions import add_version
-from .world import load_world, save_world
+from .world import StoryChangedError, check_latest, load_world, save_world
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +39,10 @@ class ProgressSink(Protocol):
 
 
 class StopSignal(threading.Event):
-    """Ends a job. With keep, what is written so far becomes the chapter."""
+    """Ends a job. With keep, what is written so far becomes the chapter. Once saving is set, there is no way back."""
 
     keep = False
+    saving = False
 
 
 async def run_chapter_job(
@@ -52,11 +52,14 @@ async def run_chapter_job(
     job_id: str,
     executor,
     *,
+    settings: UserSettings,
+    latest: Optional[str] = None,
     chapter_num: Optional[int] = None,
     stop: Optional[StopSignal] = None,
 ) -> None:
     """Write a chapter, save it, then illustrate it. chapter_num rewrites that chapter instead.
 
+    latest is the file of the latest chapter the reader saw when they asked for it, for check_latest.
     Setting stop discards the chapter unless stop.keep is set. Once the chapter is saved, it only
     skips the illustration.
     """
@@ -73,9 +76,9 @@ async def run_chapter_job(
 
     try:
         cfg, state, dirs = await in_thread(load_world, slug)
-        settings = await in_thread(load_user_settings)
+        check_latest(state, latest)
 
-        replaced, latest, revision = None, state, None
+        replaced, before, revision = None, state, None
         previous = state.chapters[-1] if state.chapters else None
         if chapter_num is not None:
             replaced = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
@@ -96,18 +99,13 @@ async def run_chapter_job(
                 {
                     **context,
                     "next_chapter": chapter_num,
-                    "chapters": [chapter.to_dict() for chapter in latest.chapters[:-1]],
+                    "chapters": [chapter.to_dict() for chapter in before.chapters[:-1]],
                 }
             )
-            keep_corrections(state, latest, chapter_num)
+            keep_corrections(state, before, chapter_num)
             if request.change:
                 current = await in_thread(read_text, dirs["base"] / "chapters" / replaced.filename)
-                revision = Revision(current, request.change)
-        elif request.after is not None and request.after != (previous.number if previous else 0):
-            written = previous and previous.number > request.after
-            reason = f"{request.after + 1} is already written" if written else f"{request.after} is no longer there"
-            await queue.put({"stage": "error", "error": f"Chapter {reason}."})
-            return
+                revision = Revision(current, request.change, corrected_since(state, before))
         elif previous:
             previous.own_choice = request.own_choice or None
             offered = {choice.id for choice in previous.choices}
@@ -169,19 +167,17 @@ async def run_chapter_job(
             if not stop.keep:
                 raise GenerationStopped
             stop.clear()
+        stop.saving = True
+        await queue.put({"stage": "saving", "percent": 90, "message": "Saving the chapter..."})
 
         # Publish a new file, then atomically switch world.json to it. The previous version
         # remains readable if saving fails, and the reader can go back to it after success.
-        filename = f"chapter-{number:04d}-{uuid.uuid4().hex}.md" if replaced else None
-        try:
-            chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number, filename)
-        except OSError as exc:
-            raise _NotSaved(number, exc, draft.markdown) from exc
+        chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number)
         chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if replaced:
             # Also for people who first appeared in the chapter that is replaced
-            keep_corrections(state, latest, number)
-            add_version(chapter, latest)
+            keep_corrections(state, before, number)
+            add_version(chapter, before)
             chapter.image_model_used = replaced.image_model_used
             prior_scene = find_chapter_scene_path(dirs["base"], slug, replaced)
             chapter.scene_filename = prior_scene.removeprefix(f"/worlds/{slug}/media/scenes/") if prior_scene else ""
@@ -191,7 +187,7 @@ async def run_chapter_job(
             await in_thread(save_world, slug, cfg, state, dirs)
         except OSError as exc:
             file = dirs["base"] / "chapters" / chapter.filename
-            raise _NotSaved(number, exc, draft.markdown, file) from exc
+            raise ChapterNotSavedError(number, exc, draft.markdown, file) from exc
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
             subject = "the picture"
@@ -230,37 +226,28 @@ async def run_chapter_job(
                 reason = describe_error(exc, "Something went wrong while drawing it.")
                 warnings.append(f"Chapter {number} is saved, but its picture failed. {reason}")
         if replaced:
-            await in_thread(delete_unused_portraits, dirs["base"], state)
+            await in_thread(delete_unused_pictures, dirs["base"], state)
             await in_thread(delete_unused_narration, dirs["base"], state)
 
         scene = find_chapter_scene_path(dirs["base"], slug, chapter)
-        chapter_data = serialize_chapter_response(slug, chapter, scene=scene)
+        chapter_data = serialize_chapter_response(slug, chapter, state, scene=scene)
         if warnings:
             chapter_data["warning"] = "\n".join(warnings)
         await queue.put({"stage": "complete", "percent": 100, "message": "Chapter saved", "chapter": chapter_data})
     except GenerationStopped:
         await queue.put({"stage": "stopped"})
+    except StoryChangedError as exc:
+        await queue.put({"stage": "error", "error": exc.explain()})
     except Exception as exc:
         logger.exception("Chapter job failed for %s", job_id)
         await queue.put(
             {
                 "stage": "error",
                 "error": describe_error(exc, "Something went wrong while writing. The log has the details."),
-                "unsaved": exc.chapter if isinstance(exc, _NotSaved) else None,
+                "unsaved": exc.chapter if isinstance(exc, ChapterNotSavedError) else None,
                 "job_id": job_id,
             }
         )
-
-
-class _NotSaved(LivingStoryworldError):
-    """The chapter comes along, so that the reader can still copy it."""
-
-    def __init__(self, number: int, reason: OSError, chapter: str, file: Optional[Path] = None) -> None:
-        super().__init__(
-            f"Chapter {number} could not be saved: {reason.strerror or reason}",
-            help_text=f"Its text is in {file}" if file else None,
-        )
-        self.chapter = chapter
 
 
 def _in_own_thread(function, *args, **kwargs) -> asyncio.Future:

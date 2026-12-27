@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { ChapterOptions, FinishedChapter } from "../../api/types";
+import type {
+  ChapterOptions,
+  FinishedChapter,
+  SettingsResponse,
+} from "../../api/types";
 import { useEventStream } from "../../hooks/useEventStream";
 import { readSaved, save } from "../../shared/storage";
+import { servicesAway } from "../settings/services";
 
 const queueKey = "storyworld.queue";
 
@@ -10,16 +15,14 @@ export type WritingRequest = {
   slug: string;
   /** The chapter it writes. */
   number: number;
+  /** The file of the latest chapter at the time. It has to be the same one still. */
+  latest: string;
   /** The ones at the time. They can change while it waits. */
   options: ChapterOptions;
+  /** The services outside the network that the reader knew it would go to. */
+  services?: string[];
 } & (
-  | {
-      kind: "next";
-      /** The chapter it answers, 0 before the first one. */
-      after: number;
-      choice_id?: string;
-      own_choice?: string;
-    }
+  | { kind: "next"; choice_id?: string; own_choice?: string }
   | { kind: "rewrite"; change?: string }
 );
 
@@ -36,17 +39,21 @@ export type Failure = {
   message: string;
   /** Missing when the chapter is there, but something is wrong with it. */
   request?: WritingRequest;
+  /** What writes it after all. */
+  action?: string;
   /** The text of a chapter that could not be saved. */
   unsaved?: string;
 };
 
 /** Writes one chapter at a time. Requests made meanwhile wait for their turn. */
 export function useWriter({
+  settings,
   waiting,
   onSaved,
   onFinished,
   onFailed,
 }: {
+  settings: SettingsResponse | null;
   /** Something else has to be done before the next chapter. */
   waiting: boolean;
   /** The chapter can be read. Its picture may still be on its way. */
@@ -92,21 +99,29 @@ export function useWriter({
   const stage = job ? (stream.progress?.stage ?? "init") : "";
   const number = stream.progress?.number ?? job?.number;
 
-  const launch = async (request: WritingRequest) => {
-    const { slug, options } = request;
+  const launch = async (request: WritingRequest, waited = false) => {
+    const { slug, latest, options, services } = request;
     setStarting(request);
     setSaved(false);
     setStoppedAt("");
     try {
+      if (waited && services) {
+        const now = servicesAway(await api.getSettings(), options);
+        const added = now.filter((service) => !services.includes(service));
+        if (added.length) {
+          const message = `Settings changed while this chapter was waiting. It would now go to ${added.join(" and ")}.`;
+          fail({ slug, message, request, action: "Write it" });
+          return;
+        }
+      }
       const { job_id } =
         request.kind === "next"
-          ? await api.startChapterGeneration(slug, {
+          ? await api.startChapterGeneration(slug, latest, {
               ...options,
-              after: request.after,
               choice_id: request.choice_id,
               own_choice: request.own_choice,
             })
-          : await api.rerollChapter(slug, request.number, {
+          : await api.rerollChapter(slug, latest, request.number, {
               ...options,
               change: request.change,
             });
@@ -133,7 +148,7 @@ export function useWriter({
     if (!queued.length || job || starting || waiting || blocked) return;
     const [next, ...later] = queued;
     setQueued(later);
-    void launch(next);
+    void launch(next, true);
   }, [queued, job, starting, waiting, blocked]);
 
   const current = job
@@ -156,8 +171,17 @@ export function useWriter({
     stopping: !!stage && stoppedAt === stage,
     queued,
     failures,
-    start(request: WritingRequest) {
-      setFailures((all) => all.filter(({ slug }) => slug !== request.slug));
+    start(wanted: WritingRequest) {
+      const request = settings
+        ? { ...wanted, services: servicesAway(settings, wanted.options) }
+        : wanted;
+      setFailures((all) =>
+        all.flatMap((failure) => {
+          if (failure.slug !== request.slug) return [failure];
+          // Its text would be lost, and the next one is different.
+          return failure.unsaved ? [{ ...failure, request: undefined }] : [];
+        }),
+      );
       if (job || starting || waiting) setQueued((all) => [...all, request]);
       else void launch(request);
     },
@@ -187,7 +211,11 @@ export function useWriter({
       if (!job) return;
       setStoppedAt(stage);
       try {
-        await api.stopChapterJob(job.slug, job.id, keep);
+        await api.stopChapterJob(
+          job.slug,
+          job.id,
+          stage === "image" ? { picture: true } : { keep },
+        );
       } catch (reason) {
         setStoppedAt("");
         throw reason;

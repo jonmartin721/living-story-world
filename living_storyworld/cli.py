@@ -15,7 +15,7 @@ from typing import Optional
 from .book import FORMATS, export_book, file_name, read_book
 from .config import STYLE_PACKS
 from .exceptions import LivingStoryworldError
-from .generator import generate_chapter, resolve_image_model, resolve_text_model
+from .generator import ChapterNotSavedError, generate_chapter, resolve_image_model, resolve_text_model
 from .image import redraw
 from .models import Chapter
 from .presets import PRESETS
@@ -54,7 +54,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         raise SystemExit(f'There already is a world "{args.slug}". Choose another --slug.')
     except ValueError as exc:
         raise SystemExit(str(exc))
-    print(f"Created {slug}, which is now the current world")
+    print(f"Created {slug}{', which is now the current world' if get_current_world() == slug else ''}")
 
 
 def cmd_use(args: argparse.Namespace) -> None:
@@ -90,8 +90,12 @@ def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) 
         focus=args.focus,
         settings=settings,
     )
-    save_world(slug, cfg, state, dirs)
-    print(f"Wrote chapter {chapter.number}: {chapter.title} ({dirs['chapters'] / chapter.filename})")
+    file = dirs["chapters"] / chapter.filename
+    try:
+        save_world(slug, cfg, state, dirs)
+    except OSError as exc:
+        raise ChapterNotSavedError(chapter.number, exc, "", file) from exc
+    print(f"Wrote chapter {chapter.number}: {chapter.title} ({file})")
     if chapter.choices:
         print(_list_choices(chapter))
 
@@ -339,6 +343,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     except DamagedWorldError as exc:
         raise SystemExit(f"This world can't be opened. {exc.explain()}") from exc
     except LivingStoryworldError as exc:
+        if isinstance(exc, ChapterNotSavedError):
+            print(exc.chapter)
         raise SystemExit(exc.explain()) from exc
     except OSError as exc:
         raise SystemExit(str(exc)) from exc
