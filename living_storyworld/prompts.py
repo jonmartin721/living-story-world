@@ -277,7 +277,8 @@ def _example(schema: dict):
     return [_example(schema["items"])] if schema["type"] == "array" else "..."
 
 
-def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[dict[str, str]]:
+def notes_messages(cfg: WorldConfig, chapter: str, people: str = "", places: str = "") -> list[dict[str, str]]:
+    """people and places are the ones the notes already have."""
     fields = [
         "summary: 3 to 5 sentences covering every event, discovery, promise and change that later chapters must "
         "respect. Name the people involved.",
@@ -303,15 +304,9 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
     shape = json.dumps(_example(notes_schema(cfg.enable_choices)))
     user = "".join(
         [
-            section(
-                "Characters already in the notes",
-                "\n".join(
-                    f"- {with_other_names(item)}" + (f". Looks: {item.looks}" if item.looks else "")
-                    for item in state.characters.values()
-                ),
-            ),
-            section("Places already in the notes", ", ".join(map(with_other_names, state.locations.values()))),
-            section("Chapter", markdown),
+            section("Characters already in the notes", people),
+            section("Places already in the notes", places),
+            section("Chapter", chapter),
             section("Fill in this JSON object", f"{shape}\n\n" + "\n".join(f"- {field}" for field in fields)),
         ]
     )

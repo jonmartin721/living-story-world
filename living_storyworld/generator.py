@@ -12,7 +12,18 @@ from uuid import uuid4
 
 from .chapter_text import ends_with_abbreviation, without_comments
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
-from .memory import cuts_previous_chapter, people_of, remember, story_so_far, without_number
+from .memory import (
+    UNSPACED,
+    cuts_previous_chapter,
+    known_people,
+    known_places,
+    people_of,
+    prose,
+    remember,
+    story_so_far,
+    without_middle,
+    without_number,
+)
 from .models import (
     Chapter,
     ChapterNotes,
@@ -32,7 +43,13 @@ from .storage import write_text
 logger = logging.getLogger(__name__)
 
 CHARACTERS_PER_TOKEN = 3.6
+# Models take about a token for each of these, and about half of one for a letter of the other alphabets.
+WHOLE_TOKENS = re.compile(f"[{UNSPACED}\uac00-\ud7a3]")
+HALF_TOKENS = re.compile("[\u0370-\u0dff]")
 PLAN_CHARACTERS = 2000
+NOTES_TOKENS = 1200
+# Room for the people and places in the notes, however long the chapter is.
+KNOWN_CHARACTERS = 1500
 # A model that repeats itself may never stop. Chapters can be three times as long as asked for.
 LONGEST_REPLY = 40_000
 LONGEST_CHAPTER = 8
@@ -131,6 +148,7 @@ def ask_for_json(
     cfg: Optional[WorldConfig] = None,
     *,
     settings: Optional[UserSettings] = None,
+    provider: Optional[TextProvider] = None,
     on_text: Optional[OnText] = None,
 ) -> T:
     """Return read(reply), asking a second time if the reply is not JSON or read() rejects it."""
@@ -139,7 +157,9 @@ def ask_for_json(
         if on_text:
             on_text("")  # Nothing is asked once the reader has stopped it.
         follow = _up_to(LONGEST_REPLY, on_text)
-        result = ask(messages, temperature, cfg, settings=settings, schema=schema, on_text=follow)
+        result = ask(
+            messages, temperature, cfg, settings=settings, provider=provider, schema=schema, on_text=follow
+        )
         reply = result.content
         try:
             # Models that cannot enforce a schema tend to wrap the object in a code fence or a remark.
@@ -164,14 +184,24 @@ def _up_to(limit: int, on_text: Optional[OnText]) -> OnText:
     return follow
 
 
-def _story_budget(settings, context: int, words: int, prompt: Messages) -> int:
-    """How many characters of the story so far fit next to the rest of the prompt and the reply."""
+def _tokens(text: str) -> float:
+    """About how many tokens a model needs for a text."""
+    whole, half = len(WHOLE_TOKENS.findall(text)), len(HALF_TOKENS.findall(text))
+    return whole + half / 2 + (len(text) - whole - half) / CHARACTERS_PER_TOKEN
+
+
+def _prompt_tokens(prompt: Messages) -> float:
+    return sum(_tokens(message["content"]) for message in prompt)
+
+
+def _characters(tokens: float, like: str) -> int:
+    """About how many characters of a text such as like fit in a number of tokens."""
+    return max(0, int(tokens * (len(like) / _tokens(like) if like else CHARACTERS_PER_TOKEN)))
+
+
+def _reasoning_tokens(settings: UserSettings, context: int) -> int:
     local = settings.text_provider in {"local", "ollama"}
-    reasoning = context // 4 if local and settings.local_reasoning_effort != "none" else 0
-    # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
-    reply = min(int(words * 2.5), context // 2)
-    room = (context - reply - reasoning) * CHARACTERS_PER_TOKEN
-    return max(0, int(room) - sum(len(message["content"]) for message in prompt))
+    return context // 4 if local and settings.local_reasoning_effort != "none" else 0
 
 
 def write_chapter(
@@ -197,8 +227,19 @@ def write_chapter(
     ask_writer = partial(ask, temperature=WRITING_TEMPERATURE, cfg=cfg, settings=settings, provider=provider)
     context = provider.context_for(resolve_text_model(cfg, settings))
     words = expected_words(chapter_length, revision)
-    budget = max(0, _story_budget(settings, context, words, prompt("")) - PLAN_CHARACTERS)
+    # Without the story so far, which is made to fit in the rest.
+    needed = _prompt_tokens(prompt(""))
+    if needed > context:
+        raise LivingStoryworldError(
+            f"This needs a context size of more than {needed:,.0f} tokens, and the model runs with {context:,}",
+            help_text="Shorten the world's lore, notes and instructions, or give the model more context",
+        )
+    # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
+    reply = min(int(words * 2.5), context // 2)
     chapters_dir = base_dir / "chapters"
+    previous = prose(chapters_dir, state.chapters[-1]) if state.chapters else ""
+    room = _characters(context - needed - reply - _reasoning_tokens(settings, context), like=previous)
+    budget = max(0, room - PLAN_CHARACTERS)
     story = story_so_far(state, chapters_dir, "\n".join(filter(None, wanted)), budget)
     plan = ""
     if not revision:
@@ -231,12 +272,34 @@ def write_chapter(
         return draft
     if draft is None:
         raise LivingStoryworldError("The model wrote a title but no chapter. Try again or choose another model")
-    if context < USUAL_CONTEXT_TOKENS and cuts_previous_chapter(state, chapters_dir, story):
-        draft.warning = (
-            f"The model runs with a context size of {context:,} tokens, so it could not read all of the "
-            f"previous chapter. Give it {USUAL_CONTEXT_TOKENS:,} or more to keep the story consistent."
-        )
+    if cuts_previous_chapter(state, chapters_dir, story):
+        if context < USUAL_CONTEXT_TOKENS:
+            draft.warning = (
+                f"The model runs with a context size of {context:,} tokens, so it could not read all of the "
+                f"previous chapter. Give it {USUAL_CONTEXT_TOKENS:,} or more to keep the story consistent."
+            )
+        elif not revision and needed > context / 3:
+            draft.warning = (
+                "The lore, notes and instructions take up so much of the model's context size of "
+                f"{context:,} tokens that it could not read all of the previous chapter. Shorten them, or give the "
+                "model more context."
+            )
     return draft
+
+
+def _notes_request(
+    cfg: WorldConfig, state: WorldState, markdown: str, settings: UserSettings, context: int
+) -> Messages:
+    """A request for notes that leaves the model enough room to answer.
+
+    A chapter that is too long for the model loses its middle, because the choices depend on its ending.
+    """
+    room = context - NOTES_TOKENS - _prompt_tokens(notes_messages(cfg, "-", "-", "-"))
+    chapter = without_middle(markdown, max(0, _characters(room, like=markdown) - KNOWN_CHARACTERS))
+    left = _characters(room - _reasoning_tokens(settings, context) - _tokens(chapter), like=markdown)
+    known = max(KNOWN_CHARACTERS, left)
+    places = known_places(state, markdown, known // 4)
+    return notes_messages(cfg, chapter, known_people(state, markdown, known - len(places)), places)
 
 
 def take_notes(
@@ -251,6 +314,9 @@ def take_notes(
 
     Notes without a summary or choices are asked for again, but kept if the second try is no better.
     """
+    settings = settings or load_user_settings()
+    provider = _writing_provider(settings)
+    context = provider.context_for(resolve_text_model(cfg, settings))
     incomplete = None
 
     def read(data: dict) -> ChapterNotes:
@@ -274,12 +340,13 @@ def take_notes(
 
     try:
         return ask_for_json(
-            notes_messages(cfg, state, markdown),
+            _notes_request(cfg, state, markdown, settings, context),
             notes_schema(cfg.enable_choices),
             0.3,
             read,
             cfg,
             settings=settings,
+            provider=provider,
             on_text=on_text,
         )
     except LivingStoryworldError:

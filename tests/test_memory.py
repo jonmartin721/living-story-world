@@ -53,8 +53,11 @@ def test_more_room_means_more_chapters_in_full(story, tmp_path):
 def test_long_previous_chapter_keeps_its_ending(story, tmp_path):
     state = story(("Long.", "\n\n".join([FILLER] * 40 + ["The gate opened."])))
     text = story_so_far(state, tmp_path, "", 2_000)
+    assert "## How the previous chapter ended" in text
     assert "[...]" in text and "The gate opened." in text
     assert len(text) < 2_200
+    assert "## Summary of the previous chapter\nChapter 1: Title 1\nLong." in story_so_far(state, tmp_path, "", 0)
+    assert "## Previous chapter in full" in story_so_far(state, tmp_path, "", 10_000)
 
 
 def test_notes_kept_in_an_old_chapter_are_not_repeated(story, tmp_path):
@@ -216,6 +219,28 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
     assert len(prompts) == 2
     tokens = max(map(len, prompts)) / 3.6
     assert tokens < context - min({"short": 500, "long": 2000}[length] * 2.5, context / 2) + 200
+
+
+def test_languages_without_spaces_get_less_of_the_story(story, tmp_path, monkeypatch):
+    def longest(line):
+        state = story(*(("", "\n\n".join([line] * 300)) for _ in range(5)))
+        (tmp_path / "chapters").mkdir(exist_ok=True)
+        for chapter in state.chapters:
+            (tmp_path / chapter.filename).replace(tmp_path / "chapters" / chapter.filename)
+        prompts = []
+
+        def ask(messages, *args, **kwargs):
+            prompts.append(messages[1]["content"])
+            return TextGenerationResult("A plan or a chapter.", "local", "model", 0.0)
+
+        monkeypatch.setattr(generator, "ask", ask)
+        write_chapter(tmp_path, WorldConfig(title="Harbor", slug="harbor", theme="Rain"), state)
+        return max(map(len, prompts))
+
+    monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="local"))
+    monkeypatch.setattr(LocalProvider, "context_for", lambda self, model: 8192)
+    japanese = longest("港には一日中雨が降り、船は灰色の水の中で杭につながれたままだった。")
+    assert japanese < 8192 < longest(FILLER)
 
 
 def test_people_from_older_worlds_still_load():

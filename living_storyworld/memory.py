@@ -122,6 +122,13 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
     places = _places(state, budget // 10)
     latest = _latest_in_full(state.chapters, chapters_dir, budget // 2)
     earlier = state.chapters[: -len(latest)]
+    text = prose(chapters_dir, state.chapters[-1])
+    if len(latest) > 1:
+        heading = "Latest chapters in full"
+    elif text and text in latest[0]:
+        heading = "Previous chapter in full"
+    else:
+        heading = "How the previous chapter ended" if "[...]" in latest[0] else "Summary of the previous chapter"
     budget -= sum(len(part) for part in (*people, *places, *latest))
 
     recaps = _choose_recaps(earlier, wanted, budget)
@@ -133,7 +140,7 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
             section("Places", "\n".join(places)),
             section("Earlier chapters", "\n\n".join(recaps)),
             section("Passages from earlier chapters", "\n\n".join(passages)),
-            section("Latest chapters in full" if len(latest) > 1 else "Previous chapter in full", "\n\n".join(latest)),
+            section(heading, "\n\n".join(latest)),
         ]
     )
 
@@ -175,20 +182,21 @@ def _is_title(word: str) -> bool:
     return word.lower().rstrip(".") in TITLES
 
 
-def _mentions(scene: str, state: WorldState) -> list[tuple[int, Character]]:
-    """Everyone with known looks who is in the scene, with the position after their name."""
+def _mentions(text: str, state: WorldState) -> list[tuple[int, Character]]:
+    """Everyone who is in a text, with the position after their name."""
     everyone = [person for person in state.characters.values() if person.name.strip()]
     found = []
     for person in everyone:
         longest_first = sorted(_names_in_text(person, everyone), key=len, reverse=True)
-        mention = re.search("|".join(map(_pattern, longest_first)), scene)
-        if person.looks and mention:
+        mention = re.search("|".join(map(_pattern, longest_first)), text)
+        if mention:
             found.append((mention.end(), person))
     return sorted(found, key=lambda entry: entry[0])
 
 
 def people_in(scene: str, state: WorldState) -> list[Character]:
-    return [person for _, person in _mentions(scene, state)]
+    """Everyone in a scene whose looks are known."""
+    return [person for _, person in _mentions(scene, state) if person.looks]
 
 
 def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()) -> str:
@@ -200,6 +208,8 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
     numbers = {person.id: number for number, person in enumerate(pictured, 1)}
     for end, person in reversed(_mentions(scene, state)):
         looks = (person.looks or "").strip().rstrip(".")
+        if not looks:
+            continue
         if person.id in numbers:
             looks = f"the person in image {numbers[person.id]}, {looks}"
         scene = f"{scene[:end]} ({looks}){scene[end:]}"
@@ -208,17 +218,18 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
 
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:
     """Whether story, made by story_so_far, leaves out some or all of the previous chapter."""
-    return bool(state.chapters) and _prose(chapters_dir, state.chapters[-1]) not in story
+    return bool(state.chapters) and prose(chapters_dir, state.chapters[-1]) not in story
 
 
 def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) -> list[str]:
     """The previous chapter, cut to its ending if it is long, and those before it that fit whole."""
     *before, previous = chapters[-FULL_CHAPTERS:]
-    text = _ending(_prose(chapters_dir, previous), budget)
+    whole = prose(chapters_dir, previous)
+    text = _ending(whole, budget)
     latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else _recap(previous)]
-    for chapter in reversed(before):
+    for chapter in reversed(before if text == whole else []):
         budget -= len(latest[0])
-        text = _prose(chapters_dir, chapter)
+        text = prose(chapters_dir, chapter)
         if not text or len(text) > budget:
             break
         latest.insert(0, f"Chapter {chapter.number}: {chapter.title}\n\n{text}")
@@ -242,6 +253,25 @@ def _places(state: WorldState, limit: int) -> list[str]:
     return _that_fit([_described(place, limit) for place in reversed(state.locations.values())], limit)
 
 
+def known_people(state: WorldState, chapter: str, limit: int) -> str:
+    """The names and looks of everyone in a chapter, and of the others if they fit, the most recently seen first."""
+    here = {person.id for _, person in _mentions(chapter, state)}
+    everyone = sorted(
+        state.characters.values(), key=lambda person: (person.id in here, person.last_seen or 0), reverse=True
+    )
+    lines = [
+        f"- {with_other_names(person)}" + (f". Looks: {_shortened(person.looks, limit // 6)}" if person.looks else "")
+        for person in everyone
+    ]
+    return "\n".join(_that_fit(lines, limit))
+
+
+def known_places(state: WorldState, chapter: str, limit: int) -> str:
+    text = chapter.casefold()
+    everywhere = sorted(reversed(state.locations.values()), key=lambda place: place.name.casefold() not in text)
+    return ", ".join(_that_fit([with_other_names(place) for place in everywhere], limit))
+
+
 def _described(entry: Character | Location, limit: int) -> str:
     return f"- {with_other_names(entry)}: {_shortened(entry.description or 'no description', limit // 6)}"
 
@@ -254,9 +284,9 @@ def _shortened(text: str, limit: int) -> str:
 def _that_fit(lines: list[str], limit: int) -> list[str]:
     chosen = []
     for line in lines:
-        if len(line) <= limit:
+        if len(line) < limit:
             chosen.append(line)
-            limit -= len(line)
+            limit -= len(line) + 1
     return chosen
 
 
@@ -291,7 +321,7 @@ def _choose_passages(chapters: list[Chapter], chapters_dir: Path, wanted: str, b
     paragraphs = [
         f"Chapter {chapter.number}: {paragraph}"
         for chapter in chapters
-        for paragraph in _prose(chapters_dir, chapter).split("\n\n")
+        for paragraph in prose(chapters_dir, chapter).split("\n\n")
         if len(paragraph) > 80
     ]
     chosen = []
@@ -313,7 +343,7 @@ def _rank(texts: list[str], wanted: str) -> list[int]:
     return sorted((index for index, score in enumerate(scores) if score), key=lambda index: -scores[index])
 
 
-def _prose(chapters_dir: Path, chapter: Chapter) -> str:
+def prose(chapters_dir: Path, chapter: Chapter) -> str:
     """A saved chapter without its heading."""
     try:
         return without_title((chapters_dir / chapter.filename).read_text(encoding="utf-8"), chapter.title)
@@ -343,11 +373,21 @@ def _ending(text: str, limit: int) -> str:
     return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
 
 
+def without_middle(text: str, limit: int) -> str:
+    """The text, or as many of its first and last paragraphs as fit."""
+    if len(text) <= limit:
+        return text
+    paragraphs = re.split(r"\n+", text)
+    start = _within(paragraphs, limit // 3)
+    end = _within(reversed(paragraphs[len(start) :]), limit - limit // 3)
+    return "\n\n".join([*start, "[...]", *reversed(end)])
+
+
 def _within(texts, limit: int) -> list[str]:
-    """The first texts that fit in limit characters together."""
+    """The first texts that fit in limit characters together, with the empty lines between them."""
     kept = []
     for text in texts:
-        limit -= len(text)
+        limit -= len(text) + 2
         if limit < 0:
             break
         kept.append(text)

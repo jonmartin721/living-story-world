@@ -20,7 +20,16 @@ from living_storyworld.generator import (
     world_model,
     write_chapter,
 )
-from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft, WorldConfig, WorldState
+from living_storyworld.models import (
+    Chapter,
+    ChapterNotes,
+    Character,
+    Choice,
+    GeneratedChapterDraft,
+    Location,
+    WorldConfig,
+    WorldState,
+)
 from living_storyworld.prompts import PLANNER, Revision, chapter_messages, notes_messages, notes_schema
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
@@ -287,6 +296,18 @@ class TestWriteChapter:
         assert ("4,096 tokens" in warning) == warned
 
 
+    def test_fields_that_leave_no_room_for_the_story_are_pointed_out(self, model, tmp_path):
+        (tmp_path / "chapters").mkdir()
+        (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "Rain fell all day.\n\n" * 500, encoding="utf-8")
+        state = WorldState(chapters=[Chapter(number=1, title="One", filename="1.md")], next_chapter=2)
+        model.replies = ["# Two\n\nBryn rows out."] * 2
+        assert not write_chapter(tmp_path, world(memory="A harbor. " * 100), state).warning
+        assert "8,192 tokens" in write_chapter(tmp_path, world(memory="A harbor. " * 1000), state).warning
+        full = world(memory="A harbor. " * 1000, authors_note="Tense. " * 700, world_instructions="Slow. " * 800)
+        with pytest.raises(LivingStoryworldError, match="context size of more than"):
+            write_chapter(tmp_path, full, state, focus="The gate. " * 1000)
+        assert len(model.requests) == 2
+
     def test_the_context_size_is_the_one_of_the_worlds_own_model(self, model):
         model.settings.default_text_model = "everyday-model"
         model.replies = ["# One\n\nRain."]
@@ -313,7 +334,23 @@ class TestTakeNotes:
         model.replies = [json.dumps(NOTES)]
         assert take_notes(world(), WorldState(), "Story").choices == []
         assert "choices" not in model.requests[0]["schema"]["properties"]
-        assert "choices" not in notes_messages(world(), WorldState(), "Story")[1]["content"]
+        assert "choices" not in notes_messages(world(), "Story")[1]["content"]
+
+    def test_the_request_fits_however_much_the_notes_have(self, model):
+        looks = "a tall woman with cropped red hair and a tarred coat " * 4
+        names = [f"Bryn{number}" for number in range(200)]
+        state = WorldState(
+            characters={name: Character(id=name, name=name, looks=looks, last_seen=number) for number, name in enumerate(names)},
+            locations={f"pier-{number}": Location(id=f"pier-{number}", name=f"Pier {number}") for number in range(200)},
+        )
+        chapter = "\n\n".join(["Bryn3 opens.", *["Rain fell on Pier 7 all day long."] * 900, "Bryn4 closes."])
+        for text in (chapter[:6000], chapter):
+            model.replies = [json.dumps(NOTES)]
+            take_notes(world(), state, text)
+            asked = "".join(message["content"] for message in model.requests[-1]["messages"])
+            assert len(asked) / 3.6 + 1200 <= 8192
+            assert "- Bryn3. Looks: a tall woman" in asked and "Pier 7, Pier" in asked
+        assert "Bryn3 opens." in asked and "[...]" in asked and "Bryn4 closes." in asked
 
     @pytest.mark.parametrize("reply", ["```json\n{}\n```", "Here you go: {} Enjoy!"])
     def test_accepts_json_with_something_around_it(self, model, reply):
