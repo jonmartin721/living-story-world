@@ -115,4 +115,4 @@ def test_the_web_app_opens_when_no_command_is_given(monkeypatch):
     monkeypatch.setattr(Server, "run", run)
     monkeypatch.setattr("webbrowser.open", opened.put)
     main([])
-    assert opened.get(timeout=5) == "http://localhost:8001"
+    assert opened.get(timeout=5) == "http://127.0.0.1:8001"

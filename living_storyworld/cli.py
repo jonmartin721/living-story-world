@@ -291,9 +291,10 @@ def main(argv: Optional[list[str]] = None) -> None:
         import webbrowser
         from threading import Thread
 
-        from .server import Server, listen
+        from .server import HOST, Server, listen
 
-        url = f"http://localhost:{args.port}"
+        # Not localhost, which can lead to another program that uses the port with IPv6.
+        url = f"http://{HOST}:{args.port}"
         try:
             listener = listen(args.port)
         except OSError:

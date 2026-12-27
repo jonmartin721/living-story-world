@@ -177,7 +177,7 @@ python3 -m venv .venv
 .venv/bin/python -m living_storyworld
 ```
 
-The app then opens in your browser at `http://localhost:8001`.
+The app then opens in your browser at `http://127.0.0.1:8001`.
 
 </details>
 
