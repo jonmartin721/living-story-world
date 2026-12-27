@@ -63,6 +63,20 @@ it("changes nothing when the one in use answers", async () => {
   expect(onSettings).not.toHaveBeenCalled();
 });
 
+it("doesn't call a server without models ready", async () => {
+  running({ ...ollama, models: [] });
+  const onSettings = show();
+  expect(
+    await screen.findByText("Download a model in Ollama, then look again."),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/no models/)).toBeInTheDocument();
+  expect(screen.queryByText("In use")).toBeNull();
+  expect(
+    screen.getByRole("link", { name: "How to set up a model" }),
+  ).toBeInTheDocument();
+  expect(onSettings).not.toHaveBeenCalled();
+});
+
 it("prefers a server with a loaded model to one without", async () => {
   const [model] = llamaCpp.models;
   running(
