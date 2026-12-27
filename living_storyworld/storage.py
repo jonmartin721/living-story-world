@@ -92,8 +92,8 @@ class WorldLock:
             logging.warning("%s can't be locked: %s", self._path, exc)  # Some network drives
 
     def release(self) -> None:
+        # The file stays. Another program may have opened it to lock it next.
         self._file.close()
-        delete_file(self._path)
 
     def __enter__(self) -> WorldLock:
         return self

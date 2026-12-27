@@ -153,7 +153,8 @@ except WorldBusyError:
             with WorldLock("lake"), pytest.raises(WorldBusyError):
                 WorldLock("harbor")
         assert other_program() == "free"
-        assert list((tmp_path / "worlds").rglob("harbor")) == []
+        with WorldLock("harbor"):
+            pass
 
 
 def test_atomic_save_retains_previous_json_on_replace_failure(tmp_path):
