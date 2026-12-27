@@ -28,6 +28,7 @@ from living_storyworld.api.dependencies import (
     load_world_async,
 )
 from living_storyworld.api.generate import (
+    WorldRequest,
     _generate_random_world,
     generate_world,
 )
@@ -533,7 +534,7 @@ class TestGenerateAPI:
             "living_storyworld.api.generate._generate_random_world",
             return_value=mock_world,
         ):
-            response = await generate_world()
+            response = await generate_world(WorldRequest())
             assert response.title == "Test World"
             assert response.theme == "A theme"
 

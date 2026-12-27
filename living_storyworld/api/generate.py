@@ -18,6 +18,10 @@ executor = ThreadPoolExecutor(max_workers=2)
 MATURITY_LEVELS = ["general", "teen", "mature", "explicit"]
 
 
+class WorldRequest(BaseModel):
+    maturity_level: Literal["general", "teen", "mature", "explicit"] = "general"
+
+
 class WorldResponse(BaseModel):
     title: str
     theme: str
@@ -189,9 +193,9 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
         return {**random.choice(fitting), "is_sample": True}
 
 
-@router.get("/world", response_model=WorldResponse)
-async def generate_world(maturity_level: Literal["general", "teen", "mature", "explicit"] = "general"):
+@router.post("/world", response_model=WorldResponse)
+async def generate_world(request: WorldRequest):
     """Generate a complete random world configuration using AI, for the audience the reader chose"""
     loop = asyncio.get_event_loop()
-    world_data = await loop.run_in_executor(executor, _generate_random_world, maturity_level)
+    world_data = await loop.run_in_executor(executor, _generate_random_world, request.maturity_level)
     return WorldResponse(**world_data)

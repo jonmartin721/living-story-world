@@ -134,6 +134,7 @@ def ask_for_json(
     on_text: Optional[OnText] = None,
 ) -> T:
     """Return read(reply), asking a second time if the reply is not JSON or read() rejects it."""
+    settings = settings or load_user_settings()
     for attempt in (1, 2):
         if on_text:
             on_text("")  # Nothing is asked once the reader has stopped it.

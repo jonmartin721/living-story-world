@@ -367,6 +367,21 @@ class TestAsk:
             ask_for_json([{"role": "user", "content": "Notes"}], {}, 0.3, dict)
         assert len(model.requests) == 1
 
+    def test_a_second_try_goes_to_the_same_service(self, model, monkeypatch):
+        settings = iter([UserSettings(text_provider="local"), UserSettings(text_provider="gemini")])
+        monkeypatch.setattr(generator, "load_user_settings", lambda: next(settings))
+        services = []
+        writing_provider = generator._writing_provider
+
+        def remember(settings):
+            services.append(settings.text_provider)
+            return writing_provider(settings)
+
+        monkeypatch.setattr(generator, "_writing_provider", remember)
+        model.replies = ["Not JSON", '{"title": "Harbor"}']
+        assert ask_for_json([{"role": "user", "content": "An idea"}], {}, 0.9, dict) == {"title": "Harbor"}
+        assert services == ["local", "local"]
+
     def test_missing_key_is_explained(self, monkeypatch):
         monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="openrouter"))
         with pytest.raises(LivingStoryworldError, match="OpenRouter API key not found. Add it in Settings"):

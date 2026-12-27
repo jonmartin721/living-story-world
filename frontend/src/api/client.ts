@@ -144,9 +144,10 @@ export const api = {
       method: "POST",
     }),
   getRandomWorld: (audience: string) =>
-    request<RandomWorldResponse>(
-      `/api/generate/world?maturity_level=${encodeURIComponent(audience)}`,
-    ),
+    request<RandomWorldResponse>("/api/generate/world", {
+      method: "POST",
+      body: JSON.stringify({ maturity_level: audience }),
+    }),
   getChapterContent: (slug: string, chapterNumber: number) =>
     request<{ content: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/content`,
