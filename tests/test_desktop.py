@@ -1,6 +1,8 @@
 """The desktop window and the server behind it."""
 
 import socket
+import struct
+import sys
 from unittest.mock import MagicMock
 
 import pytest
@@ -24,6 +26,21 @@ def test_the_window_never_shows_what_another_program_has_on_the_port(taken_port)
     try:
         assert url != f"http://127.0.0.1:{taken_port}"
         assert requests.get(f"{url}/api/worlds", timeout=5).status_code == 200
+    finally:
+        server.should_exit = True
+
+
+def test_a_page_that_hangs_up_early_does_not_stop_the_server():
+    """Windows closed the port for everyone when a connection was given up before it was taken."""
+    server, url = desktop.start_server(0)
+    port = int(url.rpartition(":")[2])
+    try:
+        for _ in range(2000):
+            with socket.socket() as page:
+                page.setblocking(False)
+                page.connect_ex(("127.0.0.1", port))
+                page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
+        assert requests.get(f"{url}/api/health", timeout=5).status_code == 200
     finally:
         server.should_exit = True
 

@@ -17,7 +17,10 @@ class Server(uvicorn.Server):
     """Calls on_start once pages can be opened."""
 
     def __init__(self, on_start: Callable[[], object], log_level: str) -> None:
-        super().__init__(uvicorn.Config("living_storyworld.webapp:app", log_level=log_level))
+        # The usual loop on Windows closes the port for good when a page hangs up too early
+        # (https://github.com/python/cpython/issues/93821).
+        loop = "asyncio:SelectorEventLoop"
+        super().__init__(uvicorn.Config("living_storyworld.webapp:app", log_level=log_level, loop=loop))
         self._on_start = on_start
 
     async def startup(self, sockets: Optional[list[socket.socket]] = None) -> None:

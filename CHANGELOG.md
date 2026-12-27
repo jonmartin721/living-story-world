@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `setup` on the command line only asks for an API key when the service you choose needs one
 
 ### Fixed
+- On Windows, the app no longer stops answering until you restart it when a page gives up on a connection too early
 - The downloaded app keeps its worlds next to itself, wherever it's started from. A library it already has in the folder it's started from is still found
 - An API key that is set in the environment is no longer copied into the settings file or removed from use by **Delete all keys**. A new key that couldn't be saved is no longer used
 - Mistakes on the command line are explained in a sentence instead of a Python traceback, and `use` no longer accepts a world with the wrong capitals
