@@ -128,7 +128,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Living Storyworld",
     description="Web interface for Living Storyworld narrative generator",
-    version="3.0.0",
+    version="3.0.1",
     lifespan=lifespan,
 )
 
