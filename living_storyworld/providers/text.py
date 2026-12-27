@@ -195,6 +195,10 @@ class OpenAICompatibleProvider(TextProvider):
         reply, finish_reason, received = "", None, 0
         with client.chat.completions.create(**request, stream=True) as chunks:
             for chunk in chunks:
+                # Some servers send empty pieces for as long as the model thinks.
+                received += 1
+                if received > LONGEST_REASONING:
+                    raise endless_reply()
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
@@ -202,10 +206,7 @@ class OpenAICompatibleProvider(TextProvider):
                 reply += choice.delta.content or ""
                 # Servers send the reasoning in a field of its own, which has two names, or as part of the reply.
                 fields = ("content", "reasoning_content", "reasoning")
-                # Some send empty pieces for as long as the model thinks.
-                received += max(1, sum(len(getattr(choice.delta, name, None) or "") for name in fields))
-                if received > LONGEST_REASONING:
-                    raise endless_reply()
+                received += sum(len(getattr(choice.delta, name, None) or "") for name in fields)
                 on_text(without_reasoning(reply))
         return reply, finish_reason, None
 

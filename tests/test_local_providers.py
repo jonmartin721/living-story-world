@@ -98,6 +98,9 @@ def model_server(request, pages):
                 chunk = f"data: {json.dumps({'id': 'local', 'choices': [{'index': 0, **empty}]})}\n\n"
                 self.stream([lines.get(self.path, chunk)] * 40)
                 return
+            if body["model"] == "says-nothing":
+                self.stream([f"data: {json.dumps({'id': 'local', 'choices': []})}\n\n"] * 40)
+                return
             if body["model"] == "thinks-aside":
                 delta = {"index": 0, "delta": {"content": "", "reasoning": "Private reasoning"}}
                 self.stream([f"data: {json.dumps({'id': 'local', 'choices': [delta]})}\n\n"] * 3)
@@ -378,6 +381,23 @@ def test_nothing_is_sent_while_ollama_does_not_say_where_a_model_runs(model_serv
     assert [model.id for model in server(base_url=url).read_server().models] == ["installed-model"]
 
 
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+@pytest.mark.parametrize("answer", [404, {"error": "unknown"}, "not an object"])
+@pytest.mark.parametrize("model", ["my-writer", "my-writer:latest"])
+def test_the_list_of_ollama_counts_when_it_does_not_know_a_model(model_server, pages, server, answer, model):
+    url, requests = model_server
+    listed = {"name": "my-writer:latest", "remote_host": "https://ollama.com:443"}
+    pages.update({"/": "Ollama is running", "/api/show": answer, "/api/tags": {"models": [listed]}})
+    with pytest.raises(LivingStoryworldError, match="runs on Ollama's servers"):
+        server(base_url=url).generate(STORY, model=model)
+    assert not [path for path, _ in requests if "chat" in path]
+    del listed["remote_host"]
+    assert server(base_url=url).generate(STORY, model=model).content == "# The Lantern\nA story."
+    pages["/api/tags"] = 503
+    with pytest.raises(LivingStoryworldError, match="did not say whether"):
+        server(base_url=url).generate(STORY, model=model)
+
+
 def test_other_servers_may_fail_on_a_path_only_ollama_has(model_server, pages):
     url, _ = model_server
     pages["/api/show"] = 500
@@ -389,7 +409,7 @@ def test_a_model_that_never_stops_thinking_is_stopped(model_server, monkeypatch,
     for module in ("text", "local"):
         monkeypatch.setattr(f"living_storyworld.providers.{module}.LONGEST_REASONING", 20)
     seen = []
-    for model in (None, "thinks-forever", *(["thinks-aside"] if server is LocalProvider else [])):
+    for model in (None, "thinks-forever", *(["thinks-aside", "says-nothing"] if server is LocalProvider else [])):
         with pytest.raises(LivingStoryworldError, match="did not stop writing"):
             server(base_url=model_server[0]).generate(STORY, model=model, on_text=seen.append)
     assert not "".join(seen)

@@ -122,6 +122,7 @@ class LocalProvider(OpenAICompatibleProvider):
     check_timeout: Union[float, tuple[float, float]] = 8
     _contexts: dict[str, int]
     _details: dict[str, dict]
+    _remote: dict[str, bool]
 
     def __init__(self, api_key=None, *, base_url=None, settings: Optional["UserSettings"] = None):
         from ..settings import get_api_key_for_provider, load_user_settings
@@ -135,6 +136,7 @@ class LocalProvider(OpenAICompatibleProvider):
         self.context_tokens = settings.local_context_tokens
         self._contexts = {}
         self._details = {}
+        self._remote = {}
 
     def request_options(self, model, temperature):
         if self._in_the_cloud(model):
@@ -181,7 +183,15 @@ class LocalProvider(OpenAICompatibleProvider):
         if _named_as_cloud(model):
             return True
         try:
-            return bool(self._ask_ollama(model).get("remote_host"))
+            if model not in self._remote:
+                details = self._ask_ollama(model)
+                self._remote[model] = bool(details.get("remote_host")) or (
+                    # Without an answer about the model, the list has to do.
+                    not {"details", "model_info"} & details.keys()
+                    and self._is_ollama()
+                    and model in self._read_remote()
+                )
+            return self._remote[model]
         except requests.ConnectionError as exc:
             raise self.explain(exc) from exc
         except requests.RequestException as exc:
@@ -218,12 +228,17 @@ class LocalProvider(OpenAICompatibleProvider):
     def _without_remote(self, models: list[LocalModel]) -> list[LocalModel]:
         """Only Ollama lists models that run somewhere else."""
         try:
-            listed = _dicts(self._read("/api/tags").get("models"))
+            remote = self._read_remote()
         except requests.RequestException as exc:
             logger.debug("%s does not say where its models run: %s", self.base_url, exc)
             return models
-        remote = {entry.get("name") for entry in listed if entry.get("remote_host")}
         return [model for model in models if model.id not in remote]
+
+    def _read_remote(self) -> set[str]:
+        """The models that Ollama lists as running on its own servers. They can be asked for without the usual tag."""
+        listed = _dicts(self._read("/api/tags").get("models"))
+        names = [str(entry.get("name")) for entry in listed if entry.get("remote_host")]
+        return {*names, *(name.removesuffix(":latest") for name in names)}
 
     def _server(self, name: str, models: list[LocalModel]) -> LocalServer:
         for model in models:
