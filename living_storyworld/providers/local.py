@@ -401,7 +401,7 @@ class OllamaProvider(LocalProvider):
                         raise LivingStoryworldError(f"Ollama reported an error: {update['error']}")
                     message = update.get("message", {})
                     reply += message.get("content", "")
-                    received += len(message.get("content", "")) + len(message.get("thinking") or "")
+                    received += max(1, len(message.get("content", "")) + len(message.get("thinking") or ""))
                     if received > LONGEST_REASONING:
                         raise endless_reply()
                     if update.get("done"):

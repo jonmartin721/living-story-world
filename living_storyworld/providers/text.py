@@ -26,6 +26,8 @@ Messages = list[dict[str, str]]
 HOSTED_CONTEXT_TOKENS = 32_768
 # In characters. Some models think longer than they write, and a few never stop.
 LONGEST_REASONING = 400_000
+# Not every server uses the ones from OpenAI's API. An unknown one is not trusted to be a good ending.
+GOOD_ENDINGS = {"stop", "eos", "eos_token", "end_turn", "stop_sequence", "tool_calls", "function_call"}
 
 
 def _init_api_key(
@@ -126,7 +128,11 @@ class TextProvider(ABC):
             return LivingStoryworldError(f"{self.provider_name} closed the connection before the end")
         if finish_reason == "content_filter":
             return ContentPolicyError(self.provider_name)
-        return self._out_of_room() if finish_reason == "length" else None
+        if finish_reason in {"length", "max_tokens", "model_length"}:
+            return self._out_of_room()
+        if finish_reason in GOOD_ENDINGS:
+            return None
+        return LivingStoryworldError(f"{self.provider_name} stopped before the end and gave this reason: {finish_reason}")
 
     def _out_of_room(self) -> LivingStoryworldError:
         return LivingStoryworldError(
@@ -194,8 +200,10 @@ class OpenAICompatibleProvider(TextProvider):
                 choice = chunk.choices[0]
                 finish_reason = choice.finish_reason or finish_reason
                 reply += choice.delta.content or ""
-                # Servers send the reasoning in a field of its own or as part of the reply.
-                received += len(choice.delta.content or "") + len(getattr(choice.delta, "reasoning_content", "") or "")
+                # Servers send the reasoning in a field of its own, which has two names, or as part of the reply.
+                fields = ("content", "reasoning_content", "reasoning")
+                # Some send empty pieces for as long as the model thinks.
+                received += max(1, sum(len(getattr(choice.delta, name, None) or "") for name in fields))
                 if received > LONGEST_REASONING:
                     raise endless_reply()
                 on_text(without_reasoning(reply))

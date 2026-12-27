@@ -91,8 +91,19 @@ def model_server(request, pages):
             if body["model"] == "not-installed":
                 self.send({"error": "model 'not-installed' not found"}, status=404)
                 return
+            if body["model"] == "thinks-forever":
+                # Reasoning in a field of its own, or pieces with nothing in them.
+                empty = {"message": {"content": ""}} if self.path == "/api/chat" else {"delta": {"content": ""}}
+                lines = {"/api/chat": json.dumps(empty) + "\n"}
+                chunk = f"data: {json.dumps({'id': 'local', 'choices': [{'index': 0, **empty}]})}\n\n"
+                self.stream([lines.get(self.path, chunk)] * 40)
+                return
+            if body["model"] == "thinks-aside":
+                delta = {"index": 0, "delta": {"content": "", "reasoning": "Private reasoning"}}
+                self.stream([f"data: {json.dumps({'id': 'local', 'choices': [delta]})}\n\n"] * 3)
+                return
             pieces = ["<think>Private ", "reasoning</think>\n", "# The Lantern\n", "A story."]
-            finish_reason = {"too-long": "length", "cut-off": None}.get(body["model"], "stop")
+            finish_reason = {"too-long": "length", "cut-off": None, "broken": "error"}.get(body["model"], "stop")
             if self.path == "/api/chat":
                 last = {"message": {"content": ""}, "done": True, "done_reason": finish_reason}
                 self.stream(
@@ -181,7 +192,14 @@ def test_schema_is_dropped_when_the_model_cannot_enforce_it(model_server):
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
-@pytest.mark.parametrize("model, why", [("too-long", "output limit|ran out of context"), ("cut-off", "closed the connection")])
+@pytest.mark.parametrize(
+    "model, why",
+    [
+        ("too-long", "output limit|ran out of context"),
+        ("cut-off", "closed the connection"),
+        ("broken", "gave this reason: error"),
+    ],
+)
 def test_a_reply_that_ended_early_says_why(model_server, server, model, why):
     url, _ = model_server
     provider = server(base_url=url)
@@ -371,8 +389,9 @@ def test_a_model_that_never_stops_thinking_is_stopped(model_server, monkeypatch,
     for module in ("text", "local"):
         monkeypatch.setattr(f"living_storyworld.providers.{module}.LONGEST_REASONING", 20)
     seen = []
-    with pytest.raises(LivingStoryworldError, match="did not stop writing"):
-        server(base_url=model_server[0]).generate(STORY, on_text=seen.append)
+    for model in (None, "thinks-forever", *(["thinks-aside"] if server is LocalProvider else [])):
+        with pytest.raises(LivingStoryworldError, match="did not stop writing"):
+            server(base_url=model_server[0]).generate(STORY, model=model, on_text=seen.append)
     assert not "".join(seen)
 
 
