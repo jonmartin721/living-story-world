@@ -66,6 +66,16 @@ class TestCorrect:
         assert helene.other_names == ["Hélène"]
         assert people_in("Hélène waves.", state) == people_in("HÉLÈNE waves.", state) == [helene]
 
+    def test_someone_who_is_only_in_another_version_keeps_their_old_name(self):
+        anton = person("Anton", other_names=["Tomas"], corrected=["name"])
+        state = story(person("Lea"), chapters=[chapter(1, "Lea", versions=[after(2, person("Tomas"))])])
+        state.absent_characters["tomas"] = anton
+        with pytest.raises(NameTakenError, match="Earlier chapters call Anton Tomas."):
+            correct(state, "characters", "lea", {"name": "Tomas"})
+        # With the same name in both versions, they are the same person.
+        correct(state, "characters", "lea", {"name": "Anton"})
+        assert names(state) == ["Anton"]
+
     def test_a_name_from_earlier_chapters_stays_with_its_owner(self):
         """Those chapters and their pictures would be about both."""
         state = story(person("Ines"), person("Tomas"), chapters=[chapter(1, "Ines", "Tomas")])
@@ -230,6 +240,18 @@ class TestForget:
         (version,) = state.chapters[0].other_versions
         assert version.after["characters"] == {} and version.chapter.characters_in_scene == []
 
+    def test_two_people_in_another_version_are_not_both_taken_for_someone(self):
+        two = after(1, person("Tomas Green"), person("Captain Tomas"))
+        state = story(person("Tomas"), chapters=[chapter(1, "Tomas", versions=[two])])
+        correct(state, "characters", "tomas", {"looks": "tall"})
+        earlier = WorldState.from_dict(two.after)
+        keep_corrections(earlier, state, 1)
+        assert [item.looks for item in earlier.characters.values()] == [None, None]
+        forget(state, "characters", "tomas")
+        (version,) = state.chapters[0].other_versions
+        assert list(version.after["characters"]) == ["tomas-green", "captain-tomas"]
+        assert version.chapter.characters_in_scene == ["Tomas Green", "Captain Tomas"]
+
     def test_an_entry_without_a_name_can_be_forgotten(self):
         nobody = Character(id="x", name="")
         state = story(nobody, chapters=[chapter(1, before=entities(nobody))])
@@ -369,7 +391,8 @@ class TestApi:
 
         def send(method, path, latest="chapter-0001.md", **body):
             address = f"/api/worlds/{cfg.slug}/{path}"
-            return client.request(method, address, params={"latest": latest}, **({"json": body} if body else {}))
+            params = {} if latest is None else {"latest": latest}
+            return client.request(method, address, params=params, **({"json": body} if body else {}))
 
         return send
 
@@ -389,6 +412,17 @@ class TestApi:
         state = load_world("harbor")[1]
         assert list(state.characters) == ["tomas"] and not state.locations
         assert not list((stored_world[2] / "media" / "portraits").iterdir())
+
+    def test_an_entry_that_was_changed_elsewhere_is_not_joined_or_deleted(self, send):
+        before = {"name": "Ines", "description": None, "looks": None, "status": None}
+        assert send("PUT", "characters/ines", description="A groom").status_code == 204
+        assert send("DELETE", "characters/ines", **before).status_code == 409
+        assert send("POST", "characters/tomas/join", into="ines", into_shown=before).status_code == 409
+        assert send("DELETE", "locations/mill", name="The Old Mill").status_code == 409
+        now = {**before, "description": "A groom"}
+        assert send("POST", "characters/tomas/join", into="ines", into_shown=now).status_code == 204
+        assert send("DELETE", "characters/ines", **now).status_code == 204
+        assert not load_world("harbor")[1].characters
 
     def test_two_entries_are_only_joined_on_request(self, send):
         refused = send("PUT", "characters/tomas", name="Ines")
@@ -411,14 +445,19 @@ class TestApi:
     def test_a_page_from_before_another_chapter_changes_nothing(self, send, stored_world):
         """Its status would replace the one from the new chapter."""
         before = load_world("harbor")[1].to_dict()
-        for latest in ("", "chapter-0002.md", "chapter-0001-again.md"):
+        for latest, reason in (
+            ("", "has changed since"),
+            ("chapter-0002.md", "has changed since"),
+            ("chapter-0001-again.md", "has changed since"),
+            (None, "from an older version of the app"),
+        ):
             for answer in (
                 send("PUT", "characters/tomas", latest, status="at home"),
                 send("POST", "characters/tomas/join", latest, into="ines"),
                 send("DELETE", "locations/mill", latest),
                 send("PUT", "chapters/1/summary", latest, summary="Nothing"),
             ):
-                assert answer.status_code == 409 and "has changed since" in answer.json()["detail"]
+                assert answer.status_code == 409 and reason in answer.json()["detail"]
         assert load_world("harbor")[1].to_dict() == before
         cfg, state, _ = stored_world
         state.chapters.clear()
@@ -446,6 +485,7 @@ class TestApi:
         cfg, state, _ = load_world("harbor")
         other = after(1, person("Olin", portrait="olin.png"))
         other.after["characters"]["olin"]["mood"] = "calm"
+        del other.after["items"]
         state.chapters[0].other_versions.append(other)
         save_world(cfg.slug, cfg, state)
         (base / "media" / "portraits" / "olin.png").write_bytes(b"")

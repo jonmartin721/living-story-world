@@ -68,7 +68,8 @@ async def use_previous_portrait(
             raise HTTPException(status_code=404, detail="There is no earlier portrait.")
         person.portrait, person.previous_portrait = person.previous_portrait, person.portrait
         if person.previous_looks:
-            person.looks, person.previous_looks = person.previous_looks, person.looks
+            # The looks may have been corrected since it was drawn.
+            person.looks, person.previous_looks = person.previous_looks, person.drawn_from or person.looks
             person.drawn_from = person.looks
         save_world(slug, cfg, state, dirs)
         return person.to_dict()

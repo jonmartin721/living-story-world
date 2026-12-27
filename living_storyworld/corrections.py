@@ -32,11 +32,16 @@ def correct(state: WorldState, kind: Kind, key: str, changes: dict[str, Optional
     entry = entries[key]
     changes = {field: value for field, value in changes.items() if value != getattr(entry, field)}
     if name := changes.get("name"):
-        for other in entries.values():
+        # Whoever has the same name in another version counts as the same.
+        hidden = (other for other in getattr(state, f"absent_{kind}").values() if not same_name(other.name, name))
+        for other in (*entries.values(), *hidden):
             if other is not entry and find_entry({"": other}, name):
                 raise NameTakenError(other, name)
         _spell_out_casts(state)
         entry.other_names = [other for other in _used_names(state, kind, entry) if other != name]
+    if isinstance(entry, Character) and entry.portrait and "looks" in changes:
+        # Portraits from before 3.2 don't say.
+        entry.drawn_from = entry.drawn_from or entry.looks
     for field, value in changes.items():
         setattr(entry, field, value)
     entry.corrected = _unique([*entry.corrected, *changes])
@@ -105,6 +110,16 @@ def keep_corrections(earlier: WorldState, now: WorldState, chapter: int) -> None
         setattr(earlier, absent_kind, absent)
 
 
+def drop_unused(state: WorldState) -> None:
+    """Drop the corrections of whoever and whatever is in no version of a chapter anymore."""
+    for kind in ("characters", "locations"):
+        absent, used = getattr(state, f"absent_{kind}"), set()
+        for copy in _copies(state):
+            stored = {key: item["name"] for key, item in copy.get(kind, {}).items()}
+            used |= {id(entry) for entry in _match(stored, absent, kind == "characters").values()}
+        setattr(state, f"absent_{kind}", {key: entry for key, entry in absent.items() if id(entry) in used})
+
+
 def corrected_since(earlier: WorldState, now: WorldState) -> list[Entry]:
     """The people and places with corrections that the earlier state doesn't have yet."""
     return [
@@ -171,11 +186,10 @@ def _match(stored: dict[str, str], latest: Entries, partial: bool) -> dict[str, 
     """Who or what each of the stored names is now. partial also accepts a missing surname or title."""
     now = {key: _now(key, name, latest) for key, name in stored.items()}
     if partial:
-        found = [id(entry) for entry in now.values()]
-        for key, name in stored.items():
-            similar = now[key] or _now(key, name, latest, partial=True)
-            if similar and id(similar) not in found:
-                now[key] = similar
+        similar = {key: _now(key, stored[key], latest, partial=True) for key, entry in now.items() if entry is None}
+        found = [id(entry) for entry in (*now.values(), *similar.values())]
+        # Tomas can be Tomas Green or Captain Tomas, but not both.
+        now.update({key: entry for key, entry in similar.items() if found.count(id(entry)) == 1})
     return now
 
 

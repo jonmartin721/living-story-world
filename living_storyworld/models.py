@@ -146,7 +146,7 @@ class ChapterVersion:
     def from_dict(cls, data: "ChapterVersion | dict") -> "ChapterVersion":
         if isinstance(data, ChapterVersion):
             return data
-        return cls(chapter=Chapter.from_dict(data["chapter"]), after=data["after"])
+        return cls(chapter=Chapter.from_dict(data["chapter"]), after={**WorldState().entities(), **data["after"]})
 
 
 @dataclass
@@ -210,6 +210,8 @@ class WorldState:
     def from_dict(cls, data: "WorldState | dict") -> "WorldState":
         if isinstance(data, WorldState):
             return data
+        if not isinstance(data, dict):
+            raise TypeError("A world is an object")
         return cls(**{field.name: data[field.name] for field in fields(cls) if field.name in data})
 
     def entities(self) -> dict:

@@ -26,7 +26,7 @@ Line = Annotated[str, Field(max_length=2000), OneLine]
 
 
 class Shown(BaseModel):
-    """What the page has in the fields that are changed. If one is different by now, nothing changes."""
+    """What the page has in some fields. If one is different by now, nothing changes."""
 
     name: Optional[str] = None
     description: Optional[str] = None
@@ -49,6 +49,7 @@ class PersonCorrection(PlaceCorrection):
 
 class JoinPlaces(BaseModel):
     into: str = Field(description="The id of the one that keeps its details")
+    into_shown: Shown = Shown()
     changes: Optional[PlaceCorrection] = Field(None, description="Corrections to the other one before they are joined")
 
 
@@ -84,8 +85,8 @@ async def join_people(entry_id: str, request: JoinPeople, page: OnPage) -> None:
 
 
 @router.delete("/characters/{entry_id:path}", status_code=204)
-async def forget_person(entry_id: str, page: OnPage) -> None:
-    await _forget(page, "characters", entry_id)
+async def forget_person(entry_id: str, page: OnPage, shown: Optional[Shown] = None) -> None:
+    await _forget(page, "characters", entry_id, shown)
 
 
 @router.put("/locations/{entry_id:path}", status_code=204)
@@ -99,8 +100,8 @@ async def join_places(entry_id: str, request: JoinPlaces, page: OnPage) -> None:
 
 
 @router.delete("/locations/{entry_id:path}", status_code=204)
-async def forget_place(entry_id: str, page: OnPage) -> None:
-    await _forget(page, "locations", entry_id)
+async def forget_place(entry_id: str, page: OnPage, shown: Optional[Shown] = None) -> None:
+    await _forget(page, "locations", entry_id, shown)
 
 
 @router.put("/chapters/{chapter_num}/summary", status_code=204)
@@ -141,7 +142,12 @@ def _entry(state: WorldState, kind: Kind, entry_id: str) -> Entry:
 
 def _refuse_other(now: Optional[str], shown: Optional[str]) -> None:
     if (now or "") != (shown or ""):
-        raise HTTPException(status_code=409, detail="This was changed somewhere else in the meantime. Take a look, then save again.")
+        raise HTTPException(status_code=409, detail="This was changed somewhere else in the meantime. Take a look, then try again.")
+
+
+def _refuse_changed(entry: Entry, shown: Shown) -> None:
+    for field in shown.model_fields_set:
+        _refuse_other(getattr(entry, field, None), getattr(shown, field))
 
 
 async def _correct(page: Page, kind: Kind, entry_id: str, request: PlaceCorrection) -> None:
@@ -153,9 +159,7 @@ def _change(state: WorldState, kind: Kind, entry_id: str, request: PlaceCorrecti
     changes = request.model_dump(exclude_unset=True, exclude={"shown"})
     if changes.get("name") == "":
         raise HTTPException(status_code=400, detail="Enter a name.")
-    entry = _entry(state, kind, entry_id)
-    for field in request.shown.model_fields_set:
-        _refuse_other(getattr(entry, field, None), getattr(request.shown, field))
+    _refuse_changed(_entry(state, kind, entry_id), request.shown)
     try:
         correct(state, kind, entry_id, {field: value or None for field, value in changes.items()})
     except NameTakenError as exc:
@@ -166,12 +170,13 @@ async def _join(page: Page, kind: Kind, entry_id: str, request: JoinPlaces) -> N
     async with _changing(page) as state:
         if _entry(state, kind, entry_id) is _entry(state, kind, request.into):
             raise HTTPException(status_code=400, detail="Choose another one to join it with.")
+        _refuse_changed(_entry(state, kind, request.into), request.into_shown)
         if request.changes:
             _change(state, kind, entry_id, request.changes)
         join(state, kind, entry_id, request.into)
 
 
-async def _forget(page: Page, kind: Kind, entry_id: str) -> None:
+async def _forget(page: Page, kind: Kind, entry_id: str, shown: Optional[Shown]) -> None:
     async with _changing(page) as state:
-        _entry(state, kind, entry_id)
+        _refuse_changed(_entry(state, kind, entry_id), shown or Shown())
         forget(state, kind, entry_id)
