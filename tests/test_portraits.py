@@ -17,7 +17,7 @@ from living_storyworld.generator import GeneratedChapterDraft
 from living_storyworld.image import MAX_REFERENCES, delete_unused_pictures, draw_portrait, illustrate
 from living_storyworld.models import Chapter, ChapterNotes, ChapterVersion, Character, WorldState
 from living_storyworld.providers.image import ImageGenerationResult
-from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider
+from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider, find_klein
 from living_storyworld.settings import UserSettings
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
@@ -392,6 +392,22 @@ class TestKlein:
         links = [value[0] for node in workflow.values() for value in node["inputs"].values() if isinstance(value, list)]
         assert set(links) <= set(workflow)
         json.dumps(workflow)
+
+    def test_finds_the_files_in_any_folder_and_prefers_the_recommended_ones(self, comfyui):
+        comfyui.files.update(
+            diffusion_models=[
+                "flux-2-klein-4b-base/model.safetensors",
+                "base-models\\flux-2-klein-4b-fp8.safetensors",
+                "base-models\\flux-2-klein-4b.safetensors",
+            ],
+            text_encoders=["base-models/qwen_3_4b_fp4_flux2.safetensors"],
+            vae=["base-models/flux2-vae.safetensors"],
+        )
+        assert list(find_klein("http://127.0.0.1:8188").values()) == [
+            "base-models\\flux-2-klein-4b.safetensors",
+            "base-models/qwen_3_4b_fp4_flux2.safetensors",
+            "base-models/flux2-vae.safetensors",
+        ]
 
     def test_names_the_files_to_add(self, comfyui, tmp_path):
         comfyui.files.update(diffusion_models=["flux-2-klein-base-4b.safetensors"], vae=[])

@@ -1,12 +1,13 @@
 """Free community image generation through an AI Horde account."""
 
 import base64
+import json
 import time
 
 import requests
 
 from .image import ImageGenerationResult, ImageProvider
-from .local_image import save_image_bytes
+from .local_image import LARGEST_IMAGE, download, save_image_bytes
 from .text import _init_api_key
 
 
@@ -64,10 +65,12 @@ class HordeImageProvider(ImageProvider):
                         )
                     if status.get("done"):
                         response = session.get(
-                            f"{base}/generate/status/{job_id}", timeout=20
+                            f"{base}/generate/status/{job_id}", timeout=20, stream=True
                         )
                         response.raise_for_status()
-                        results = response.json().get("generations", [])
+                        # The picture is in the answer as base64, which takes four letters for three bytes.
+                        answer = json.loads(download(response, LARGEST_IMAGE // 3 * 4 + 10_000))
+                        results = answer.get("generations", [])
                         if not results or results[0].get("censored"):
                             raise RuntimeError(
                                 "AI Horde returned no usable image. Try a different scene description."

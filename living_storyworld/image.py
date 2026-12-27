@@ -36,13 +36,13 @@ BELOW_THE_WAIST = re.compile(
 
 
 class NothingToDraw(LivingStoryworldError):
-    """There is no such chapter, or nothing that says what its picture should show."""
+    """Pictures are off, there is no such chapter, or nothing says what its picture should show."""
 
 
 def _provider(settings: UserSettings) -> ImageProvider:
     name = settings.image_provider
     if name == "none":
-        raise LivingStoryworldError("Illustrations are turned off", help_text="Choose what draws them in Settings")
+        raise NothingToDraw("Illustrations are turned off", help_text="Choose what draws them in Settings")
     try:
         return get_image_provider(name, api_key=get_api_key_for_provider(name, settings), settings=settings)
     except Exception as exc:

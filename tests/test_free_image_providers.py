@@ -12,7 +12,7 @@ from PIL import Image
 
 from living_storyworld.exceptions import LivingStoryworldError, describe_error
 from living_storyworld.providers.horde import HordeImageProvider
-from living_storyworld.providers.local_image import ComfyUIProvider, validate_workflow
+from living_storyworld.providers.local_image import ComfyUIProvider, download, validate_workflow
 from living_storyworld.settings import UserSettings
 from living_storyworld.webapp import app
 
@@ -162,11 +162,12 @@ def test_horde_uses_account_key_and_disables_image_sharing(tmp_path, image_bytes
     session.post.return_value.json.return_value = {"id": "job-1"}
     check, status = MagicMock(), MagicMock()
     check.json.return_value = {"done": True}
-    status.json.return_value = {
+    answer = {
         "generations": [
             {"model": "community-model", "img": base64.b64encode(image_bytes).decode()}
         ]
     }
+    status.iter_content.return_value = [json.dumps(answer).encode()]
     session.get.side_effect = [check, status]
     with patch("requests.Session") as factory:
         factory.return_value.__enter__.return_value = session
@@ -180,6 +181,20 @@ def test_horde_uses_account_key_and_disables_image_sharing(tmp_path, image_bytes
     assert result.model == "community-model" and result.estimated_cost == 0
     assert result.image_path.exists()
     session.delete.assert_not_called()
+
+
+def test_a_download_stops_once_it_is_too_large():
+    response, sent = MagicMock(), []
+
+    def pieces(size):
+        for _ in range(1000):
+            sent.append(size)
+            yield b"x" * size
+
+    response.iter_content.side_effect = pieces
+    with pytest.raises(LivingStoryworldError, match="larger than 50 MB"):
+        download(response)
+    assert sum(sent) <= (50 << 20) + sent[0]
 
 
 def test_horde_failed_job_is_cancelled_without_saving_image(tmp_path):
