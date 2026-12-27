@@ -136,6 +136,8 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          # Not the coverage report of the tests
+          pattern: LivingStoryworld-*
           path: dist
           merge-multiple: true
 
