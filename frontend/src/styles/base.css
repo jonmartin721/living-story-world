@@ -44,7 +44,11 @@ strong,
 dt,
 .choice,
 .picked,
-.pager {
+.pager,
+.toast,
+.failure,
+.hero__row > span,
+.search__text {
   overflow-wrap: anywhere;
 }
 
@@ -584,6 +588,11 @@ a.pill:hover,
 .dock > * {
   max-width: 100%;
   pointer-events: auto;
+}
+
+.writing {
+  overflow-y: auto;
+  max-height: 45dvh;
 }
 
 .failure,
