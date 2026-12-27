@@ -33,6 +33,8 @@ def get_cover(
     """The cover the book gets."""
     cfg, state, dirs = load_world(world[0])
     cover = book_cover(dirs["base"], cfg, state, cover_chapter)
+    if not cover:
+        raise HTTPException(status_code=404, detail="The book has no cover, because there is no font for its title")
     return Response(cover, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 

@@ -126,7 +126,7 @@ A book is put together from the saved chapters and pictures each time you downlo
 | `GET /api/worlds/{slug}/export/epub` | The book as an EPUB, or with `html` instead of `epub` as a web page |
 | `GET /api/worlds/{slug}/export/cover` | The cover, as a JPEG picture |
 
-Both take `cover_chapter`, the number of the chapter whose illustration goes on the cover. Without it, the latest one is used. The panel under the picture gets a dark shade of the color that stands out in it. The title font only has Latin letters, so a title in another alphabet is left off the cover. `characters=false` leaves out the characters at the end of the book.
+Both take `cover_chapter`, the number of the chapter whose illustration goes on the cover. Without it, the latest one is used. The panel under the picture gets a dark shade of the color that stands out in it. The title font only has Latin letters, so a title in another alphabet gets a font of your system. Arabic, Hebrew, Thai and Indian titles are left off the cover, and without a picture the book has none. The language of the book is guessed from its text. `characters=false` leaves out the characters at the end of the book.
 
 ## Search
 

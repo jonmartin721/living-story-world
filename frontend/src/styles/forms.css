@@ -331,6 +331,10 @@
   padding-top: 12px;
 }
 
+.export__content > :only-child {
+  grid-column: 1 / -1;
+}
+
 .export__cover {
   width: 100%;
   aspect-ratio: 5 / 8;

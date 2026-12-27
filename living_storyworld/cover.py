@@ -1,14 +1,35 @@
 """Draws a book cover from an illustration and a title."""
 
 import colorsys
+import re
 import unicodedata
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Optional
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, features
+
+from .memory import UNSPACED
 
 TITLE_FONT = Path(__file__).parent / "fonts" / "DMSerifDisplay-Regular.ttf"
+# Fonts that come with Windows, macOS or Linux, for titles in letters the one above lacks.
+SYSTEM_FONTS = (
+    "times.ttf",
+    "YuGothM.ttc",
+    "msyh.ttc",
+    "malgun.ttf",
+    "Times New Roman.ttf",
+    "AppleSDGothicNeo.ttc",
+    "Arial Unicode.ttf",
+    "DejaVuSerif.ttf",
+    "NotoSerifCJK-Regular.ttc",
+    "NotoSansCJK-Regular.ttc",
+)
+# Pillow can only draw these scripts, whose letters change with their neighbors, with a library that few systems have.
+SHAPED = re.compile("[\u0590-\u109f\u1780-\u17ff]")
+# Where a title can go on in the next line, and what can't be taken apart in a long word.
+PIECE = re.compile(rf"[{UNSPACED}]\s*|[^\s{UNSPACED}]+\s*")
+LETTER = re.compile("\\S[\u0300-\u036f\ufe0f]*\\s*")
 
 WIDTH, HEIGHT = 1600, 2400
 PANEL = 840
@@ -44,9 +65,22 @@ def _without_border(picture: Image.Image) -> Image.Image:
     return picture.crop(box) if narrow else picture
 
 
-def _printable(title: str) -> str:
+def _find_font(title: str) -> tuple[str, str]:
+    """The first font that has every letter of a title, and the title as it writes it. Nothing if there is none."""
+    if SHAPED.search(title) and not features.check("raqm"):
+        return "", ""
+    for name in (str(TITLE_FONT), *SYSTEM_FONTS):
+        try:
+            printable = _printable(title, ImageFont.truetype(name, 40))
+        except OSError:
+            continue
+        if printable:
+            return name, printable
+    return "", ""
+
+
+def _printable(title: str, font: ImageFont.FreeTypeFont) -> str:
     """The title without what the font can't write, or nothing if that would leave out letters."""
-    font = ImageFont.truetype(str(TITLE_FONT), 40)
     missing = bytes(font.getmask("\uffff"))
     printable = ""
     for char in unicodedata.normalize("NFC", title):
@@ -60,47 +94,52 @@ def _printable(title: str) -> str:
     return printable.strip()
 
 
-def _lines(title: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
+def _lines(pieces: list[str], font: ImageFont.FreeTypeFont, width: float) -> list[str]:
     lines = [""]
-    for word in title.split():
-        longer = f"{lines[-1]} {word}".strip()
-        if lines[-1] and font.getlength(longer) > width:
-            lines.append(word)
-        else:
-            lines[-1] = longer
-    return lines
+    for piece in pieces:
+        if lines[-1] and font.getlength(f"{lines[-1]}{piece}".rstrip()) > width:
+            lines.append("")
+        lines[-1] += piece
+    return [line.strip() for line in lines]
 
 
-def _write_title(cover: Image.Image, title: str, top: int, height: int, color: Color) -> None:
+def _write_title(cover: Image.Image, title: str, font_name: str, top: int, height: int, color: Color) -> None:
     width = WIDTH - 2 * MARGIN
     for size in range(270, 50, -6):
-        font = ImageFont.truetype(str(TITLE_FONT), size)
-        lines = _lines(title, font, width)
+        font = ImageFont.truetype(font_name, size)
+        lines = _lines(PIECE.findall(title), font, width)
         step = size * 1.02
         if step * len(lines) <= height - 200 and max(map(font.getlength, lines)) <= width:
             break
+    else:
+        lines = _lines(LETTER.findall(title), font, width)
     y = top + (height - step * len(lines)) / 2 - step * 0.08
     for number, line in enumerate(lines):
         ImageDraw.Draw(cover).text((MARGIN, y + number * step), line, font=font, fill=color, anchor="la")
 
 
-def draw_cover(title: str, picture: Optional[Image.Image]) -> bytes:
-    """A cover in JPEG format. A title in letters the font doesn't have is left out."""
+def draw_cover(title: str, picture: Optional[Image.Image]) -> Optional[bytes]:
+    """A cover in JPEG format, or None without a picture and a title that can be written.
+
+    A title in letters no font has is left out.
+    """
     dark, light = panel_colors(picture) if picture else DEFAULT_COLORS
     cover = Image.new("RGB", (WIDTH, HEIGHT), dark)
-    title = _printable(title)
+    font, title = _find_font(title)
+    if not picture and not title:
+        return None
     top = 0
     if picture:
         top = HEIGHT - PANEL if title else HEIGHT
         art = _without_border(picture.convert("RGB"))
         cover.paste(ImageOps.fit(art, (WIDTH, top), Image.Resampling.LANCZOS), (0, 0))
     if title:
-        _write_title(cover, title, top, HEIGHT - top, light)
+        _write_title(cover, title, font, top, HEIGHT - top, light)
     return to_jpeg(cover)
 
 
 def to_jpeg(picture: Image.Image, longest: Optional[int] = None) -> bytes:
-    if longest:
+    if longest and max(picture.size) > longest:
         picture = ImageOps.contain(picture, (longest, longest), Image.Resampling.LANCZOS)
     data = BytesIO()
     picture.convert("RGB").save(data, "JPEG", quality=88, optimize=True, progressive=True)

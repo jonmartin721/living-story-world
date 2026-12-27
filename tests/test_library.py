@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import stat
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -285,6 +286,9 @@ class TestPictures:
         assert response.headers["content-type"] == "image/jpeg" and "immutable" in response.headers["cache-control"]
         with Image.open(world / "media/small/scene-0001-a.jpg") as small:
             assert small.size == (640, 366)
+        Image.new("RGB", (50, 32)).save(world / "media/scenes/tiny.png")
+        tiny = client.get("/api/worlds/harbor/images/small/scenes/tiny.png")
+        assert Image.open(BytesIO(tiny.content)).size == (50, 32)
         Image.new("RGB", (8, 8)).save(world / "elsewhere.png")
         for missing in ("scenes/gone.png", "..%2Felsewhere.png", "scenes/..%2F..%2Felsewhere.png", "index.json"):
             assert client.get(f"/api/worlds/harbor/images/small/{missing}").status_code == 404
