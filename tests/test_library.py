@@ -276,7 +276,7 @@ class TestPictures:
         save_world("harbor", cfg, state, dirs)
         new = world / "media/scenes/revisions/x/scene-0001-b.png"
         result = ImageGenerationResult(new, "comfyui", "workflow", 0.0)
-        monkeypatch.setattr("living_storyworld.api.images.illustrate", lambda *args: result)
+        monkeypatch.setattr("living_storyworld.image.illustrate", lambda *args: result)
         previous = "/api/worlds/harbor/images/1/previous"
         assert client.put(previous).status_code == 404
         drawn = client.post("/api/worlds/harbor/images", json={"chapter": 1, "prompt": "Harbor"}).json()["scene"]
@@ -286,6 +286,12 @@ class TestPictures:
             assert client.put(previous).json()["scene"] == scene
             chapter = client.get("/api/worlds/harbor").json()["chapters"][0]
             assert (chapter["scene"], chapter["image_model_used"]) == (scene, model)
+
+
+    def test_nothing_is_drawn_for_a_chapter_that_is_not_there(self, client, world, monkeypatch):
+        monkeypatch.setattr("living_storyworld.image.illustrate", lambda *args: pytest.fail("It was drawn"))
+        response = client.post("/api/worlds/harbor/images", json={"chapter": 99, "prompt": "The sea"})
+        assert (response.status_code, response.json()["detail"]) == (400, "There is no chapter 99.")
 
 
 class TestSearch:

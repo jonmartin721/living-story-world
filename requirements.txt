@@ -1,6 +1,5 @@
 openai>=3.16.0
 python-dotenv>=1.0.0
-rich>=13.7.0
 fastapi>=0.141.1
 uvicorn[standard]>=0.24.0
 requests>=2.34.2

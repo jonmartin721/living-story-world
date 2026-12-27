@@ -1,7 +1,10 @@
+"""The command line. It uses the same worlds and settings as the app."""
+
 from __future__ import annotations
 
 import argparse
 import dataclasses
+import io
 import os
 import random
 import sys
@@ -9,342 +12,337 @@ from getpass import getpass
 from pathlib import Path
 from typing import Optional
 
-from rich import print
-
 from .book import FORMATS, export_book, file_name, read_book
 from .config import STYLE_PACKS
-from .exceptions import LivingStoryworldError, describe_error
+from .exceptions import LivingStoryworldError
 from .generator import generate_chapter, resolve_image_model, resolve_text_model
-from .image import illustrate
+from .image import redraw
+from .models import Chapter
 from .presets import PRESETS
-from .settings import (
-    UserSettings,
-    get_available_text_providers,
-    load_user_settings,
-    save_user_settings,
-)
-from .storage import WORLDS_DIR, WorldLock, free_slug, get_current_world, set_current_world, world_folders
-from .world import init_world, load_world, save_world, tick_world
+from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS, default_model
+from .settings import API_KEYS, UserSettings, get_available_text_providers, load_user_settings, save_user_settings
+from .storage import WorldLock, get_current_world, set_current_world, world_folders
+from .world import DamagedWorldError, init_world, load_world, save_world
+
+COMMAND = "python -m living_storyworld"
+
+
+def _find_world(slug: Optional[str]) -> str:
+    """The folder name of the given world, or else of the current one."""
+    slug = slug or get_current_world()
+    if not slug:
+        raise SystemExit(f"Which world? Add --world, or choose one for every command: {COMMAND} use WORLD")
+    worlds = sorted(folder.name for folder in world_folders())
+    # Windows would also find it with other capitals, but nothing else would.
+    if slug not in worlds:
+        raise SystemExit(f'There is no world "{slug}". Your worlds: {", ".join(worlds) or "none yet"}')
+    return slug
 
 
 def cmd_init(args: argparse.Namespace) -> None:
-    slug = args.slug or free_slug(args.title)
-    style = args.style if args.style in STYLE_PACKS else "storybook-ink"
-    image_model = getattr(args, "image_model", None)
-    init_world(args.title, args.theme, style, slug, image_model=image_model)
-    print(
-        f"[bold green]Initialized[/] world '[cyan]{args.title}[/]' at [magenta]worlds/{slug}[/]"
-    )
-    if image_model:
-        print(f"[dim]Image model: {image_model}[/]")
+    try:
+        slug = init_world(
+            args.title,
+            args.theme,
+            args.style,
+            args.slug,
+            image_model=args.image_model,
+            preset=args.preset,
+            enable_choices=args.choices,
+        )
+    except FileExistsError:
+        raise SystemExit(f'There already is a world "{args.slug}". Choose another --slug.')
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    print(f"Created {slug}, which is now the current world")
 
 
 def cmd_use(args: argparse.Namespace) -> None:
-    if not (WORLDS_DIR / args.slug).exists():
-        raise SystemExit(f"[red]World not found:[/] {args.slug}")
-    set_current_world(args.slug)
-    print(f"Current world set to: [cyan]{args.slug}[/]")
-
-
-def cmd_tick(args: argparse.Namespace) -> None:
-    slug = args.world or get_current_world()
-    if not slug:
-        raise SystemExit(
-            "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
-        )
-    with WorldLock(slug):
-        n = tick_world(slug)
-    print(f"Ticked world '[cyan]{slug}[/]' to tick=[bold]{n}[/]")
+    slug = _find_world(args.slug)
+    load_world(slug)
+    set_current_world(slug)
+    print(f"The current world is now {slug}")
 
 
 def cmd_chapter(args: argparse.Namespace) -> None:
-    slug = args.world or get_current_world()
-    if not slug:
-        raise SystemExit(
-            "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
-        )
+    slug = _find_world(args.world)
     settings = load_user_settings()
     if not get_available_text_providers(settings):
-        print(
-            "[red]No text providers configured.[/] Add an API key in `story setup` or Settings."
+        raise SystemExit(
+            f"{TEXT_PROVIDERS[settings.text_provider]['name']} needs an API key: "
+            f"{COMMAND} setup --text-provider {settings.text_provider}"
         )
-        raise SystemExit(2)
     with WorldLock(slug):
         _write_chapter(slug, args, settings)
 
 
 def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) -> None:
     cfg, state, dirs = load_world(slug)
+    if state.chapters:
+        _choose(state.chapters[-1], args.choice, needed=cfg.enable_choices)
+    elif args.choice not in {None, "random"}:
+        raise SystemExit("There is nothing to choose before the first chapter. Use --focus instead.")
 
-    previous = state.chapters[-1] if state.chapters else None
-    if cfg.enable_choices and previous and previous.choices and not previous.chosen:
-        choice = random.choice(previous.choices)
-        previous.selected_choice_id = choice.id
-        print(f"[yellow]No choice was made for chapter {previous.number}.[/] Continuing with: {choice.text}")
-
-    ch = generate_chapter(
+    chapter = generate_chapter(
         dirs["base"],
         dataclasses.replace(cfg, preset=args.preset or cfg.preset),
         state,
         focus=args.focus,
         settings=settings,
     )
-
     save_world(slug, cfg, state, dirs)
-    print(
-        f"Wrote chapter [bold]{ch.number}[/]: [white]{ch.title}[/] -> [blue]{ch.filename}[/]"
-    )
+    print(f"Wrote chapter {chapter.number}: {chapter.title} ({dirs['chapters'] / chapter.filename})")
+    if chapter.choices:
+        print(_list_choices(chapter))
 
-    if not args.no_images and settings.image_provider != "none" and (ch.image_prompt or ch.scene_prompt):
-        _draw_scene(slug, cfg, state, dirs, settings, ch.image_prompt or ch.scene_prompt or "", ch.number)
+    if not args.no_images and settings.image_provider != "none" and chapter.image_prompt:
+        picture = redraw(slug, cfg, state, dirs, settings, chapter.number)
+        print(f"Drew its picture ({picture.image_path})")
 
 
-def _draw_scene(slug, cfg, state, dirs, settings: UserSettings, scene: str, chapter_num: Optional[int]) -> None:
-    model = resolve_image_model(cfg, settings)
-    try:
-        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, settings, chapter_num)
-        for chapter in state.chapters:
-            if chapter.number == chapter_num:
-                chapter.scene_filename = result.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
-                chapter.image_model_used = result.model
-    finally:
-        # Portraits that were finished are kept even if the scene was not.
-        save_world(slug, cfg, state, dirs)
-    print(f"Generated scene image -> [green]{result.image_path.relative_to(dirs['base'])}[/]")
+def _choose(chapter: Chapter, choice: Optional[str], needed: bool) -> None:
+    """Record what happens after a chapter, or stop if that is still open."""
+    if choice is None:
+        if needed and chapter.choices and not chapter.chosen:
+            raise SystemExit(
+                f"{_list_choices(chapter)}\nAdd --choice with a number, with random, or with your own words in quotes."
+            )
+        return
+    if choice == "random" and not chapter.choices:
+        return
+    picked = str(random.randint(1, len(chapter.choices))) if choice == "random" else choice
+    chapter.selected_choice_id = chapter.own_choice = None
+    if not picked.isdecimal():
+        chapter.own_choice = picked
+    elif 1 <= int(picked) <= len(chapter.choices):
+        chapter.selected_choice_id = chapter.choices[int(picked) - 1].id
+    else:
+        raise SystemExit(f"Chapter {chapter.number} has no choice {picked}.")
+    if chapter.chosen:
+        print(f"Next: {chapter.chosen.text}")
+
+
+def _list_choices(chapter: Chapter) -> str:
+    choices = (f"  {number}. {choice.text}" for number, choice in enumerate(chapter.choices, 1))
+    return "\n".join([f"What happens after chapter {chapter.number}?", *choices])
 
 
 def cmd_image(args: argparse.Namespace) -> None:
-    slug = args.world or get_current_world()
-    if not slug:
-        raise SystemExit(
-            "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
-        )
-    if args.kind == "scene":
-        if not args.prompt and args.chapter is None:
-            raise SystemExit(
-                "[yellow]Provide --prompt or --chapter[/] to render a scene."
-            )
-        with WorldLock(slug):
-            _redraw_scene(slug, args)
-    else:
-        raise SystemExit("[yellow]Only 'scene' images are implemented in MVP.[/]")
-
-
-def _redraw_scene(slug: str, args: argparse.Namespace) -> None:
-    cfg, state, dirs = load_world(slug)
-    prompt = args.prompt
-    chap_num = args.chapter
-    if chap_num is not None and not prompt:
-        # Try to pull from chapter record
-        for c in state.chapters:
-            if c.number == chap_num:
-                prompt = c.image_prompt or c.scene_prompt
-                break
-    if not prompt:
-        raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
-    _draw_scene(slug, cfg, state, dirs, load_user_settings(), prompt, chap_num)
+    slug = _find_world(args.world)
+    if not args.prompt and args.chapter is None:
+        raise SystemExit("Add --chapter to draw a chapter's scene again, or --prompt to draw something else.")
+    with WorldLock(slug):
+        cfg, state, dirs = load_world(slug)
+        picture = redraw(slug, cfg, state, dirs, load_user_settings(), args.chapter, args.prompt)
+    print(f"Drew {picture.image_path}")
 
 
 def cmd_info(args: argparse.Namespace) -> None:
-    slug = args.world or get_current_world()
-    if not slug:
-        worlds = [folder.name for folder in world_folders()]
-        print("[bold]Worlds:[/] ", ", ".join(worlds) or "(none)")
-        current = get_current_world()
-        if current:
-            print("[bold]Current:[/] ", current)
+    if not args.world and not get_current_world():
+        print("Worlds:", ", ".join(sorted(folder.name for folder in world_folders())) or "none yet")
         return
+    slug = _find_world(args.world)
     cfg, state, dirs = load_world(slug)
     settings = load_user_settings()
-    text_model, image_model = resolve_text_model(cfg, settings), resolve_image_model(cfg, settings)
-    print(
-        f"[bold]Title[/]: {cfg.title} | [bold]Slug[/]: {cfg.slug} | [bold]Theme[/]: {cfg.theme}"
-    )
-    print(
-        f"[bold]Style[/]: {cfg.style_pack} | [bold]Text[/]: {text_model or 'automatic'} | [bold]Image[/]: {image_model or 'automatic'}"
-    )
-    print(f"[bold]Ticks[/]: {state.tick} | [bold]Chapters[/]: {len(state.chapters)}")
+    for label, value in {
+        "Title": cfg.title,
+        "Folder": dirs["base"],
+        "Theme": cfg.theme,
+        "Story type": cfg.preset,
+        "Art style": cfg.style_pack,
+        "Text model": resolve_text_model(cfg, settings) or "automatic",
+        "Image model": resolve_image_model(cfg, settings) or "automatic",
+        "Choices": "on" if cfg.enable_choices else "off",
+        "Chapters": len(state.chapters),
+    }.items():
+        print(f"{label + ':':<13}{value}")
 
 
 def cmd_export(args: argparse.Namespace) -> None:
-    slug = args.world or get_current_world()
-    if not slug:
-        raise SystemExit("[yellow]No world chosen.[/] Use --world or `story use <slug>`. ")
+    slug = _find_world(args.world)
     cfg, state, dirs = load_world(slug)
     ending = Path(args.output or "").suffix[1:].lower()
     kind = args.format or (ending if ending in FORMATS else "epub")
     path = Path(args.output or file_name(cfg.title, kind))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(export_book(read_book(dirs["base"], cfg, state), kind))
-    print(f"Exported -> [green]{path}[/]")
+    print(f"Saved {path}")
 
 
 def cmd_setup(args: argparse.Namespace) -> None:
     s = load_user_settings()
-    print("[bold]Living Storyworld Setup[/]")
-    if os.environ.get("OPENAI_API_KEY"):
-        print("Found OPENAI_API_KEY in environment. [green]Great![/]")
-        s.openai_api_key = os.environ["OPENAI_API_KEY"]
-    else:
-        if s.openai_api_key:
-            print("A saved API key already exists. Press Enter to keep it.")
-        key = getpass("OpenAI API Key: ")
-        if key.strip():
-            s.openai_api_key = key.strip()
-            os.environ["OPENAI_API_KEY"] = s.openai_api_key
-            print("Saved API key to user settings.")
-        elif not s.openai_api_key:
-            print(
-                "[yellow]No key provided.[/] You can set it later with `story setup` or env var."
-            )
-    # Defaults
-    if args.style and args.style in STYLE_PACKS:
-        s.default_style_pack = args.style
-    if args.preset and args.preset in PRESETS:
-        s.default_preset = args.preset
-    save_user_settings(s)
-    print(
-        f"Default style: [cyan]{s.default_style_pack}[/] | Default preset: [cyan]{s.default_preset}[/]"
+    if args.text_provider:
+        _ask_for_key(s, args.text_provider, TEXT_PROVIDERS)
+        if args.text_provider != s.text_provider:
+            s.text_provider, s.default_text_model = args.text_provider, default_model(args.text_provider)
+    if args.image_provider:
+        _ask_for_key(s, args.image_provider, IMAGE_PROVIDERS)
+        if args.image_provider != s.image_provider:
+            s.image_provider, s.default_image_model = args.image_provider, default_model(args.image_provider, "image")
+    s.default_text_model = args.text_model or s.default_text_model
+    s.default_image_model = args.image_model or s.default_image_model
+    s.default_style_pack = args.style or s.default_style_pack
+    s.default_preset = args.preset or s.default_preset
+    if any(value for name, value in vars(args).items() if name not in {"cmd", "func"}):
+        save_user_settings(s)
+    for label, value in {
+        "Writing": TEXT_PROVIDERS[s.text_provider]["name"],
+        "Text model": s.default_text_model or "automatic",
+        "Illustrations": IMAGE_PROVIDERS[s.image_provider]["name"],
+        "Image model": s.default_image_model or "automatic",
+        "Story type": s.default_preset,
+        "Art style": s.default_style_pack,
+    }.items():
+        print(f"{label + ':':<15}{value}")
+
+
+def _ask_for_key(s: UserSettings, provider: str, catalog: dict) -> None:
+    # A local server rarely has one. It can be saved in the app.
+    if provider not in API_KEYS or provider == "local":
+        return
+    setting, variable = API_KEYS[provider]
+    name = catalog[provider]["name"]
+    if os.environ.get(variable):
+        print(f"The {name} key comes from {variable}")
+        return
+    saved = getattr(s, setting)
+    key = getpass(f"{name} API key{' (press Enter to keep the saved one)' if saved else ''}: ").strip()
+    if not key and not saved:
+        raise SystemExit(f"{name} needs an API key. Nothing was changed.")
+    setattr(s, setting, key or saved)
+
+
+def cmd_web(args: argparse.Namespace) -> None:
+    import webbrowser
+    from threading import Thread
+
+    from .server import HOST, Server, listen
+
+    # Not localhost, which can lead to another program that uses the port with IPv6.
+    url = f"http://{HOST}:{args.port}"
+    try:
+        listener = listen(args.port)
+    except OSError:
+        raise SystemExit(
+            f"Port {args.port} is in use, perhaps by another copy of the app. Choose another one with --port."
+        )
+
+    def open_browser() -> None:
+        if not args.no_browser:
+            Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+
+    print(f"Starting the app at {url}. Press Ctrl+C to stop it.")
+    print("Only this computer can open it. It has no login, so don't put it on the internet.\n")
+
+    server = Server(open_browser, log_level="info")
+    try:
+        server.run([listener])
+    except KeyboardInterrupt:
+        pass
+    if not server.started:
+        raise SystemExit(3)
+
+
+def cmd_desktop(args: argparse.Namespace) -> None:
+    from .desktop import launch_desktop
+
+    launch_desktop(port=args.port)
+
+
+def _text(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("it can't be empty")
+    return value.strip()
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=COMMAND, description="Living Storyworld. Opens the web app when no command is given."
     )
+    commands = parser.add_subparsers(dest="cmd", metavar="COMMAND")
+    world = argparse.ArgumentParser(add_help=False)
+    world.add_argument("--world", help="its folder name (default: the current world)")
+    port = argparse.ArgumentParser(add_help=False)
+    port.add_argument("--port", type=int, default=8001, help="default: 8001")
+
+    init = commands.add_parser("init", help="create a world and make it the current one")
+    init.add_argument("--title", required=True, type=_text)
+    init.add_argument("--theme", required=True, type=_text, help="what the world is about")
+    init.add_argument("--slug", help="its folder name (default: made from the title)")
+    init.add_argument("--preset", choices=list(PRESETS), help="story type (default: the one in Settings)")
+    init.add_argument("--style", choices=list(STYLE_PACKS), help="art style (default: the one in Settings)")
+    init.add_argument("--image-model", help="default: the one in Settings")
+    init.add_argument(
+        "--choices",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="whether chapters end with a choice of what happens next (default: yes)",
+    )
+    init.set_defaults(func=cmd_init)
+
+    use = commands.add_parser("use", help="choose the current world")
+    use.add_argument("slug", metavar="WORLD", help="its folder name")
+    use.set_defaults(func=cmd_use)
+
+    info = commands.add_parser("info", parents=[world], help="show a world, or list them if none is current")
+    info.set_defaults(func=cmd_info)
+
+    chapter = commands.add_parser("chapter", parents=[world], help="write the next chapter")
+    chapter.add_argument(
+        "--choice",
+        type=_text,
+        help="what happens after the last chapter: the number of a choice, random, or your own words",
+    )
+    chapter.add_argument("--focus", help="a person, place or goal for this chapter")
+    chapter.add_argument("--preset", choices=list(PRESETS), help="story type for this chapter (default: the world's)")
+    chapter.add_argument("--no-images", action="store_true", help="don't draw a picture")
+    chapter.set_defaults(func=cmd_chapter)
+
+    image = commands.add_parser("image", parents=[world], help="draw a picture")
+    image.add_argument("kind", choices=["scene"])
+    image.add_argument("--chapter", type=int, help="the chapter that gets the picture")
+    image.add_argument("--prompt", help="what to draw (default: the chapter's scene)")
+    image.set_defaults(func=cmd_image)
+
+    export = commands.add_parser("export", parents=[world], help="save a world as an EPUB or a web page")
+    export.add_argument("--format", choices=list(FORMATS), help="default: from the ending of --output, or epub")
+    export.add_argument("--output", help="file to write (default: named after the title)")
+    export.set_defaults(func=cmd_export)
+
+    setup = commands.add_parser("setup", help="show or change what writes and draws, and how new worlds start")
+    setup.add_argument("--text-provider", choices=list(TEXT_PROVIDERS), help="asks for its API key if it needs one")
+    setup.add_argument("--text-model")
+    setup.add_argument("--image-provider", choices=list(IMAGE_PROVIDERS), help="asks for its API key if it needs one")
+    setup.add_argument("--image-model")
+    setup.add_argument("--preset", choices=list(PRESETS), help="story type of new worlds")
+    setup.add_argument("--style", choices=list(STYLE_PACKS), help="art style of new worlds")
+    setup.set_defaults(func=cmd_setup)
+
+    web = commands.add_parser("web", parents=[port], help="open the app in the browser")
+    web.add_argument("--no-browser", action="store_true", help="only start it")
+    web.set_defaults(func=cmd_web)
+
+    desktop = commands.add_parser("desktop", parents=[port], help="open the app in a window of its own")
+    desktop.set_defaults(func=cmd_desktop)
+    return parser
 
 
 def main(argv: Optional[list[str]] = None) -> None:
-    p = argparse.ArgumentParser(
-        prog="story",
-        description="Living Storyworld CLI (opens the web app when no command is given)",
-    )
-    sub = p.add_subparsers(dest="cmd", required=False)
-
-    sp = sub.add_parser("init", help="Create a new storyworld")
-    sp.add_argument("--title", required=True)
-    sp.add_argument(
-        "--theme", required=True, help="A short phrase describing the world's theme"
-    )
-    sp.add_argument(
-        "--style", choices=list(STYLE_PACKS.keys()), default="storybook-ink"
-    )
-    sp.add_argument(
-        "--image-model",
-        help="Image model for the configured provider (uses the Settings default when omitted)",
-    )
-    sp.add_argument("--slug", help="Directory name for the world")
-    sp.set_defaults(func=cmd_init)
-
-    sp = sub.add_parser("use", help="Set the current world by slug")
-    sp.add_argument("slug")
-    sp.set_defaults(func=cmd_use)
-
-    sp = sub.add_parser("info", help="Show world info or list worlds")
-    sp.add_argument("--world", help="Slug to inspect (optional)")
-    sp.set_defaults(func=cmd_info)
-
-    sp = sub.add_parser("tick", help="Advance the world simulation tick")
-    sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.set_defaults(func=cmd_tick)
-
-    sp = sub.add_parser("chapter", help="Generate the next chapter")
-    sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.add_argument("--focus", help="What this chapter should focus on (character, place or goal)")
-    sp.add_argument(
-        "--preset",
-        choices=list(PRESETS.keys()),
-        default=None,
-        help="Narrative preset for this chapter (defaults to the world's)",
-    )
-    sp.add_argument(
-        "--no-images", action="store_true", help="Do not auto-generate a scene image"
-    )
-    sp.set_defaults(func=cmd_chapter)
-
-    sp = sub.add_parser("image", help="Generate images (MVP: scene)")
-    sp.add_argument("kind", choices=["scene"])  # future: character, item
-    sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.add_argument(
-        "--chapter", type=int, help="Chapter number (to reuse its scene prompt)"
-    )
-    sp.add_argument("--prompt", help="Explicit prompt override")
-    sp.set_defaults(func=cmd_image)
-
-    sp = sub.add_parser("export", help="Save a world as an EPUB or a web page")
-    sp.add_argument("--world", help="World slug (optional; defaults to current)")
-    sp.add_argument("--format", choices=list(FORMATS), help="Defaults to the ending of --output, or epub")
-    sp.add_argument("--output", help="File to write (optional; defaults to the title)")
-    sp.set_defaults(func=cmd_export)
-
-    sp = sub.add_parser("setup", help="Configure API key and defaults")
-    sp.add_argument("--style", choices=list(STYLE_PACKS.keys()))
-    sp.add_argument("--preset", choices=list(PRESETS.keys()))
-    sp.set_defaults(func=cmd_setup)
-
-    sp = sub.add_parser("web", help="Launch the web interface")
-    sp.add_argument(
-        "--port",
-        type=int,
-        default=8001,
-        help="Port to run the server on (default: 8001)",
-    )
-    sp.add_argument(
-        "--no-browser", action="store_true", help="Don't open browser automatically"
-    )
-
-    def _web(args: argparse.Namespace) -> None:
-        import webbrowser
-        from threading import Thread
-
-        from .server import HOST, Server, listen
-
-        # Not localhost, which can lead to another program that uses the port with IPv6.
-        url = f"http://{HOST}:{args.port}"
-        try:
-            listener = listen(args.port)
-        except OSError:
-            raise SystemExit(
-                f"Port {args.port} is in use, perhaps by another copy of the app. Choose another one with --port."
-            )
-
-        def open_browser() -> None:
-            if not args.no_browser:
-                Thread(target=webbrowser.open, args=(url,), daemon=True).start()
-
-        print(f"[bold green]Starting web server at {url}[/]")
-        print("[dim]Press Ctrl+C to stop[/]")
-        print()
-        print("[yellow]SECURITY:[/] This server binds to localhost only (127.0.0.1)")
-        print(
-            "[yellow]Do NOT expose this to the internet without adding authentication[/]"
-        )
-        print()
-
-        server = Server(open_browser, log_level="info")
-        try:
-            server.run([listener])
-        except KeyboardInterrupt:
-            pass
-        if not server.started:
-            raise SystemExit(3)
-
-    sp.set_defaults(func=_web)
-
-    sp = sub.add_parser("desktop", help="Launch the desktop application")
-    sp.add_argument(
-        "--port",
-        type=int,
-        default=8001,
-        help="Port to run the server on (default: 8001)",
-    )
-
-    def _desktop(args: argparse.Namespace) -> None:
-        from living_storyworld.desktop import launch_desktop
-
-        launch_desktop(port=args.port)
-
-    sp.set_defaults(func=_desktop)
-
-    args = p.parse_args((sys.argv[1:] if argv is None else argv) or ["web"])
+    for stream in (sys.stdout, sys.stderr):
+        # Output that goes to a file or another program may not have every letter of a title.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
+    args = _parser().parse_args((sys.argv[1:] if argv is None else argv) or ["web"])
     try:
         args.func(args)
+    except DamagedWorldError as exc:
+        raise SystemExit(f"This world can't be opened. {exc.explain()}") from exc
     except LivingStoryworldError as exc:
-        raise SystemExit(describe_error(exc, "")) from exc
+        raise SystemExit(exc.explain()) from exc
+    except OSError as exc:
+        raise SystemExit(str(exc)) from exc
+    except (EOFError, KeyboardInterrupt):
+        raise SystemExit(130)
 
 
 if __name__ == "__main__":

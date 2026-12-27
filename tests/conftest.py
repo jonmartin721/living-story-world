@@ -113,7 +113,6 @@ def sample_world_state(
 ) -> WorldState:
     """Create a sample WorldState for testing."""
     return WorldState(
-        tick=1,
         characters={"char-001": sample_character.__dict__},
         locations={"loc-001": sample_location.__dict__},
         items={},

@@ -70,37 +70,32 @@ Each one tells the model what kind of things happen in the story.
 
 ## Command line
 
+The command line comes with the source, not with the downloads. It uses the same worlds and settings as the app, so you can write in one and read in the other. Run it from the `living-story-world` folder:
+
 ```bash
-# New world (--image-model overrides the one in Settings)
-python3 -m living_storyworld.cli init \
-  --title "World Name" \
-  --theme "Theme description" \
-  --style storybook-ink
+# What writes and what draws. Without options, this only shows it.
+python -m living_storyworld setup --text-provider ollama --image-provider comfyui
 
-# Chapter generation (--preset changes the story type for this chapter)
-python3 -m living_storyworld.cli chapter \
-  --world world-slug \
-  --preset cozy-adventure
+# A new world becomes the current one, which the other commands use
+python -m living_storyworld init --title "The Blue Door" --theme "A hotel with one room too many"
 
-# Scene image generation
-python3 -m living_storyworld.cli image scene \
-  --world world-slug \
-  --chapter 1
+# A chapter and its picture. From the second one on, say what happens next
+python -m living_storyworld chapter
+python -m living_storyworld chapter --choice 2
 
-# Export as an EPUB, or as a web page with --format html
-python3 -m living_storyworld.cli export \
-  --world world-slug \
-  --output book.epub
+# Another picture for a chapter
+python -m living_storyworld image scene --chapter 1
 
-# Configuration management
-python3 -m living_storyworld.cli setup
+# A book, as .epub or .html
+python -m living_storyworld export --output blue-door.epub
 
-# Launch web interface
-python3 -m living_storyworld.cli web --no-browser --port 8001
-
-# Launch the desktop app
-python3 -m living_storyworld.cli desktop
+# Go back to another world
+python -m living_storyworld use the-lantern-orchard
 ```
+
+`--choice` takes the number of a choice, `random`, or your own words in quotes. A script can always add `--choice random`: it does nothing when there is nothing to choose. For a world without choices, add `--no-choices` to `init`.
+
+`python -m living_storyworld --help` lists every command, and `--help` after a command lists its options. A setup that uses a hosted service asks for its API key.
 
 ## Security
 

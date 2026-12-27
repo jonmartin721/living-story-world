@@ -74,7 +74,7 @@ async def test_reroll_restores_context_and_persists_matching_content(stored_worl
         summary="Must not leak",
         ai_summary="Stale summary",
         selected_choice_id="old",
-        entity_context={"characters": {}, "locations": {}, "items": {}, "tick": 1},
+        entity_context={"characters": {}, "locations": {}, "items": {}},
     )
     state.chapters = [first, old]
     state.next_chapter = 3
@@ -476,7 +476,6 @@ def test_reroll_publishes_new_revision_and_preserves_previous_text(tmp_path):
     preserved_scene.write_text("png", encoding="utf-8")
 
     state = WorldState(
-        tick=1,
         next_chapter=2,
         chapters=[
             Chapter(
@@ -509,7 +508,6 @@ def test_create_and_reroll_emit_same_chapter_shape(tmp_path):
 
     create_state = WorldState()
     reroll_state = WorldState(
-        tick=1,
         next_chapter=2,
         chapters=[Chapter(number=1, title="Old", filename="chapter-0001.md")],
     )

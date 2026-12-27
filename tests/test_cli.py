@@ -1,4 +1,167 @@
+import json
+
 import pytest
+
+from living_storyworld.cli import main
+from living_storyworld.models import Chapter, Choice
+from living_storyworld.providers.image import ImageGenerationResult
+from living_storyworld.settings import UserSettings, load_user_settings, save_user_settings
+from living_storyworld.storage import get_current_world, set_current_world
+from living_storyworld.world import load_world, save_world
+
+
+@pytest.fixture
+def saved_settings(tmp_path, monkeypatch):
+    """What the command line reads and saves. The current world is harbor."""
+    monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", tmp_path / "config.json")
+    monkeypatch.setattr("living_storyworld.world.load_user_settings", load_user_settings)
+    return tmp_path / "config.json"
+
+
+@pytest.fixture
+def harbor(stored_world, saved_settings):
+    set_current_world("harbor")
+    cfg, state, base = stored_world
+    cfg.enable_choices = True
+    state.chapters.append(
+        Chapter(
+            number=1,
+            title="The Gate",
+            filename="chapter-0001.md",
+            image_prompt="A gate",
+            choices=[Choice(id="open", text="Open [it]"), Choice(id="wait", text="Wait")],
+        )
+    )
+    state.next_chapter = 2
+    save_world("harbor", cfg, state)
+    return base
+
+
+@pytest.fixture
+def writer(monkeypatch):
+    """Writes chapters without a model. Returns the state it was given each time."""
+    before = []
+
+    def write(base, config, state, focus, settings):
+        before.append(state.chapters[-1])
+        chapter = Chapter(number=state.next_chapter, title="Next", filename="next.md", scene_filename="")
+        state.chapters.append(chapter)
+        return chapter
+
+    monkeypatch.setattr("living_storyworld.cli.generate_chapter", write)
+    return before
+
+
+@pytest.fixture
+def painter(monkeypatch):
+    """Draws pictures without a service. Returns what it was asked to draw."""
+    drawn = []
+
+    def draw(base, model, style, prompt, state, settings, number):
+        drawn.append(prompt)
+        picture = base / "media" / "scenes" / f"scene-{len(drawn)}.png"
+        picture.write_bytes(b"picture")
+        return ImageGenerationResult(picture, "comfyui", f"model {len(drawn)}", None)
+
+    monkeypatch.setattr("living_storyworld.image.illustrate", draw)
+    return drawn
+
+
+def test_a_new_world_starts_as_settings_say(stored_world, saved_settings):
+    save_user_settings(UserSettings(default_style_pack="linocut", default_preset="noir-mystery"))
+    main(["init", "--title", "Blue Door", "--theme", "A locked room"])
+    config, _, _ = load_world("blue-door")
+    assert (config.style_pack, config.preset, config.enable_choices) == ("linocut", "noir-mystery", True)
+    main(["init", "--title", "Red Door", "--theme", "A room", "--style", "gouache", "--no-choices"])
+    config, _, _ = load_world("red-door")
+    assert (config.style_pack, config.enable_choices) == ("gouache", False)
+    assert get_current_world() == "red-door"
+
+
+@pytest.mark.parametrize(
+    "command, reason",
+    [
+        (["init", "--title", "Harbor", "--theme", "Ships", "--slug", "harbor"], 'There already is a world "harbor"'),
+        (["init", "--title", "Lake", "--theme", "Boats", "--slug", "The Lake"], "only lowercase letters"),
+        (["use", "Harbor"], 'There is no world "Harbor". Your worlds: harbor'),
+        (["info", "--world", "nowhere"], 'There is no world "nowhere"'),
+        (["chapter", "--world", "nowhere"], 'There is no world "nowhere"'),
+        (["chapter", "--choice", "3"], "Chapter 1 has no choice 3"),
+        (["image", "scene"], "Add --chapter"),
+        (["image", "scene", "--chapter", "99", "--prompt", "Orange"], "There is no chapter 99"),
+        (["image", "scene", "--chapter", "1"], "Illustrations are turned off. Choose what draws them in Settings"),
+    ],
+)
+def test_mistakes_are_explained_and_change_nothing(harbor, command, reason):
+    before = (harbor / "world.json").read_bytes()
+    with pytest.raises(SystemExit) as stopped:
+        main(command)
+    assert reason in stopped.value.code
+    assert get_current_world() == "harbor"
+    assert (harbor / "world.json").read_bytes() == before
+
+
+def test_a_damaged_world_is_explained(harbor):
+    (harbor / "config.json").unlink()
+    with pytest.raises(SystemExit, match="This world can't be opened. Its config.json is missing."):
+        main(["info"])
+
+
+def test_titles_are_shown_as_they_are(stored_world, saved_settings, capsys):
+    main(["init", "--title", "Sun [/red]", "--theme", "Heat"])
+    main(["info"])
+    assert "Sun [/red]" in capsys.readouterr().out
+
+
+def test_a_chapter_waits_for_the_choice_before_it(harbor, writer):
+    with pytest.raises(SystemExit) as stopped:
+        main(["chapter"])
+    assert "  1. Open [it]\n  2. Wait\nAdd --choice" in stopped.value.code
+    assert writer == []
+
+
+@pytest.mark.parametrize("choice, expected", [("2", {"Wait"}), ("random", {"Open [it]", "Wait"}), ("Run!", {"Run!"})])
+def test_a_choice_can_be_a_number_random_or_own_words(harbor, writer, choice, expected):
+    main(["chapter", "--choice", choice])
+    assert load_world("harbor")[1].chapters[0].chosen.text in expected
+    # There is nothing left to choose, so a script can always add this.
+    main(["chapter", "--choice", "random"])
+    assert [chapter.number for chapter in load_world("harbor")[1].chapters] == [1, 2, 3]
+
+
+def test_a_chapter_keeps_the_picture_it_had(harbor, painter):
+    save_user_settings(UserSettings(image_provider="comfyui"))
+    main(["image", "scene", "--chapter", "1"])
+    main(["image", "scene", "--chapter", "1", "--prompt", "The gate at night"])
+    chapter = load_world("harbor")[1].chapters[0]
+    assert painter == ["A gate", "The gate at night"]
+    assert (chapter.scene_filename, chapter.image_model_used) == ("scene-2.png", "model 2")
+    assert (chapter.previous_scene, chapter.previous_image_model) == ("scene-1.png", "model 1")
+
+
+def test_setup_does_not_save_a_key_from_the_environment(saved_settings, monkeypatch, capsys):
+    monkeypatch.setenv("GEMINI_API_KEY", "from-the-environment")
+    save_user_settings(UserSettings(gemini_api_key="saved"))
+    main(["setup", "--text-provider", "gemini", "--style", "gouache"])
+    settings = load_user_settings()
+    assert (settings.text_provider, settings.default_style_pack) == ("gemini", "gouache")
+    assert settings.default_text_model.startswith("gemini")
+    assert settings.gemini_api_key == "saved"
+    assert "The Google Gemini key comes from GEMINI_API_KEY" in capsys.readouterr().out
+
+
+def test_setup_only_asks_for_a_key_that_is_needed(saved_settings, monkeypatch):
+    answers = ["", " new key "]
+    monkeypatch.setattr("living_storyworld.cli.getpass", lambda question: answers.pop(0))
+    main(["setup"])
+    main(["setup", "--text-provider", "local", "--text-model", "story-model", "--image-provider", "comfyui"])
+    before = json.loads(saved_settings.read_text(encoding="utf-8"))
+    assert (before["text_provider"], before["default_text_model"]) == ("local", "story-model")
+    with pytest.raises(SystemExit, match="OpenRouter needs an API key. Nothing was changed."):
+        main(["setup", "--text-provider", "openrouter"])
+    assert json.loads(saved_settings.read_text(encoding="utf-8")) == before
+    main(["setup", "--text-provider", "openrouter"])
+    assert load_user_settings().openrouter_api_key == "new key"
 
 
 @pytest.mark.parametrize(
@@ -11,10 +174,6 @@ import pytest
 def test_cli_init_follows_settings_unless_an_image_model_is_given(
     stored_world, monkeypatch, configured, override, expected
 ):
-    from living_storyworld.cli import main
-    from living_storyworld.settings import UserSettings
-    from living_storyworld.world import load_world
-
     monkeypatch.setattr(
         "living_storyworld.world.load_user_settings",
         lambda: UserSettings(default_image_model=configured),
@@ -30,11 +189,8 @@ def test_cli_init_follows_settings_unless_an_image_model_is_given(
 def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
     stored_world, monkeypatch
 ):
-    from living_storyworld.cli import main
     from living_storyworld.presets import PRESETS
     from living_storyworld.providers.text import TextGenerationResult
-    from living_storyworld.settings import UserSettings
-    from living_storyworld.world import load_world
 
     prompts = []
 
@@ -53,10 +209,8 @@ def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
     assert len(state.chapters) == 1
 
 
-@pytest.mark.parametrize("command", [["chapter"], ["tick"], ["image", "scene", "--prompt", "A boat"]])
+@pytest.mark.parametrize("command", [["chapter"], ["image", "scene", "--prompt", "A boat"]])
 def test_cli_leaves_a_world_alone_while_the_app_changes_it(stored_world, monkeypatch, command):
-    from living_storyworld.cli import main
-    from living_storyworld.settings import UserSettings
     from living_storyworld.storage import WorldLock
 
     monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: UserSettings())
@@ -66,16 +220,10 @@ def test_cli_leaves_a_world_alone_while_the_app_changes_it(stored_world, monkeyp
 
 @pytest.mark.parametrize("image_provider", ["none", "comfyui"])
 def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, image_provider):
-    from living_storyworld.cli import main
-    from living_storyworld.models import Chapter
-    from living_storyworld.providers.image import ImageGenerationResult
-    from living_storyworld.settings import UserSettings
-    from living_storyworld.world import load_world
-
     drawn = []
 
     def write(base, config, state, focus, settings):
-        chapter = Chapter(number=1, title="The Clock", filename="chapter-0001.md", scene_prompt="A clock")
+        chapter = Chapter(number=1, title="The Clock", filename="chapter-0001.md", image_prompt="A clock")
         state.chapters.append(chapter)
         return chapter
 
@@ -86,7 +234,7 @@ def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, i
     settings = UserSettings(image_provider=image_provider, default_image_model="workflow")
     monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: settings)
     monkeypatch.setattr("living_storyworld.cli.generate_chapter", write)
-    monkeypatch.setattr("living_storyworld.cli.illustrate", draw)
+    monkeypatch.setattr("living_storyworld.image.illustrate", draw)
     main(["chapter", "--world", "harbor"])
 
     _, state, _ = load_world("harbor")
@@ -101,7 +249,6 @@ def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, i
 def test_the_web_app_opens_when_no_command_is_given(monkeypatch):
     from queue import Queue
 
-    from living_storyworld.cli import main
     from living_storyworld.server import Server
 
     opened = Queue()

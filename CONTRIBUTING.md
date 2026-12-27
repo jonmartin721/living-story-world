@@ -38,10 +38,10 @@ Edit the frontend in `frontend/src/`, then rebuild and include the generated `li
 
 ```bash
 # Start the web interface
-python3 -m living_storyworld.cli web
+python3 -m living_storyworld
 
 # Start the desktop app
-python3 -m living_storyworld.cli desktop
+python3 -m living_storyworld desktop
 ```
 
 ## Submitting Changes

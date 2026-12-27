@@ -11,15 +11,17 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from .config import SCENE_FRAMING, STYLE_PACKS
-from .exceptions import GenerationStopped, handle_api_error
+from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
+from .generator import resolve_image_model
 from .memory import people_in, with_looks
-from .models import Character, WorldState
-from .pictures import delete_small_copies, trim_paper
+from .models import Character, WorldConfig, WorldState
+from .pictures import delete_small_copies, scene_file, trim_paper
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
 from .settings import UserSettings, get_api_key_for_provider
 from .storage import delete_file, write_json
+from .world import save_world
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +35,14 @@ BELOW_THE_WAIST = re.compile(
 )
 
 
+class NothingToDraw(LivingStoryworldError):
+    """There is no such chapter, or nothing that says what its picture should show."""
+
+
 def _provider(settings: UserSettings) -> ImageProvider:
     name = settings.image_provider
+    if name == "none":
+        raise LivingStoryworldError("Illustrations are turned off", help_text="Choose what draws them in Settings")
     try:
         return get_image_provider(name, api_key=get_api_key_for_provider(name, settings), settings=settings)
     except Exception as exc:
@@ -195,6 +203,39 @@ def illustrate(
         },
     )
     return ImageGenerationResult(out, result.provider, result.model, result.estimated_cost)
+
+
+def redraw(
+    slug: str,
+    cfg: WorldConfig,
+    state: WorldState,
+    dirs: dict,
+    settings: UserSettings,
+    chapter_num: Optional[int] = None,
+    prompt: Optional[str] = None,
+) -> ImageGenerationResult:
+    """Draw a chapter's scene, or only a prompt, and save the world. The chapter's old picture can be brought back."""
+    base_dir = dirs["base"]
+    chapter = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
+    if chapter_num is not None and not chapter:
+        raise NothingToDraw(f"There is no chapter {chapter_num}")
+    scene = prompt or (chapter and (chapter.image_prompt or chapter.scene_prompt))
+    if not scene:
+        raise NothingToDraw("There is no description of what to draw")
+    try:
+        result = illustrate(
+            base_dir, resolve_image_model(cfg, settings), cfg.style_pack, scene, state, settings, chapter_num
+        )
+        if chapter:
+            scenes = base_dir / "media" / "scenes"
+            replaced = scene_file(base_dir, slug, chapter)
+            chapter.previous_scene = replaced.relative_to(scenes).as_posix() if replaced else None
+            chapter.previous_image_model, chapter.image_model_used = chapter.image_model_used, result.model
+            chapter.scene_filename = result.image_path.relative_to(scenes).as_posix()
+    finally:
+        # Portraits that were finished are kept even if the scene was not.
+        save_world(slug, cfg, state, dirs)
+    return result
 
 
 def _append_media_index(base_dir: Path, entry: dict) -> None:

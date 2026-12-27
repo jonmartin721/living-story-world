@@ -52,7 +52,6 @@ def init_world(
         world_instructions=world_instructions,
     )
     state = WorldState(
-        tick=0,
         next_chapter=1,
         characters={},
         locations={},
@@ -102,10 +101,3 @@ def save_world(
 
 def save_config(cfg: WorldConfig, dirs: dict) -> None:
     write_json(dirs["base"] / "config.json", cfg.to_dict())
-
-
-def tick_world(slug: str) -> int:
-    cfg, state, dirs = load_world(slug)
-    state.tick += 1
-    save_world(slug, cfg, state, dirs)
-    return state.tick

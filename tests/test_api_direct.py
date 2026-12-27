@@ -576,10 +576,10 @@ class TestImagesAPI:
             patch("living_storyworld.api.images.load_world_async") as mock_load,
             patch("living_storyworld.api.images.load_user_settings", return_value=mock_settings),
             patch(
-                "living_storyworld.api.images.illustrate",
+                "living_storyworld.image.illustrate",
                 return_value=SimpleNamespace(image_path=mock_image_path, model="flux"),
             ) as mock_gen,
-            patch("living_storyworld.api.images.save_world"),
+            patch("living_storyworld.image.save_world"),
         ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -621,10 +621,10 @@ class TestImagesAPI:
             patch("living_storyworld.api.images.load_world_async") as mock_load,
             patch("living_storyworld.api.images.load_user_settings", return_value=mock_settings),
             patch(
-                "living_storyworld.api.images.illustrate",
+                "living_storyworld.image.illustrate",
                 return_value=SimpleNamespace(image_path=mock_image_path, model="flux"),
             ) as mock_gen,
-            patch("living_storyworld.api.images.save_world"),
+            patch("living_storyworld.image.save_world"),
         ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -657,7 +657,7 @@ class TestImagesAPI:
             with pytest.raises(HTTPException) as exc:
                 await generate_image(request, world_info)
             assert exc.value.status_code == 400
-            assert "No prompt provided" in exc.value.detail
+            assert "There is no description" in exc.value.detail
 
 
 @pytest.mark.asyncio

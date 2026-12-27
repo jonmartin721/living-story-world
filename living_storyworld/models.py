@@ -179,7 +179,6 @@ class WorldConfig:
 
 @dataclass
 class WorldState:
-    tick: int = 0
     next_chapter: int = 1
     characters: Dict[str, Character] = field(default_factory=dict)
     locations: Dict[str, Location] = field(default_factory=dict)
@@ -203,7 +202,6 @@ class WorldState:
         payload = dict(data)
         numbers = [Chapter.from_dict(chapter).number for chapter in payload.get("chapters", [])]
         return cls(
-            tick=payload.get("tick", 0),
             # A counter that is behind would write over a chapter that is already there.
             next_chapter=max([payload.get("next_chapter", 1), *(number + 1 for number in numbers)]),
             characters={
@@ -226,7 +224,6 @@ class WorldState:
     def entities(self) -> dict:
         """Everything but the chapters."""
         return {
-            "tick": self.tick,
             "characters": {
                 key: character.to_dict() for key, character in self.characters.items()
             },

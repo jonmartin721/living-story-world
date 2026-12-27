@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The command line can choose the service that writes and the one that draws, pick what happens next, and set the story type of a new world
+- Settings shows which API keys come from the environment
+- The interface includes the licenses of the packages and fonts it uses
+
+### Changed
+- Worlds made on the command line end their chapters with a choice, as in the app, and take their art style from Settings. The next chapter waits until you choose, where it used to pick one at random. Add `--choice random` to keep that, or `--no-choices` when you make the world
+- `setup` on the command line only asks for an API key when the service you choose needs one
+
+### Fixed
+- An API key that is set in the environment is no longer copied into the settings file or removed from use by **Delete all keys**. A new key that couldn't be saved is no longer used
+- Mistakes on the command line are explained in a sentence instead of a Python traceback, and `use` no longer accepts a world with the wrong capitals
+- A picture that is drawn again on the command line can be undone in the app. Asking for one for a chapter that doesn't exist no longer draws anything
+
+### Removed
+- The `tick` command, which only added to a number that nothing used
+
 ## [3.1.0] - 2026-12-27
 
 ### Added
