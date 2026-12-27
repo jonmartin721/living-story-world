@@ -548,16 +548,21 @@ class TestGenerateAPI:
         reply = {"title": "Test World", "theme": "A test theme", "memory": "World lore here"}
         with patch("living_storyworld.generator.ask") as ask:
             ask.return_value.content = json.dumps(reply)
-            world = _generate_random_world()
+            world = _generate_random_world("teen")
+        assert "Maturity level: teen" in ask.call_args.args[0][0]["content"]
         assert {name: world[name] for name in reply} == reply
         assert "style_pack" in world and "preset" in world
         assert "is_sample" not in world
 
-    def test_generate_random_world_fallback(self):
-        """Without a usable reply the world is one of the built-in examples."""
+    @pytest.mark.parametrize("audience, titles", [("general", 4), ("teen", 7), ("explicit", 8)])
+    def test_generate_random_world_fallback(self, audience, titles):
+        """Without a usable reply the world is one of the built-in examples for the audience."""
         with patch("living_storyworld.generator.ask") as ask:
             ask.return_value.content = "Sorry, I can't do that."
-            world = _generate_random_world()
+            offered = []
+            with patch("random.choice", side_effect=lambda options: offered.append(options) or options[0]):
+                world = _generate_random_world(audience)
+        assert len(offered[-1]) == titles
         assert ask.call_count == 2
         assert world["title"] and world["theme"]
         assert world["is_sample"] is True
@@ -570,7 +575,6 @@ class TestGenerateAPI:
             "theme": "A theme",
             "style_pack": "storybook-ink",
             "preset": "cozy-adventure",
-            "maturity_level": "general",
             "memory": "Lore",
         }
 
@@ -586,6 +590,18 @@ class TestGenerateAPI:
 # ============================================================================
 # Images API Tests
 # ============================================================================
+
+
+def test_blank_titles_and_premises_are_refused(stored_world, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from living_storyworld.webapp import app
+
+    monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", stored_world[2].parent)
+    client = TestClient(app)
+    assert client.post("/api/worlds", json={"title": "    ", "theme": "Boats"}).status_code == 422
+    assert client.put("/api/worlds/harbor", json={"theme": "  "}).status_code == 422
+    assert client.post("/api/worlds", json={"title": " Lake ", "theme": " Boats "}).json()["title"] == "Lake"
 
 
 class TestImagesAPI:

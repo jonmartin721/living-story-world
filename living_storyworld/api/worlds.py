@@ -7,7 +7,7 @@ from typing import List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from ..exceptions import describe_error
@@ -28,6 +28,8 @@ router = APIRouter(prefix="/api/worlds", tags=["worlds"])
 
 
 class WorldCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     title: str = Field(..., min_length=1, max_length=200, description="World title")
     theme: str = Field(
         ..., min_length=1, max_length=1000, description="World theme/description"
@@ -47,13 +49,10 @@ class WorldCreateRequest(BaseModel):
         None, max_length=5000, description="World-specific instructions"
     )
 
-    @field_validator("title", "theme", "memory", "authors_note", "world_instructions")
-    @classmethod
-    def strip_whitespace(cls, v):
-        return v.strip() if v else v
-
 
 class WorldUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     text_model: Optional[str] = Field(None, max_length=500)
     image_model: Optional[str] = Field(None, max_length=500)
     title: Optional[str] = Field(None, min_length=1, max_length=200)
@@ -65,11 +64,6 @@ class WorldUpdateRequest(BaseModel):
     memory: Optional[str] = Field(None, max_length=10000)
     authors_note: Optional[str] = Field(None, max_length=5000)
     world_instructions: Optional[str] = Field(None, max_length=5000)
-
-    @field_validator("title", "theme", "memory", "authors_note", "world_instructions")
-    @classmethod
-    def strip_whitespace(cls, v):
-        return v.strip() if v else v
 
 
 class Resume(BaseModel):

@@ -80,19 +80,45 @@ it("can take back an idea", async () => {
     theme: "A flooded city",
     style_pack: "noir-sketch",
     preset: "noir-mystery",
-    maturity_level: "teen",
     memory: "The gates are locked.",
     is_sample: true,
   });
   show();
   type(title(), "My own title");
+  fireEvent.click(screen.getByRole("radio", { name: "Teen" }));
   await act(async () => press("Random idea"));
   expect(title()).toHaveValue("Harbor");
+  expect(api.getRandomWorld).toHaveBeenCalledWith("teen");
   expect(screen.getByRole("radio", { name: "Teen" })).toBeChecked();
   expect(screen.getByRole("status")).toHaveTextContent("built-in example");
   press("Undo");
   expect(title()).toHaveValue("My own title");
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("keeps what is typed while the model thinks", async () => {
+  let answer = (_: Awaited<ReturnType<typeof api.getRandomWorld>>) => {};
+  vi.mocked(api.getRandomWorld).mockReturnValue(
+    new Promise((resolve) => (answer = resolve)),
+  );
+  show();
+  type(title(), "Before");
+  press("Random idea");
+  type(title(), "Typed while thinking");
+  await act(async () =>
+    answer({
+      title: "Harbor",
+      theme: "A flooded city",
+      style_pack: "noir-sketch",
+      preset: "noir-mystery",
+      memory: "",
+    }),
+  );
+  expect(title()).toHaveValue("Typed while thinking");
+  expect(premise()).toHaveValue("A flooded city");
+  press("Undo");
+  expect(title()).toHaveValue("Typed while thinking");
+  expect(premise()).toHaveValue("");
 });
 
 it("asks before it drops changes", () => {

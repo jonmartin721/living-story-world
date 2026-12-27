@@ -117,7 +117,10 @@ export const api = {
     request<{ message: string }>("/api/settings/clear-keys", {
       method: "POST",
     }),
-  getRandomWorld: () => request<RandomWorldResponse>("/api/generate/world"),
+  getRandomWorld: (audience: string) =>
+    request<RandomWorldResponse>(
+      `/api/generate/world?maturity_level=${encodeURIComponent(audience)}`,
+    ),
   getChapterContent: (slug: string, chapterNumber: number) =>
     request<{ content: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/content`,

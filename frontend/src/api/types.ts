@@ -220,7 +220,6 @@ export type RandomWorldResponse = {
   theme: string;
   style_pack: string;
   preset: string;
-  maturity_level: string;
   memory: string;
   is_sample?: boolean;
 };
