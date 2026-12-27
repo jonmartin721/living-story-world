@@ -228,12 +228,29 @@ class TestStoppingEarly:
         assert content == '# The Gate\n\nBryn waited.\n\n"Who is it?"'
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("text", ["", "# Who Goes There?", "# The Gate\n\nBryn lifted the"])
-    async def test_nothing_is_kept_without_a_full_sentence(self, stored_world, text):
+    @pytest.mark.parametrize("text", ["", "# Who Goes There?"])
+    async def test_nothing_is_kept_before_the_chapter_has_begun(self, stored_world, text):
         slug = stored_world[0].slug
         final = await self.stop_while_writing(slug, text, keep=True)
         assert final["stage"] == "stopped"
         assert not load_world(slug)[1].chapters
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "text, kept",
+        [
+            ("Bryn lifted the", "Bryn lifted the"),
+            # "It rained. 'Is it her?' Bryn" and "It rained. Bryn" in Japanese
+            ("\u96e8\u3060\u3002\u300c\u5f7c\u5973\uff1f\u300d\u30d6\u30ea\u30f3", "\u96e8\u3060\u3002\u300c\u5f7c\u5973\uff1f\u300d"),
+            ("\u96e8\u3060\u3002\u30d6\u30ea\u30f3", "\u96e8\u3060\u3002"),
+            ("It cost 3.50 at", "It cost 3.50 at"),
+        ],
+    )
+    async def test_the_reader_keeps_whole_sentences_or_all_of_it(self, client, stored_world, text, kept):
+        slug = stored_world[0].slug
+        final = await self.stop_while_writing(slug, f"# The Gate\n\n{text}", keep=True)
+        assert final["stage"] == "complete"
+        assert client.get(f"/api/worlds/{slug}/chapters/1/content").json()["content"] == f"# The Gate\n\n{kept}"
 
     @pytest.mark.asyncio
     async def test_a_finished_chapter_still_gets_its_notes(self, stored_world):

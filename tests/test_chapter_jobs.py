@@ -228,6 +228,46 @@ async def test_a_chapter_is_saved_when_its_notes_are_not_complete(stored_world, 
 
 
 @pytest.mark.asyncio
+async def test_a_chapter_that_could_not_be_saved_says_where_its_text_is(stored_world):
+    cfg, _, base = stored_world
+    queue = asyncio.Queue()
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary")),
+        patch("living_storyworld.chapter_jobs.save_world", side_effect=OSError(28, "No space left on device")),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), queue, "job", None)
+    (text,) = (base / "chapters").iterdir()
+    assert text.read_text(encoding="utf-8") == "# New\n\nNew story"
+    reason = f"Chapter 1 could not be saved: No space left on device. Its text is in {text}."
+    assert _drain_queue(queue)[-1]["error"] == reason
+
+
+@pytest.mark.asyncio
+async def test_a_stop_just_before_saving_discards_the_chapter(stored_world):
+    cfg, _, base = stored_world
+    job = ChapterProgress(cfg.slug, "job")
+    draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
+
+    def last_notes(*args, **options):
+        job.stop.set()
+        return ChapterNotes()
+
+    async def unwatched(queue, work, *args):
+        return await work
+
+    with (
+        patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
+        patch("living_storyworld.chapter_jobs._report", side_effect=unwatched),
+        patch("living_storyworld.chapter_jobs.take_notes", side_effect=last_notes),
+    ):
+        await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), job, "job", None, stop=job.stop)
+    assert job.latest["stage"] == "stopped"
+    assert not list((base / "chapters").iterdir())
+
+
+@pytest.mark.asyncio
 async def test_stopped_calls_do_not_hold_up_other_jobs(stored_world):
     import threading
     from concurrent.futures import ThreadPoolExecutor

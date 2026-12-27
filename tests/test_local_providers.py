@@ -1,4 +1,5 @@
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
@@ -87,18 +88,20 @@ def model_server(request, pages):
                 self.send({"error": "model 'not-installed' not found"}, status=404)
                 return
             pieces = ["<think>Private ", "reasoning</think>\n", "# The Lantern\n", "A story."]
+            finish_reason = {"too-long": "length", "cut-off": None}.get(body["model"], "stop")
             if self.path == "/api/chat":
+                last = {"message": {"content": ""}, "done": True, "done_reason": finish_reason}
                 self.stream(
                     [json.dumps({"message": {"content": piece}, "done": False}) + "\n" for piece in pieces]
-                    + [json.dumps({"message": {"content": ""}, "done": True, "done_reason": "stop"}) + "\n"]
+                    + [json.dumps(last) + "\n" if finish_reason else '{"message": {"con']
                 )
                 return
             if body.get("stream"):
                 deltas = [{"delta": {"content": piece}, "finish_reason": None} for piece in pieces]
-                deltas.append({"delta": {}, "finish_reason": "length" if body["model"] == "too-long" else "stop"})
+                deltas += [{"delta": {}, "finish_reason": finish_reason}] if finish_reason else []
                 self.stream(
                     [f"data: {json.dumps({'id': 'local', 'choices': [{'index': 0, **delta}]})}\n\n" for delta in deltas]
-                    + ["data: [DONE]\n\n"]
+                    + (["data: [DONE]\n\n"] if finish_reason else [])
                 )
                 return
             self.send(
@@ -173,10 +176,15 @@ def test_schema_is_dropped_when_the_model_cannot_enforce_it(model_server):
     assert ["response_format" in body for _, body in requests] == [True, False]
 
 
-def test_reply_cut_off_by_the_output_limit_is_an_error(model_server):
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+@pytest.mark.parametrize("model, why", [("too-long", "output limit|ran out of context"), ("cut-off", "closed the connection")])
+def test_a_reply_that_ended_early_says_why(model_server, server, model, why):
     url, _ = model_server
-    with pytest.raises(LivingStoryworldError, match="output limit"):
-        LocalProvider(base_url=url).generate(STORY, model="too-long", on_text=lambda text: None)
+    provider = server(base_url=url)
+    result = provider.generate(STORY, model=model, on_text=lambda text: None)
+    assert result.content == "# The Lantern\nA story."
+    assert re.search(why, result.cut_off.message)
+    assert provider.generate(STORY, on_text=lambda text: None).cut_off is None
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])

@@ -3,7 +3,8 @@
 import json
 import re
 from pathlib import Path
-from unittest.mock import MagicMock
+from typing import NamedTuple, Optional
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -44,6 +45,14 @@ NOTES = {
 }
 
 
+class Partly(NamedTuple):
+    """A reply that ended early. A dropped one is only seen while it arrives."""
+
+    text: str
+    problem: Optional[LivingStoryworldError]
+    dropped: bool
+
+
 @pytest.fixture
 def model(monkeypatch):
     """A writing provider whose replies are set by the test. model.requests records what it was asked.
@@ -65,6 +74,12 @@ def model(monkeypatch):
         reply = provider.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if isinstance(reply, Partly):
+            for end in range(1000, len(reply.text) + 1000, 1000):
+                options["on_text"](reply.text[:end])
+            if reply.dropped:
+                raise reply.problem
+            return TextGenerationResult(reply.text, "local", "story-model", 0.0, reply.problem)
         return TextGenerationResult(reply, "local", "story-model", 0.0)
 
     provider.generate.side_effect = generate
@@ -149,8 +164,9 @@ class TestWriteChapter:
         seen = []
         draft = write_chapter(Path("unused"), world(), WorldState(), on_text=seen.append)
         assert (draft.title, draft.markdown) == ("The Lantern", "# The Lantern\n\nBryn climbed the pier.")
-        assert draft.text_model_used == "story-model"
-        assert model.requests[0]["on_text"] == seen.append
+        assert (draft.text_model_used, draft.warning) == ("story-model", "")
+        model.requests[0]["on_text"]("# The")
+        assert seen[-1] == "# The"
         assert model.requests[0]["schema"] is None
 
     def test_plans_the_chapter_first_without_showing_the_plan(self, model):
@@ -161,7 +177,7 @@ class TestWriteChapter:
         for text in ("Plan chapter 1", "The gates are locked.", "The lost key"):
             assert text in planning["messages"][1]["content"]
         planning["on_text"]("Wants: to light")
-        assert seen == [""]
+        assert set(seen) == {""}
         assert "## Plan for this chapter\nWants: to light the lantern." in writing["messages"][1]["content"]
 
     def test_a_change_revises_the_chapter_instead_of_planning_a_new_one(self, model):
@@ -199,6 +215,47 @@ class TestWriteChapter:
         draft = write_chapter(Path("unused"), world(), WorldState())
         assert (draft.title, draft.markdown) == (title, markdown)
 
+    @pytest.mark.parametrize("reply", ["# The Gate", "# The Gate\n\n<!-- The end -->", "```markdown\n# The Gate\n```"])
+    def test_a_title_is_not_a_chapter(self, model, reply):
+        model.replies = [reply]
+        with pytest.raises(LivingStoryworldError, match="a title but no chapter"):
+            write_chapter(Path("unused"), world(), WorldState())
+
+    @pytest.mark.parametrize("dropped", [False, True], ids=["ended early", "connection lost"])
+    def test_a_chapter_that_was_cut_off_is_kept_with_a_warning(self, model, dropped):
+        lost = LivingStoryworldError("The server is gone", help_text="Start it")
+        model.replies = [Partly("# The Gate\n\n" + "Rain fell. " * 60 + "He entered the", lost, dropped)]
+        draft = write_chapter(Path("unused"), world(), WorldState(next_chapter=4))
+        assert draft.markdown == "# The Gate\n\n" + ("Rain fell. " * 60).strip()
+        assert draft.warning == "Chapter 4 ends early. The server is gone. Start it. Rewrite it to try again."
+
+    @pytest.mark.parametrize("dropped", [False, True], ids=["ended early", "connection lost"])
+    def test_a_few_words_are_not_a_chapter(self, model, dropped):
+        lost = LivingStoryworldError("The server is gone")
+        model.replies = [Partly("# The Gate\n\nRain fell. He entered the", lost, dropped)]
+        with pytest.raises(LivingStoryworldError, match="The server is gone"):
+            write_chapter(Path("unused"), world(), WorldState())
+
+    def test_a_model_that_repeats_itself_is_stopped(self, model):
+        model.replies = [Partly("# The Gate\n\n" + "Rain fell. " * 10_000, None, False)]
+        draft = write_chapter(Path("unused"), world(), WorldState(), chapter_length="short")
+        assert "The model did not stop writing" in draft.warning
+
+    def test_nothing_is_asked_after_a_stop(self, model):
+        model.replies = ["# The Gate\n\nRain fell.", json.dumps(NOTES)]
+        stopped = MagicMock()
+
+        def plan_then_stop(messages, *, on_text, **options):
+            on_text("Wants")
+            stopped.side_effect = GenerationStopped
+            return TextGenerationResult("Wants", "local", "story-model", 0.0)
+
+        with patch.object(model, "generate", side_effect=plan_then_stop) as generate, pytest.raises(GenerationStopped):
+            write_chapter(Path("unused"), world(), WorldState(), on_text=stopped)
+        assert generate.call_count == 1
+        with pytest.raises(GenerationStopped):
+            take_notes(world(), WorldState(), "Rain.", on_text=stopped)
+        assert not model.requests
 
     @pytest.mark.parametrize(
         "context, paragraphs, warned",
@@ -357,6 +414,13 @@ class TestSaving:
         assert state.next_chapter == 2
         assert state.characters["bryn"].status == "At the pier with the lantern."
         assert state.locations["the-pier"].description == "Half of it is under water."
+
+    def test_text_from_a_failed_save_is_not_overwritten(self, tmp_path):
+        (tmp_path / "chapters").mkdir()
+        (tmp_path / "chapters" / "chapter-0001.md").write_text("The only copy")
+        chapter = persist_generated_chapter(tmp_path, WorldState(), GeneratedChapterDraft("Rain.", "One"), ChapterNotes(), 1)
+        assert (tmp_path / "chapters" / "chapter-0001.md").read_text() == "The only copy"
+        assert (tmp_path / "chapters" / chapter.filename).read_text() == "Rain."
 
     def test_a_chapter_is_kept_when_its_notes_fail(self, model, tmp_path):
         model.replies = ["# The Lantern\n\nBryn climbed.", "No.", "No."]

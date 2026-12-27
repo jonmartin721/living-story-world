@@ -7,9 +7,10 @@ import logging
 import re
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
+from uuid import uuid4
 
 from .chapter_text import without_comments
-from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
+from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
 from .memory import cuts_previous_chapter, remember, story_so_far, without_number
 from .models import (
     Chapter,
@@ -31,6 +32,16 @@ logger = logging.getLogger(__name__)
 
 CHARACTERS_PER_TOKEN = 3.6
 PLAN_CHARACTERS = 2000
+# A model that repeats itself may never stop. Chapters can be three times as long as asked for.
+LONGEST_REPLY = 40_000
+LONGEST_CHAPTER = 8
+# A shorter piece of a chapter is not worth keeping when the model breaks off.
+SHORTEST_PIECE = 500
+# In Chinese and Japanese, nothing follows the end of a sentence. Elsewhere a point can also be in a number.
+CLOSING_MARKS = "*_\"')\u2019\u201d\u300b\u300d\u300f\uff09"
+SENTENCE_END = re.compile(
+    rf"[.!?\u2026\u061f\u06d4\u0964][{CLOSING_MARKS}]*(?=\s|$)|[\u3002\uff01\uff1f\uff61][{CLOSING_MARKS}]*"
+)
 WRITING_TEMPERATURE = 1.0
 
 OnText = Callable[[str], None]
@@ -117,7 +128,10 @@ def ask_for_json(
 ) -> T:
     """Return read(reply), asking a second time if the reply is not JSON or read() rejects it."""
     for attempt in (1, 2):
-        reply = ask(messages, temperature, cfg, schema=schema, on_text=on_text).content
+        if on_text:
+            on_text("")  # Nothing is asked once the reader has stopped it.
+        result = ask(messages, temperature, cfg, schema=schema, on_text=_up_to(LONGEST_REPLY, on_text))
+        reply = result.content
         try:
             # Models that cannot enforce a schema tend to wrap the object in a code fence or a remark.
             data = json.loads(reply[reply.find("{") : reply.rfind("}") + 1])
@@ -126,7 +140,19 @@ def ask_for_json(
             return read(data)
         except (KeyError, TypeError, ValueError) as exc:
             logger.warning("Unusable JSON from the model on try %s: %s", attempt, exc)
-    raise LivingStoryworldError("The model did not reply in the format the app needs")
+    raise result.cut_off or LivingStoryworldError("The model did not reply in the format the app needs")
+
+
+def _up_to(limit: int, on_text: Optional[OnText]) -> OnText:
+    """on_text, but it ends a reply that is far too long."""
+
+    def follow(text: str) -> None:
+        if on_text:
+            on_text(text)
+        if len(text) > limit:
+            raise LivingStoryworldError("The model did not stop writing", help_text="Try again or choose another model")
+
+    return follow
 
 
 def _story_budget(settings, context: int, words: int, prompt: Messages) -> int:
@@ -166,18 +192,40 @@ def write_chapter(
     plan = ""
     if not revision:
         # The plan is not shown, but writing it can be stopped.
-        unseen = on_text and (lambda _: on_text(""))
+        unseen = _up_to(LONGEST_REPLY, on_text and (lambda _: on_text("")))
         planning = plan_messages(cfg, state, story, focus, settings.global_instructions)
         plan = ask(planning, WRITING_TEMPERATURE, cfg, provider=provider, on_text=unseen).content[:PLAN_CHARACTERS]
-    result = ask(prompt(story, plan), WRITING_TEMPERATURE, cfg, provider=provider, on_text=on_text)
-    title, markdown = _tidy_chapter(result.content, state.next_chapter)
-    warning = ""
+        unseen("")  # The chapter is not asked for once the reader has stopped it.
+
+    written = ""
+
+    def follow(text: str) -> None:
+        nonlocal written
+        written = text
+        if on_text:
+            on_text(text)
+
+    model, problem = resolve_text_model(cfg, settings), None
+    try:
+        longest = words * 6 * LONGEST_CHAPTER
+        result = ask(prompt(story, plan), WRITING_TEMPERATURE, cfg, provider=provider, on_text=_up_to(longest, follow))
+        written, model, problem = result.content, result.model, result.cut_off
+    except LivingStoryworldError as exc:
+        problem = exc
+    draft = _read_chapter(written, state.next_chapter, model, cut_off=bool(problem))
+    if problem:
+        if draft is None or len(draft.markdown) < SHORTEST_PIECE:
+            raise problem
+        draft.warning = f"Chapter {state.next_chapter} ends early. {describe_error(problem, '')} Rewrite it to try again."
+        return draft
+    if draft is None:
+        raise LivingStoryworldError("The model wrote a title but no chapter. Try again or choose another model")
     if context < USUAL_CONTEXT_TOKENS and cuts_previous_chapter(state, chapters_dir, story):
-        warning = (
+        draft.warning = (
             f"The model runs with a context size of {context:,} tokens, so it could not read all of the "
             f"previous chapter. Give it {USUAL_CONTEXT_TOKENS:,} or more to keep the story consistent."
         )
-    return GeneratedChapterDraft(markdown=markdown, title=title, text_model_used=result.model, warning=warning)
+    return draft
 
 
 def take_notes(
@@ -238,10 +286,13 @@ def _entries(value, required: str) -> list[dict[str, str]]:
     return entries
 
 
-def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
-    """Return the chapter's title and its Markdown, starting with the title as a heading."""
+def _read_chapter(text: str, number: int, model: str, *, cut_off: bool) -> Optional[GeneratedChapterDraft]:
+    """The chapter in a reply, or None if there is no more than a title.
+
+    One that was cut off ends with its last full sentence.
+    """
     text = without_comments(text).strip()
-    fence = re.fullmatch(r"```\w*\n(.*?)\n?```", text, flags=re.DOTALL)
+    fence = re.fullmatch(r"```\w*\n(.*?)(?:\n?```)?", text, flags=re.DOTALL)
     text = fence.group(1).strip() if fence else text
     # Some models put a remark such as "Here is the chapter:" before the title.
     text = re.sub(r"\A[^\n#]{1,200}\n+(?=#{1,3} )", "", text)
@@ -256,16 +307,14 @@ def _tidy_chapter(text: str, number: int) -> tuple[str, str]:
     text = re.sub(r"^(\d+)([.)])(?= +\d+[.)])", r"\1\\\2", text, flags=re.MULTILINE)
     if "\n\n" not in text:
         text = re.sub(r"\n+", "\n\n", text)  # Markdown would join these into one paragraph.
-    return title, f"# {title}\n\n{text}" if heading else text
+    ends = [match.end() for match in SENTENCE_END.finditer(text)] if cut_off else []
+    text = text[: ends[-1]] if ends else text
+    return GeneratedChapterDraft(f"# {title}\n\n{text}" if heading else text, title, model or None) if text else None
 
 
 def cut_short(cfg: WorldConfig, state: WorldState, text: str) -> Optional[GeneratedChapterDraft]:
-    """A chapter from what the model wrote before it was stopped, up to its last full sentence."""
-    ends = [match.end() for match in re.finditer(r"[.!?][*_\"'\u2019\u201d)]*(?=\s|$)", text)]
-    title, markdown = _tidy_chapter(text[: ends[-1]] if ends else "", state.next_chapter)
-    if not markdown.removeprefix(f"# {title}").strip():
-        return None
-    return GeneratedChapterDraft(markdown, title, resolve_text_model(cfg, load_user_settings()) or None)
+    """A chapter from what the model wrote before it was stopped, or None if it had not begun."""
+    return _read_chapter(text, state.next_chapter, resolve_text_model(cfg, load_user_settings()), cut_off=True)
 
 
 def persist_generated_chapter(
@@ -279,9 +328,13 @@ def persist_generated_chapter(
     entity_context = state.entities()
     remember(state, notes, chapter_number)
 
+    chapters_dir = base_dir / "chapters"
     chapter_filename = filename or f"chapter-{chapter_number:04d}.md"
-    chapter_path = base_dir / "chapters" / chapter_filename
-    chapter_path.parent.mkdir(parents=True, exist_ok=True)
+    if (chapters_dir / chapter_filename).exists():
+        # From an earlier try whose world.json could not be saved. It may be the only copy of that text.
+        chapter_filename = f"chapter-{chapter_number:04d}-{uuid4().hex}.md"
+    chapter_path = chapters_dir / chapter_filename
+    chapters_dir.mkdir(exist_ok=True)
     write_text(chapter_path, draft.markdown)
 
     chapter = Chapter(
@@ -309,6 +362,8 @@ def generate_chapter(
     focus: Optional[str] = None,
 ) -> Chapter:
     draft = write_chapter(base_dir, cfg, state, chapter_length=chapter_length, focus=focus)
+    if draft.warning:
+        logger.warning(draft.warning)
     try:
         notes = take_notes(cfg, state, draft.markdown)
     except LivingStoryworldError as exc:

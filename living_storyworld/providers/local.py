@@ -246,7 +246,8 @@ class LocalProvider(OpenAICompatibleProvider):
                 f"{self.provider_name} took too long to answer",
                 help_text="Try a smaller model or a shorter chapter",
             )
-        if isinstance(error, (openai.APIConnectionError, httpx2.TransportError, requests.ConnectionError)):
+        lost = (requests.ConnectionError, requests.exceptions.ChunkedEncodingError)
+        if isinstance(error, (openai.APIConnectionError, httpx2.TransportError, *lost)):
             return LivingStoryworldError(
                 f"{self.provider_name} is not answering at {self.base_url}",
                 help_text="Start it, then check the connection in Settings",
@@ -328,20 +329,25 @@ class OllamaProvider(LocalProvider):
                 for line in response.iter_lines():
                     if not line:
                         continue
-                    update = json.loads(line)
+                    try:
+                        update = json.loads(line)
+                    except ValueError:
+                        break  # The connection closed in the middle of a line.
                     if update.get("error"):
                         raise LivingStoryworldError(f"Ollama reported an error: {update['error']}")
                     reply += update.get("message", {}).get("content", "")
-                    finish_reason = update.get("done_reason") or finish_reason
+                    if update.get("done"):
+                        finish_reason = update.get("done_reason") or "stop"
                     if on_text:
                         on_text(without_reasoning(reply))
         except GenerationStopped:
             raise
         except Exception as exc:
             raise self.explain(exc) from exc
-        if finish_reason == "length":
-            raise LivingStoryworldError(
-                "Ollama ran out of context before finishing",
-                help_text="Raise the context size in Settings or choose a shorter chapter",
-            )
-        return self._result(reply, model_name, messages)
+        return self._result(reply, finish_reason, model_name, messages)
+
+    def _out_of_room(self):
+        return LivingStoryworldError(
+            "Ollama ran out of context before finishing",
+            help_text="Raise the context size in Settings or choose a shorter chapter",
+        )
