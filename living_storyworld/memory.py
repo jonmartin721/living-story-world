@@ -155,10 +155,12 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
 def keep_appearances(earlier: WorldState, now: WorldState) -> None:
     """Give the people of an earlier or rewritten state the looks and portraits they have now.
 
-    Not by their id: in another version of a chapter it can be someone else's.
+    In another version of a chapter their id can be someone else's, so the name has to match.
     """
-    for person in earlier.characters.values():
-        if latest := _known(now.characters, person.name, partial=True):
+    for person_id, person in earlier.characters.items():
+        same = {person_id: now.characters[person_id]} if person_id in now.characters else {}
+        latest = _known(same, person.name, partial=True) or _known(now.characters, person.name, partial=True)
+        if latest:
             person.looks = latest.looks or person.looks
             if latest.portrait:
                 person.portrait, person.previous_portrait = latest.portrait, latest.previous_portrait

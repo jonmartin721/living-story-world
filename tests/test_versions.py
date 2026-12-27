@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
 from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
-from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft
+from living_storyworld.memory import keep_appearances
+from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, GeneratedChapterDraft, WorldState
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
 
@@ -87,6 +88,17 @@ class TestVersions:
         assert client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1}).status_code == 200
         (person,) = load_world(slug)[1].characters.values()
         assert (person.name, person.looks, person.portrait) == (mira, "A red coat", "mira.png")
+
+    def test_two_people_with_one_name_keep_their_own_faces(self):
+        """Models used to choose the ids, so older worlds can have both."""
+
+        def guards(*looks):
+            people = zip(("guard", "gate-guard"), ("Guard", "The Guard"), looks)
+            return WorldState(characters={id: Character(id=id, name=name, looks=look) for id, name, look in people})
+
+        earlier = guards("Old", "Old")
+        keep_appearances(earlier, guards("Tall", "Short"))
+        assert [person.looks for person in earlier.characters.values()] == ["Tall", "Short"]
 
     @pytest.mark.asyncio
     async def test_looks_stay_as_they_are_now(self, client, stored_world):
