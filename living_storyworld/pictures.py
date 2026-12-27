@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
@@ -23,6 +24,7 @@ PAPER = 210
 
 # The colors of each world, with the pictures they were taken from
 _palettes: dict[Path, tuple[list[Path], Palette]] = {}
+_saving = threading.Lock()
 
 
 def trim_paper(picture: Path) -> None:
@@ -58,7 +60,10 @@ def small_copy(base_dir: Path, picture: Path) -> Path:
             data = to_jpeg(opened, SMALL)
         # Not its parents: the world may have been deleted meanwhile.
         small.parent.mkdir(exist_ok=True)
-        write_bytes(small, data)
+        # Two pages can ask for it at once, and on Windows it can't be read while it's replaced.
+        with _saving:
+            if not small.exists():
+                write_bytes(small, data)
     return small
 
 

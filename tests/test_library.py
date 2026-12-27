@@ -4,6 +4,8 @@ import json
 import re
 import shutil
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -292,6 +294,23 @@ class TestPictures:
         Image.new("RGB", (8, 8)).save(world / "elsewhere.png")
         for missing in ("scenes/gone.png", "..%2Felsewhere.png", "scenes/..%2F..%2Felsewhere.png", "index.json"):
             assert client.get(f"/api/worlds/harbor/images/small/{missing}").status_code == 404
+
+    def test_a_small_copy_is_written_once_when_two_pages_ask_for_it(self, world, monkeypatch):
+        written, together = [], threading.Barrier(2, timeout=10)
+
+        def draw(*args):
+            together.wait()
+            return b"small"
+
+        def write(path, data):
+            written.append(path)
+            path.write_bytes(data)
+
+        monkeypatch.setattr("living_storyworld.pictures.to_jpeg", draw)
+        monkeypatch.setattr("living_storyworld.pictures.write_bytes", write)
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda _: small_copy(world, world / "media/scenes/scene-0001-a.png"), range(2)))
+        assert written == [world / "media/small/scene-0001-a.jpg"]
 
     def test_deleting_a_chapter_deletes_its_small_copy(self, client, world):
         cfg, state, dirs = load_world("harbor")
