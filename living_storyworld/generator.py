@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 from uuid import uuid4
 
-from .chapter_text import ends_with_abbreviation, without_comments
+from .chapter_text import CLOSING_MARKS, WIDE_ENDING, ends_with_abbreviation, without_comments
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
 from .memory import (
     UNSPACED,
@@ -55,11 +55,8 @@ LONGEST_REPLY = 40_000
 LONGEST_CHAPTER = 8
 # A shorter piece of a chapter is not worth keeping when the model breaks off.
 SHORTEST_PIECE = 500
-# In Chinese and Japanese, nothing follows the end of a sentence. Elsewhere a point can also be in a number.
-CLOSING_MARKS = "*_\"')\u2019\u201d\u300b\u300d\u300f\uff09"
-SENTENCE_END = re.compile(
-    rf"[.!?\u2026\u061f\u06d4\u0964][{CLOSING_MARKS}]*(?=\s|$)|[\u3002\uff01\uff1f\uff61][{CLOSING_MARKS}]*"
-)
+# A point can also be in a number.
+SENTENCE_END = re.compile(rf"[.!?\u2026\u061f\u06d4\u0964][{CLOSING_MARKS}]*(?=\s|$)|{WIDE_ENDING}")
 WRITING_TEMPERATURE = 1.0
 
 OnText = Callable[[str], None]

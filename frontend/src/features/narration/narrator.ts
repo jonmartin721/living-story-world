@@ -21,6 +21,8 @@ type Position = { seconds: number } | { sentence: number };
 
 // Used for the length of what has not been read yet, until some of it has been.
 const USUAL_CHARACTERS_PER_SECOND = 17;
+// About a minute. The rest of a chapter that is not listened to would keep the speech server busy.
+const PARTS_AHEAD = 3;
 
 const characters = (part: NarrationPart) => part.sentences.join(" ").length;
 
@@ -107,6 +109,7 @@ export class Narrator {
     else if (this.audio.ended) this.load(0);
     else this.resume();
     this.publish();
+    void this.readAhead();
   }
 
   pause() {
@@ -205,7 +208,8 @@ export class Narrator {
       while (!this.closed && take === this.take) {
         let index = this.current;
         while (this.recordings[index]) index++;
-        if (index >= this.parts.length) break;
+        const last = this.current + (this.playing ? PARTS_AHEAD : 0);
+        if (index > last || index >= this.parts.length) break;
         const spoken = await this.source.speak(index);
         const duration = await this.measure(spoken.audio);
         if (this.closed || take !== this.take) return;

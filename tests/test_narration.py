@@ -3,6 +3,7 @@
 import base64
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -28,10 +29,19 @@ from living_storyworld.world import save_world
         ["She waited... and waited.", "Nothing\u2026", "Then a knock!"],
         ["\u201cStay here.\u201d", "\u2018Why?\u2019", "He left at 5.30 (or so.)", "7 lamps went out."],
         ["No end to it"],
+        ["\u0647\u0644 \u062c\u0627\u0621\u061f", "\u0646\u0639\u0645."],
     ],
 )
 def test_sentences_are_split_where_they_end(sentences):
     assert split_sentences(" ".join(sentences)) == sentences
+
+
+def test_chinese_and_japanese_sentences_need_no_space_between_them():
+    assert split_sentences("\u4eca\u65e5\u3067\u3059\u3002\u300c\u884c\u3053\u3046\uff01\u300d\u3068\u8a00\u3063\u305f\u3002") == [
+        "\u4eca\u65e5\u3067\u3059\u3002",
+        "\u300c\u884c\u3053\u3046\uff01\u300d",
+        "\u3068\u8a00\u3063\u305f\u3002",
+    ]
 
 
 def test_a_chapter_is_read_the_way_the_reader_shows_it():
@@ -49,10 +59,13 @@ def test_a_chapter_is_read_the_way_the_reader_shows_it():
 
 def test_long_paragraphs_are_read_in_parts():
     paragraph = " ".join(f"Sentence number {number} is here." for number in range(40))
-    parts = split_chapter(f"{paragraph}\n\nShort one.\n\n{'long ' * 100}end.")
-    assert " ".join(part.text for part in parts if part.paragraph == 0) == paragraph
-    assert all(len(part.text) <= PART_LENGTH + 1 for part in parts[:-1])
-    assert parts[-2].sentences == ["Short one."] and len(parts[-1].sentences) == 1
+    endless = ["long " * 100 + "end.", "a long time, " * 50 + "end.", "\u96e8" * 700]
+    parts = split_chapter("\n\n".join([paragraph, "Short one.", *endless]))
+    for number, text in ((0, paragraph), (2, endless[0]), (3, endless[1])):
+        assert " ".join(part.text for part in parts if part.paragraph == number) == text
+    assert all(len(part.text) <= PART_LENGTH + 1 for part in parts)
+    assert [part.sentences for part in parts if part.paragraph == 1] == [["Short one."]]
+    assert all(part.text.endswith(("time,", "end.")) for part in parts if part.paragraph == 3)
 
 
 def test_sentence_starts_come_from_the_words():
@@ -97,15 +110,19 @@ def speech_server():
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             server.requests.append((self.path, body))
             server.on_request()
+            if self.path == server.silent:
+                time.sleep(0.3)
             if server.fails:
                 self.send({"detail": {"message": "Voice not found"}}, 400)
+            elif server.answer:
+                self.send(server.answer)
             elif self.path == "/v1/audio/speech":
-                self.send(b"plain " + body["input"].encode())
+                self.send(b"ID3 plain " + body["input"].encode())
             elif self.path == "/dev/phonemize" and server.sounds:
                 self.send({"phonemes": server.sounds[body["text"]]})
             elif self.path == "/dev/captioned_speech" and server.kokoro:
                 words = [{"word": word, "start_time": second} for second, word in enumerate(body["input"].split())]
-                audio = base64.b64encode(b"timed " + body["input"].encode()).decode()
+                audio = base64.b64encode(b"ID3 timed " + body["input"].encode()).decode()
                 self.send({"audio": audio, "timestamps": words})
             else:
                 self.send({}, 404)
@@ -113,7 +130,7 @@ def speech_server():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
     server.requests, server.kokoro, server.fails, server.models = [], True, False, None
-    server.on_request, server.sounds = lambda: None, {}
+    server.on_request, server.sounds, server.silent, server.answer = lambda: None, {}, "", None
     server.voices = [{"id": id} for id in ("bm_george", "af_bella", "af_v0bella", "af_heart", "zz_other")]
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
@@ -141,16 +158,23 @@ class TestSpeechServer:
         assert SpeechProvider(speech_server.url).speak("Hi there.", "af_heart").words == [("Hi", 0.0), ("there.", 1.0)]
         speech_server.kokoro = False
         speech = SpeechProvider(speech_server.url).speak("Hi there.", "af_heart")
-        assert speech.audio == b"plain Hi there." and speech.words == []
+        assert speech.audio == b"ID3 plain Hi there." and speech.words == []
 
     def test_american_voices_say_the_end_of_written(self, speech_server):
         text = "It was written. Martin's captain said ‘certain’, and the ten of them had written it on cotton"
         provider = SpeechProvider(speech_server.url)
-        assert provider.speak(text, "af_heart").audio == b"timed " + text.encode()  # It can't spell them out.
+        assert provider.speak(text, "af_heart").audio == b"ID3 timed " + text.encode()  # It can't spell them out.
         speech_server.sounds = {"written": "ɹˈɪtn", "certain": "sˈɜɹtᵊn", "cotton": "kˈɑtn"}
-        assert provider.speak(text, "bm_george").audio == b"timed " + text.encode()
+        assert provider.speak(text, "bm_george").audio == b"ID3 timed " + text.encode()
         spelled = text.replace("written.", "[written](/ɹˈɪtᵊn/).").replace("on cotton", "on [cotton](/kˈɑtᵊn/)")
-        assert provider.speak(text, "af_heart").audio == b"timed " + spelled.encode()
+        assert provider.speak(text, "af_heart").audio == b"ID3 timed " + spelled.encode()
+
+    def test_reads_on_without_a_pronunciation_that_takes_too_long(self, speech_server):
+        speech_server.silent = "/dev/phonemize"
+        provider = SpeechProvider(speech_server.url)
+        request = provider._request
+        provider._request = lambda url, body=None, timeout=None: request(url, body, timeout=timeout and 0.1)
+        assert provider.speak("It was written.", "af_heart").audio == b"ID3 timed It was written."
 
     def test_errors_name_the_cause(self, speech_server):
         speech_server.fails = True
@@ -210,11 +234,32 @@ class TestNarrationApi:
         assert first == again and first["starts"] == [0.0, 2.0] and len(speech_server.requests) == 1
         assert first["audio"].startswith("/worlds/harbor/media/narration/one/")
         recording = chapter.parent.parent / first["audio"].removeprefix("/worlds/harbor/")
-        assert recording.read_bytes() == b"timed First one. Second one."
+        assert recording.read_bytes() == b"ID3 timed First one. Second one."
         assert speech_server.requests[0][1]["voice"] == "af_heart"
         speech_server.shutdown()
         speech_server.server_close()
         assert self.speak(0).json() == first
+
+    def test_an_answer_that_is_not_a_recording_is_not_kept(self, chapter, speech_server):
+        speech_server.kokoro, speech_server.answer = False, b"temporarily unavailable"
+        assert "not with a recording" in self.speak(0).json()["detail"]
+        speech_server.answer = None
+        recording = chapter.parent.parent / self.speak(0).json()["audio"].removeprefix("/worlds/harbor/")
+        assert recording.read_bytes().startswith(b"ID3")
+        recording.write_bytes(b"temporarily unavailable")  # Kept by an earlier version
+        self.speak(0)
+        assert recording.read_bytes().startswith(b"ID3")
+
+    def test_the_whole_chapter_is_read_in_one_voice(self, chapter, speech_server):
+        speech_server.kokoro, speech_server.voices = False, ["alloy", "echo"]
+        self.speak(0)
+        speech_server.voices.reverse()
+        self.speak(1)
+        assert [body["voice"] for _, body in speech_server.requests] == ["alloy", "alloy"]
+        speech_server.voices.remove("alloy")
+        chapter.write_text("# One\n\nFirst one. Second one.\n\nAnother end.", "utf-8")
+        self.speak(1)
+        assert speech_server.requests[-1][1]["voice"] == "echo"
 
     def test_plays_a_sample_of_a_voice(self, settings, speech_server, monkeypatch):
         monkeypatch.setattr("living_storyworld.api.settings.load_user_settings", lambda: settings)
