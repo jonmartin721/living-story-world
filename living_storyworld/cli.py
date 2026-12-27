@@ -21,7 +21,7 @@ from .models import Chapter
 from .presets import PRESETS
 from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS, default_model
 from .settings import API_KEYS, UserSettings, get_available_text_providers, load_user_settings, save_user_settings
-from .storage import WorldLock, get_current_world, set_current_world, world_folders
+from .storage import WorldLock, get_current_world, set_current_world, slugify, validate_slug, world_folders
 from .world import DamagedWorldError, init_world, load_world, save_world
 
 COMMAND = "python -m living_storyworld"
@@ -33,10 +33,23 @@ def _find_world(slug: Optional[str]) -> str:
     if not slug:
         raise SystemExit(f"Which world? Add --world, or choose one for every command: {COMMAND} use WORLD")
     worlds = sorted(folder.name for folder in world_folders())
+    usable = [name for name in worlds if _can_be_opened(name)]
+    if slug in usable:
+        return slug
+    if slug in worlds:
+        raise SystemExit(
+            f'The folder "{slug}" can\'t be opened. Give it a name with only small letters, numbers and hyphens, '
+            f"such as {slugify(slug)}"
+        )
     # Windows would also find it with other capitals, but nothing else would.
-    if slug not in worlds:
-        raise SystemExit(f'There is no world "{slug}". Your worlds: {", ".join(worlds) or "none yet"}')
-    return slug
+    raise SystemExit(f'There is no world "{slug}". Your worlds: {", ".join(usable) or "none yet"}')
+
+
+def _can_be_opened(folder: str) -> bool:
+    try:
+        return bool(validate_slug(folder))
+    except ValueError:
+        return False
 
 
 def cmd_init(args: argparse.Namespace) -> None:
@@ -181,7 +194,9 @@ def cmd_setup(args: argparse.Namespace) -> None:
         if args.text_provider != s.text_provider:
             s.text_provider, s.default_text_model = args.text_provider, default_model(args.text_provider)
     if args.image_provider:
-        _ask_for_key(s, args.image_provider, IMAGE_PROVIDERS)
+        # One OpenAI key does both.
+        if args.image_provider != args.text_provider:
+            _ask_for_key(s, args.image_provider, IMAGE_PROVIDERS)
         if args.image_provider != s.image_provider:
             s.image_provider, s.default_image_model = args.image_provider, default_model(args.image_provider, "image")
     s.default_text_model = args.text_model or s.default_text_model
@@ -260,6 +275,12 @@ def _text(value: str) -> str:
     return value.strip()
 
 
+def _port(value: str) -> int:
+    if not value.isdecimal() or not 1 <= int(value) <= 65535:
+        raise argparse.ArgumentTypeError("choose a number from 1 to 65535")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=COMMAND, description="Living Storyworld. Opens the web app when no command is given."
@@ -268,7 +289,7 @@ def _parser() -> argparse.ArgumentParser:
     world = argparse.ArgumentParser(add_help=False)
     world.add_argument("--world", help="its folder name (default: the current world)")
     port = argparse.ArgumentParser(add_help=False)
-    port.add_argument("--port", type=int, default=8001, help="default: 8001")
+    port.add_argument("--port", type=_port, default=8001, help="default: 8001")
 
     init = commands.add_parser("init", help="create a world and make it the current one")
     init.add_argument("--title", required=True, type=_text)
@@ -306,7 +327,7 @@ def _parser() -> argparse.ArgumentParser:
     image = commands.add_parser("image", parents=[world], help="draw a picture")
     image.add_argument("kind", choices=["scene"])
     image.add_argument("--chapter", type=int, help="the chapter that gets the picture")
-    image.add_argument("--prompt", help="what to draw (default: the chapter's scene)")
+    image.add_argument("--prompt", type=_text, help="what to draw (default: the chapter's scene)")
     image.set_defaults(func=cmd_image)
 
     export = commands.add_parser("export", parents=[world], help="save a world as an EPUB or a web page")

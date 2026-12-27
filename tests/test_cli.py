@@ -1,4 +1,5 @@
 import json
+import shutil
 from unittest.mock import patch
 
 import pytest
@@ -85,7 +86,8 @@ def test_a_new_world_starts_as_settings_say(stored_world, saved_settings):
         (["init", "--title", "Harbor", "--theme", "Ships", "--slug", "harbor"], 'There already is a world "harbor"'),
         (["init", "--title", "Lake", "--theme", "Boats", "--slug", "The Lake"], "only lowercase letters"),
         (["use", "Harbor"], 'There is no world "Harbor". Your worlds: harbor'),
-        (["info", "--world", "nowhere"], 'There is no world "nowhere"'),
+        (["info", "--world", "nowhere"], 'There is no world "nowhere". Your worlds: harbor'),
+        (["info", "--world", "Backup Copy"], "only small letters, numbers and hyphens, such as backup-copy"),
         (["chapter", "--world", "nowhere"], 'There is no world "nowhere"'),
         (["chapter", "--choice", "3"], 'Chapter 1 has no choice "3"'),
         (["chapter", "--choice=-1"], 'Chapter 1 has no choice "-1"'),
@@ -96,12 +98,27 @@ def test_a_new_world_starts_as_settings_say(stored_world, saved_settings):
     ],
 )
 def test_mistakes_are_explained_and_change_nothing(harbor, command, reason):
+    shutil.copytree(harbor, harbor.parent / "Backup Copy")
     before = (harbor / "world.json").read_bytes()
     with pytest.raises(SystemExit) as stopped:
         main(command)
     assert reason in stopped.value.code
     assert get_current_world() == "harbor"
     assert (harbor / "world.json").read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "command, reason",
+    [
+        (["web", "--port", "65536"], "choose a number from 1 to 65535"),
+        (["desktop", "--port", "0"], "choose a number from 1 to 65535"),
+        (["image", "scene", "--chapter", "1", "--prompt", " "], "it can't be empty"),
+    ],
+)
+def test_options_are_checked_first(command, reason, capsys):
+    with pytest.raises(SystemExit):
+        main(command)
+    assert reason in capsys.readouterr().err
 
 
 def test_a_damaged_world_is_explained(harbor):
@@ -182,6 +199,10 @@ def test_setup_only_asks_for_a_key_that_is_needed(saved_settings, monkeypatch):
     assert json.loads(saved_settings.read_text(encoding="utf-8")) == before
     main(["setup", "--text-provider", "openrouter"])
     assert load_user_settings().openrouter_api_key == "new key"
+    answers.append("one key")
+    main(["setup", "--text-provider", "openai", "--image-provider", "openai"])
+    settings = load_user_settings()
+    assert (settings.openai_api_key, settings.text_provider, settings.image_provider) == ("one key", "openai", "openai")
 
 
 @pytest.mark.parametrize(
