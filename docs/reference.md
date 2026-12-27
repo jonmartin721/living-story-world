@@ -116,7 +116,7 @@ Some basic protections are in place:
 
 ## Known limits
 
-- Only one change per world runs at a time, and only within one running app. Don't run two copies, or the command line and the app, on the same world
+- Only one change per world runs at a time. A second copy of the app or the command line has to wait until it's done
 - Notes on each chapter come from the same model that wrote it, so a small model can get a name or a status wrong
 - Chapter length is a target. In testing, Muse Glimmer 1.5 30B wrote between 0.8 and 1.4 times the chosen length
 - ComfyUI and AI Horde pictures time out after five minutes
