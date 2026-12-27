@@ -1,10 +1,10 @@
 # The Rubbing
 
-"Keep it," Harold said. "I'm going for proof."
+"I'm keeping it," Harold said. "And I'm going for proof."
 
 Winnie nodded once, like she'd expected that answer. She sat back down in the car, sandwich wrapper neatly folded in her pocket, and watched the yard empty around her.
 
-Harold turned and went back through the gate. The clerk was still standing just outside it, holding the key and looking from Harold to the blue estate car and back again.
+Harold turned and went back through the gate. The clerk was still standing just outside it, holding the key and looking from Harold to the blue hatchback and back again.
 
 "Don't lose that envelope," the clerk said.
 
@@ -14,7 +14,7 @@ He took the unmarked path, not the ordinary one. It was still wet, and the bloss
 
 The creek came into view through the trees, then the stone marker under the low branch.
 
-William was still there, bent over his sketch, rainwater dripping from his spectacles onto his notebook. Agnes was on her knees beside him, sorting through mud and wet pastries in her basket with her apron pushed up to her elbows.
+William was still there, bent over his sketch, rainwater dripping from his spectacles onto his notebook. Agnes was on her knees beside him, still at the moss, with mud up to her elbows.
 
 "You're back," Agnes said, without looking up.
 
@@ -30,7 +30,7 @@ Agnes looked up. "A rubbing? Like school?"
 
 "Like school. Paper, something soft, and a bit of pencil shavings."
 
-She dug in her basket. Under a soggy pastry there was a packet of clean tea towels, still dry in the fold. "I always carry extras. You never know with pie dough."
+She dug in her apron pocket and came up with a clean tea towel, still dry in the fold. "I always carry one. You never know with pie dough."
 
 "That's not paper," Harold said.
 
@@ -56,13 +56,13 @@ William folded the handkerchief in half lengthwise, carefully, so the rubbing fa
 
 "I saw it too," Agnes said.
 
-Harold took the folded handkerchief and William's notebook, which William closed and thrust into his satchel with a snap. He was up and moving before either of them could offer to come with him.
+William tore the sketch out of his notebook, and Harold took it along with the folded handkerchief. He was up and moving before either of them could offer to come with him.
 
 "You two stay here," he said over his shoulder. "Don't pick anything. Don't move the stone."
 
 He ran the way back. The path was still muddy, but he knew where the roots were now. His boots went deep in places and came out with a sucking sound. At the top, the hedge opened and the south gate swung slightly.
 
-Winnie was still in the back of the blue estate car. She had put her feet up on the seat and was looking at the orchard fence as if she was already counting spaces for cars.
+Winnie was still in the back of the blue hatchback. She had put her feet up on the seat and was looking at the orchard fence as if she was already counting spaces for cars.
 
 Harold stopped in the yard. He was breathing hard. The envelope was still in his hand, damp and soft at the edges. He held up the folded handkerchief and William's sketch.
 
@@ -78,21 +78,21 @@ Harold unfolded the handkerchief. The rubbing was smudged at one edge where Agne
 
 Winnie picked it up. She turned it over in her hands, then looked at William's sketch.
 
-"Your keeper friend William did this?"
+"Who drew this?"
 
-"He did. I'll get it properly copied if you want. But this is what the county can file."
+"William. He made the county's maps until he retired. I'll get it properly copied if you want. But this is what the county can file."
 
 She was quiet for a moment. She looked out at the wet orchard, at the dark blossoms under the pear row, then back at the rubbing.
 
 "That is not a story," she said.
 
-Harold kept the envelope in his hand. "You said you'd wait until the mayor sees the stone himself if I brought proof."
+Harold kept the envelope in his hand. "You said to bring something you could take to the mayor."
 
-"I said if you brought something the county can file. This is something." She put the handkerchief and the sketch in her coat pocket. "I'm not signing today."
+"I said something the county can file. This is something." She put the handkerchief and the sketch in her coat pocket. "I'm not signing today."
 
 She stood up and closed the car door. Her boot, still muddy, left a print on the yard grass.
 
-"But I won't wait forever," she said. "The ferry timetable doesn't wait. The mayor needs to come down to the creek and see it for himself, and he needs to see it before the next rain makes it go dark again. If he doesn't, I'll sign at the office tomorrow morning."
+"But I won't wait forever," she said. "The ferry timetable doesn't wait. The mayor needs to come down to the creek and see it for himself, lights and all, so you'd better hope for rain. If he hasn't by tomorrow morning, I'll sign at the office."
 
 Harold nodded. "I'll bring him down."
 
@@ -102,6 +102,6 @@ Harold held it out, unsigned.
 
 "I'm keeping it," he said, "until he does."
 
-The gate swung. Behind Harold, coming up the path from the trees, was the clerk, holding a wet sheet of paper over his head with both hands.
+The gate swung. Behind Harold, hurrying in from the lane, was the clerk, holding a wet sheet of paper over his head against the drips.
 
 "Mayor's on his way," he called out. "He got a call about the orchard lights and he's driving down now. But he's asking who told him first — you, or William?"

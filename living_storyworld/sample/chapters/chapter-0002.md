@@ -1,6 +1,6 @@
 # The Gate
 
-Harold left them at the stone without another word to either of them. William was still bent over his sketch, rain running off his notebook, and Agnes was on her knees picking wet pastries out of the mud as if they might still be saved. He did not stop to argue about it. If he took William, William would talk about borders and old surveys and get the buyer more interested in the land, not less. If he took Agnes, she'd talk about pies. He needed ten minutes alone, and he needed to be the keeper who could say no.
+Harold left them at the stone without another word to either of them. William was still bent over his sketch, rain running off his notebook, and Agnes was on her knees in the mud, picking moss out of the carving with one fingernail. He did not stop to argue about it. If he took William, William would talk about borders and old surveys and get the buyer more interested in the land, not less. If he took Agnes, she'd talk about pies. He needed ten minutes alone, and he needed to be the keeper who could say no.
 
 He took the path back up through the trees the ordinary way, past the pear row where the blossoms had gone dark. The rain had thinned to a drip from the leaves. His boots squelched, and he could smell his own wet jacket. At the top the hedge opened and there was the south gate, and the clerk standing just outside it with the key held up like a truce flag.
 
@@ -12,7 +12,7 @@ The clerk pointed past the hedge. "In the yard. County car, blue one. The envelo
 
 Harold took the envelope. It was still damp at the edges but the writing was legible. *Sale of the Lantern Orchard, for county use.* He pushed past the clerk and went through the gate.
 
-The buyer was sitting in the back of a blue estate car with the door open, eating a sandwich and looking out over the orchard fence like she owned the view already. She was younger than he'd expected — maybe forty, with her hair in a practical bun and mud on one boot, county jacket half-zipped over a checked shirt. She looked up at him without standing.
+The buyer was sitting in the back of a blue hatchback with the door open, eating a sandwich and looking out over the orchard fence like she owned the view already. She was younger than he'd expected — maybe forty, with her hair in a practical bun and mud on one boot, county jacket half-zipped over a checked shirt. She looked up at him without standing.
 
 "Harold Price?" she asked.
 
@@ -34,7 +34,7 @@ The buyer was sitting in the back of a blue estate car with the door open, eatin
 
 Harold stopped. "You did?"
 
-"Every August. My mother said the keeper would have my ears, and I said let him try to catch me." She laughed once, short. "You weren't the keeper then. Your grandfather was. Thin man. Used to call me 'Marsh girl' and throw a pear back at me. I kept one. The rest went to my brother."
+"Every August. My mother said the keeper would have my ears, and I said let him try to catch me." She laughed once, short. "You weren't the keeper then. Your father was. Thin man. Used to call me 'Marsh girl' and throw a pear back at me. I kept one. The rest went to my brother."
 
 Harold felt something shift in his chest, not anger, more relief that she wasn't a stranger with a chequebook. He'd kept this orchard long enough to know that land that had been stolen from, fed from, and argued over for generations didn't belong cleanly to anybody.
 
@@ -50,7 +50,7 @@ She reached for the envelope he'd brought, and he pulled it back before he thoug
 
 "I want ten minutes. Let me show you the creek path. There's—"
 
-"The lights?" She finished for him, and her eyes lit up before she caught herself. "You mean the blossoms. I saw them once, too. As a kid. After a storm, my brother and me followed them to a stone and we thought it was buried treasure. We didn't go back, because it rained."
+"The lights?" She finished for him, and her eyes lit up before she caught herself. "You mean the blossoms. I saw them once, too. As a kid. After a storm, my brother and me followed them to a stone and we thought it was buried treasure. We went back the next day, but it was dry, and we never found it again."
 
 Harold stared at her. "You saw them?"
 
@@ -72,6 +72,6 @@ The rain stopped entirely while she was talking. The leaves dripped, loud, and t
 
 "That it's not yours," Harold said.
 
-She didn't argue. She just picked up the envelope from the seat of the car — no, he still had it — and then looked at his hand.
+She didn't argue. She just looked at the envelope in his hand.
 
 "Well?" she said. "You keeping it, or you giving it back?"

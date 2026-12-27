@@ -40,7 +40,7 @@ William and Agnes appeared from the path, soaked, William's notebook tucked unde
 
 "I'm not moving it," William said, and held up both hands. "I was told."
 
-Winnie came out of the car with her own jacket pulled tight. She stood at the edge of the yard, watching the crowd spill between the rows.
+Winnie pulled her own jacket tight. She stood at the edge of the yard, watching the crowd spill between the rows.
 
 "You didn't need the mayor," she said quietly. "You've got half the village."
 
@@ -100,7 +100,7 @@ The mayor stood looking at the stone, then at Harold, then at Winnie, who was st
 
 "I brought you witnesses," Harold said. "And photographs."
 
-Winnie came down to the creek at last. She stopped short of the stone and looked at the dark blossoms under the branch.
+Winnie came down to the stone at last. She stopped short of it and looked at the dark blossoms under the branch.
 
 "They're going dark," she said. "Because the rain stopped."
 
@@ -108,8 +108,8 @@ Winnie came down to the creek at last. She stopped short of the stone and looked
 
 Veronica stood up, holding her camera. "I've got them. The lights, the stone, the date. All of it."
 
-The crowd was beginning to move back up the path, talking in low voices. Peter was already telling someone about the butcher's torch. The clerk held his wet sheet up, useless, and grinned.
+The crowd was beginning to move back up the path, talking in low voices. Peter was already describing the lights to someone who had stood right next to him. The clerk held his wet sheet up, useless, and grinned.
 
 The mayor turned to Harold, and for a moment he didn't look like a man with a meeting at six. He looked tired, and interested, and uncertain.
 
-"Harold," he said, "who told me first? You, or William?"
+"Harold," he said, "I can't tell the council that the trees glow. What am I meant to tell them?"

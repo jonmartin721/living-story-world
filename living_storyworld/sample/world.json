@@ -76,7 +76,7 @@
       "portrait": "mayor.png",
       "previous_portrait": null,
       "visual_profile": {},
-      "status": "At the stone marker at the creek, having seen the stone and photographs and asking who told him first.",
+      "status": "At the stone marker at the creek, having seen the stone and the lights and asking what he is meant to tell the council.",
       "last_seen": 4
     },
     "peter": {
@@ -98,7 +98,7 @@
       "epithet": null,
       "traits": [],
       "description": "A neighbour across the road who photographs the stone and lights for the village notice board.",
-      "looks": "a woman in her fifties with dark hair tied up tight, a waterproof coat, and sensible shoes",
+      "looks": "a woman in her fifties with dark hair tied up tight, a dark blue waterproof coat, and sensible shoes",
       "portrait": "veronica.png",
       "previous_portrait": null,
       "visual_profile": {},
@@ -128,7 +128,7 @@
     "south-gate-and-yard": {
       "id": "south-gate-and-yard",
       "name": "South gate and yard",
-      "description": "The south gate of Lantern Orchard opening into a yard where a blue estate car is parked.",
+      "description": "The south gate of Lantern Orchard opening into a yard where a blue hatchback is parked.",
       "tags": []
     }
   },
@@ -139,10 +139,10 @@
       "number": 1,
       "title": "The First Rain",
       "filename": "chapter-0001.md",
-      "summary": "Harold, keeper of the Lantern Orchard for twelve years, was mending the south fence in rain when glowing lantern-blossoms appeared under the old pear row and led him along an unmarked path between rows. William, a retired county mapmaker worried that a new survey would put the orchard line through his cottage, joined him hoping the blossoms marked the true border, and Agnes, the village baker, arrived and picked some blossoms, causing them to brighten and spill from her basket before she fell in the mud. Together they followed the path to a moss-covered stone marker at the creek, dated two hundred and three years old, carved with a circle and a line along the path, older than the village, cottage, and bakery. As the rain thinned and the blossoms faded, William sketched the stone to show the mayor, and the mayor's clerk arrived to say the county buyer was at the gate early and would sign at the office in ten minutes if no one came.",
+      "summary": "Harold, keeper of the Lantern Orchard for twelve years, was mending the south fence in rain when glowing lantern-blossoms appeared under the old pear row and led him along an unmarked path between rows. William, a retired county mapmaker worried that a new survey would put the orchard line through his cottage, joined him hoping the blossoms marked the true border, and Agnes, the village baker, arrived and picked some blossoms, causing them to brighten and spill from her basket before she fell in the mud. Together they followed the path to a moss-covered stone marker at the creek, dated 1803, carved with a circle and a line along the path, older than the village, cottage, and bakery. As the rain thinned and the blossoms faded, William sketched the stone to show the mayor, and the mayor's clerk arrived to say the county buyer was at the gate early and would sign at the office in ten minutes if no one came.",
       "ai_summary": null,
       "scene_prompt": null,
-      "image_prompt": "In the rain in the Lantern Orchard, Harold, William, and Agnes walk together along a muddy path between old pear trees, with round pale blossoms glowing gold where the rain hits them. Harold steadies himself with one hand on a tree trunk as the path slopes down toward the creek, and William crouches with his notebook open while Agnes carries an empty basket.",
+      "image_prompt": "In heavy rain under dark clouds, Harold, William and Agnes walk toward us along a muddy path in an old orchard, where hundreds of round pale blossoms glow gold on the wet branches and light the puddles. Harold walks in front and reaches up to one of the glowing blossoms. William follows with a small notebook pressed to his chest, and Agnes looks around in wonder with an empty basket on her arm.",
       "characters_in_scene": [
         "Harold",
         "William",
@@ -187,10 +187,10 @@
       "number": 2,
       "title": "The Gate",
       "filename": "chapter-0002.md",
-      "summary": "Harold left William sketching and Agnes picking up wet pastries at the stone marker and went alone to the south gate, where the mayor's clerk gave him an envelope for the sale of Lantern Orchard for county use. Winnie Marsh, a county ferry worker who grew up nearby and stole pears from the orchard as a child, was waiting in a blue estate car in the yard and wanted to sign for flat ground by the water for a ferry car park. Harold asked for ten minutes to show her the creek path and the carved stone, and Winnie agreed only until the rain stopped, demanding proof the county could file rather than stories. The rain stopped, and Winnie pressed Harold to return the envelope or keep it.",
+      "summary": "Harold left William sketching and Agnes kneeling at the stone marker and went alone to the south gate, where the mayor's clerk gave him an envelope for the sale of Lantern Orchard for county use. Winnie Marsh, a county ferry worker who grew up nearby and stole pears from the orchard as a child, was waiting in a blue hatchback in the yard and wanted to sign for flat ground by the water for a ferry car park. Harold asked for ten minutes to show her the creek path and the carved stone, and Winnie agreed only until the rain stopped, demanding proof the county could file rather than stories. The rain stopped, and Winnie pressed Harold to return the envelope or keep it.",
       "ai_summary": null,
       "scene_prompt": null,
-      "image_prompt": "At the south gate and yard of Lantern Orchard, Harold stands holding an envelope while the mayor's clerk stands just outside the gate, and Winnie Marsh stands beside a blue estate car with its door open. The rain has stopped, leaves drip, and flat white light falls over the hedge, pear row, and gate.",
+      "image_prompt": "In the yard by the gate of an old pear orchard, a blue hatchback is parked side-on with its back door open. Winnie Marsh sits in the back seat with her boots on the ground and a sandwich in her hand, looking up at Harold, who stands in front of her holding a damp brown envelope. The mayor's clerk waits by the gate behind them with a key. Pale flat daylight, wet leaves and still puddles.",
       "characters_in_scene": [
         "Harold",
         "William",
@@ -308,10 +308,10 @@
       "number": 3,
       "title": "The Rubbing",
       "filename": "chapter-0003.md",
-      "summary": "Harold went back to the stone marker at the creek to get proof for Winnie Marsh, who wanted something the county could file rather than stories. With William's sketch and date of 1803, and Agnes's help holding William's handkerchief, Harold made a rubbing of the stone showing the date, a circle, and a line into the trees, which they all saw dim the blossoms on contact. Harold took the rubbing and sketch to Winnie at the south gate; she accepted them as fileable proof, said she would not sign today, but would sign tomorrow morning unless the mayor comes to see the stone himself before the next rain. Harold kept the envelope unsigned, promising to bring the mayor down, and the clerk then arrived saying the mayor is on his way and asking whether Harold or William told him first.",
+      "summary": "Harold went back to the stone marker at the creek to get proof for Winnie Marsh, who wanted something the county could file rather than stories. With William's sketch and date of 1803, and Agnes's help holding William's handkerchief, Harold made a rubbing of the stone showing the date, a circle, and a line into the trees, which they all saw dim the blossoms on contact. Harold took the rubbing and sketch to Winnie at the south gate; she accepted them as fileable proof, said she would not sign today, but would sign tomorrow morning unless the mayor has seen the stone and the lights for himself. Harold kept the envelope unsigned, promising to bring the mayor down, and the clerk then arrived saying the mayor is on his way and asking whether Harold or William told him first.",
       "ai_summary": null,
       "scene_prompt": null,
-      "image_prompt": "At the stone marker at the creek in grey daylight after rain, Harold kneels pressing a white handkerchief flat against the mossy top of the stone while William rubs pencil shavings over it and Agnes holds the other corner with both hands, leaning her weight on it.",
+      "image_prompt": "In an old pear orchard by a creek, a white handkerchief is spread flat over the top of a low mossy stone. Harold kneels on the left and holds the cloth down with both hands, Agnes kneels on the right and holds the other corners, and William bends over the middle and rubs the cloth with a pencil. All three look down at it closely. Pale daylight, wet grass and still puddles.",
       "characters_in_scene": [
         "Harold",
         "William",
@@ -380,7 +380,7 @@
             "portrait": null,
             "previous_portrait": null,
             "visual_profile": {},
-            "status": "Left on her knees at the stone marker at the creek picking wet pastries out of the mud.",
+            "status": "Left on her knees at the stone marker at the creek, picking moss out of the carving.",
             "last_seen": 2
           },
           "mayors-clerk": {
@@ -406,7 +406,7 @@
             "portrait": null,
             "previous_portrait": null,
             "visual_profile": {},
-            "status": "In the yard by her blue estate car after the rain stopped, waiting for Harold to return the envelope or go to the creek for proof.",
+            "status": "In the yard by her blue hatchback after the rain stopped, waiting for Harold to return the envelope or go to the creek for proof.",
             "last_seen": 2
           }
         },
@@ -432,7 +432,7 @@
           "south-gate-and-yard": {
             "id": "south-gate-and-yard",
             "name": "South gate and yard",
-            "description": "The south gate of Lantern Orchard opening into a yard where a blue estate car is parked.",
+            "description": "The south gate of Lantern Orchard opening into a yard where a blue hatchback is parked.",
             "tags": []
           }
         },
@@ -448,10 +448,10 @@
       "number": 4,
       "title": "The Second Rain",
       "filename": "chapter-0004.md",
-      "summary": "The mayor's clerk arrives at Lantern Orchard to say the mayor is coming about lights in the trees and a stone older than the village, and Harold denies calling him. Rain falls and blossoms along the pear row and fence line light up in a line, drawing villagers including Peter, Agnes, William, and Winnie to the orchard. Harold leads the mayor down the unmarked path to the creek, where the stone dated 1803 with a circle and a line is revealed, and Veronica photographs it before the blossoms close as the rain eases. The mayor acknowledges Harold brought witnesses and photographs, then asks whether Harold or William told him first.",
+      "summary": "The mayor's clerk arrives at Lantern Orchard to say the mayor is coming about lights in the trees and a stone older than the village, and Harold denies calling him. Rain falls and blossoms along the pear row and fence line light up in a line, drawing villagers including Peter, Agnes, William, and Winnie to the orchard. Harold leads the mayor down the unmarked path to the creek, where the stone dated 1803 with a circle and a line is revealed, and Veronica photographs it before the blossoms close as the rain eases. The mayor acknowledges Harold brought witnesses and photographs, then asks what he is meant to tell the council.",
       "ai_summary": null,
       "scene_prompt": null,
-      "image_prompt": "At the stone marker at the creek in Lantern Orchard, Harold leads the Mayor toward the wet stone while William holds back a low branch and Agnes clears mud with her boot. Veronica kneels in the mud photographing the stone, Winnie stands at the edge of the crowd with her arms crossed, and villagers gather behind them as blossoms along the unmarked orchard path glow gold in the rain.",
+      "image_prompt": "In heavy rain under a dark evening sky, hundreds of round pale blossoms glow gold on the wet branches of an old orchard. In the middle stands an old mossy stone with a circle carved into it. Harold stands on the left with one hand on the stone. The Mayor stands on the right in his navy suit, looking down at the stone with wide open eyes. Behind the Mayor stands William with his notebook. Veronica kneels in the mud in front and photographs the stone. A crowd of villagers watches from the path in the background.",
       "characters_in_scene": [
         "Harold",
         "William",
@@ -465,18 +465,18 @@
       "choices": [
         {
           "id": "choice-1",
-          "text": "Tell the mayor William told him first",
-          "description": "Harold was about to say William before the rain broke."
+          "text": "Ask for a week to have the stone examined",
+          "description": "An expert could confirm how old it is, but Winnie wants an answer by the morning."
         },
         {
           "id": "choice-2",
-          "text": "Tell the mayor Harold told him first",
-          "description": "The clerk said the mayor mentioned lights and a stone."
+          "text": "Offer Winnie the yard for her car park",
+          "description": "The buses could turn there and the trees would stay, but Harold would give up part of the orchard."
         },
         {
           "id": "choice-3",
-          "text": "Ask the mayor for a decision tomorrow",
-          "description": "Winnie needs to tell the island about the ferry timetable."
+          "text": "Let the village answer him",
+          "description": "Half the street has just seen the lights, but nobody agrees on who planted the orchard."
         }
       ],
       "selected_choice_id": null,
@@ -510,7 +510,7 @@
             "portrait": null,
             "previous_portrait": null,
             "visual_profile": {},
-            "status": "Still at the stone marker at the creek with Agnes, his notebook closed in his satchel, told to stay and not move the stone.",
+            "status": "Still at the stone marker at the creek with Agnes, having given Harold the sketch from his notebook, told to stay and not move the stone.",
             "last_seen": 3
           },
           "agnes": {
@@ -536,7 +536,7 @@
             "portrait": null,
             "previous_portrait": null,
             "visual_profile": {},
-            "status": "Coming up the path to the south gate and yard, holding a wet sheet of paper over his head, asking who told the mayor first.",
+            "status": "Hurrying from the lane into the south gate and yard, holding a wet sheet of paper over his head, asking who told the mayor first.",
             "last_seen": 3
           },
           "winnie-marsh": {
@@ -575,7 +575,7 @@
           "south-gate-and-yard": {
             "id": "south-gate-and-yard",
             "name": "South gate and yard",
-            "description": "The south gate of Lantern Orchard opening into a yard where a blue estate car is parked.",
+            "description": "The south gate of Lantern Orchard opening into a yard where a blue hatchback is parked.",
             "tags": []
           }
         },

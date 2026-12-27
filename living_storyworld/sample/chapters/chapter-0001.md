@@ -104,7 +104,7 @@ At the bottom, under a branch that hung low with wet blossoms, was the stone mar
 
 It wasn't buried. It was standing, half-covered in moss, and Harold had to scrape at it with his thumbnail to see the carving. The rain helped, washing the dirt away.
 
-Two hundred and three years old, by the date cut into the top. Before William's family built the cottage. Before Agnes's grandmother had the bakery. Before Harold's grandfather had even heard of this orchard.
+The date cut into the top was 1803. Before William's family built the cottage. Before Agnes's grandmother had the bakery. Before Harold's grandfather had even heard of this orchard.
 
 It wasn't a border stone for a house or a farm. It was a marker for a beginning — a circle carved in the center, with a line leading from it into the trees, exactly along the path they'd just walked.
 
@@ -120,11 +120,11 @@ William was already sketching, furiously, water dripping from his sleeve onto th
 
 Harold nodded. For the first time all week, he felt like the orchard might stay.
 
-Then the sound of a boot on the wet path came from behind the hedge, and a familiar voice, loud through the rain: "Harold! William! I came to tell you the buyer is here early — he's at the gate with the papers, and he's asking where the keeper is."
+Then the sound of a boot on the wet path came from behind the hedge, and a familiar voice, loud through the rain: "Harold! William! I came to tell you the buyer is here early — she's at the gate with the papers, and she's asking where the keeper is."
 
 Harold turned. It was the mayor's clerk, holding the gate key in one hand and a wet envelope in the other.
 
-"He says if nobody comes in ten minutes, he's signing at the office instead."
+"She says if nobody comes in ten minutes, she's signing at the office instead."
 
 Harold looked at the stone. At William's sketch. At Agnes, still kneeling in the mud with her empty basket.
 
