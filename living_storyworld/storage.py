@@ -32,9 +32,20 @@ def resolve_storage_root() -> Path:
     if not getattr(sys, "frozen", False):
         return Path(__file__).resolve().parent.parent
     # Next to the downloaded app. Up to 3.1 it was the folder the app was started from.
-    app = Path(sys.executable).resolve().parent
-    library = next((folder for folder in (app, Path.cwd().resolve()) if (folder / "worlds").is_dir()), None)
-    return library or (app if os.access(app, os.W_OK) else Path.home() / "Living Storyworld")
+    app, home = Path(sys.executable).resolve().parent, Path.home() / "Living Storyworld"
+    for folder in (app, Path.cwd().resolve(), home):
+        if any(folder.glob("worlds/*/world.json")):
+            return folder
+    return app if _can_write(app) else home
+
+
+def _can_write(folder: Path) -> bool:
+    """Try it, since os.access says yes to protected folders on Windows."""
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
 
 
 ROOT = resolve_storage_root()

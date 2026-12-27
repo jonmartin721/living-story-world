@@ -139,17 +139,25 @@ class TestLibraryOfTheDownloadedApp:
 
     def test_it_is_next_to_the_app(self, folders):
         assert resolve_storage_root() == folders / "app"
-        (folders / "app" / "worlds").mkdir()
-        (folders / "started" / "worlds").mkdir()
+        self.add_world(folders / "started")
+        self.add_world(folders / "app")
         assert resolve_storage_root() == folders / "app"
 
-    def test_one_from_an_earlier_version_is_still_found(self, folders):
-        (folders / "started" / "worlds").mkdir()
-        assert resolve_storage_root() == folders / "started"
+    @pytest.mark.parametrize("place", ["started", "home/Living Storyworld"])
+    def test_one_from_before_is_found_even_if_there_is_an_empty_one_next_to_the_app(self, folders, place):
+        (folders / "app" / "worlds").mkdir()
+        self.add_world(folders / place)
+        assert resolve_storage_root() == folders / place
 
-    def test_it_is_in_the_users_folder_if_the_app_is_in_a_protected_one(self, folders, monkeypatch):
-        monkeypatch.setattr("os.access", lambda folder, mode: folder != folders / "app")
+    def test_it_is_in_the_users_folder_if_the_app_is_in_a_protected_one(self, folders):
+        """A folder that is gone refuses new files on every system, and with every account."""
+        (folders / "app").rmdir()
         assert resolve_storage_root() == folders / "home" / "Living Storyworld"
+
+    @staticmethod
+    def add_world(folder):
+        (folder / "worlds" / "harbor").mkdir(parents=True)
+        (folder / "worlds" / "harbor" / "world.json").write_text("{}")
 
 
 def test_new_worlds_get_a_free_folder_name(tmp_path, monkeypatch):
