@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import requests
 
 from ..exceptions import GenerationStopped, LivingStoryworldError, error_details
-from .text import OpenAICompatibleProvider, without_reasoning
+from .text import LONGEST_REASONING, OpenAICompatibleProvider, endless_reply, without_reasoning
 
 if TYPE_CHECKING:
     from ..settings import UserSettings  # Reads the catalog in this package
@@ -325,7 +325,7 @@ class OllamaProvider(LocalProvider):
             request["format"] = schema
         if reasoning:
             request["think"] = False if reasoning == "none" else reasoning
-        reply, finish_reason = "", None
+        reply, finish_reason, received = "", None, 0
         try:
             with requests.post(
                 f"{self.base_url.removesuffix('/v1')}/api/chat",
@@ -346,7 +346,11 @@ class OllamaProvider(LocalProvider):
                         break  # The connection closed in the middle of a line.
                     if update.get("error"):
                         raise LivingStoryworldError(f"Ollama reported an error: {update['error']}")
-                    reply += update.get("message", {}).get("content", "")
+                    message = update.get("message", {})
+                    reply += message.get("content", "")
+                    received += len(message.get("content", "")) + len(message.get("thinking") or "")
+                    if received > LONGEST_REASONING:
+                        raise endless_reply()
                     if update.get("done"):
                         finish_reason = update.get("done_reason") or "stop"
                     if on_text:

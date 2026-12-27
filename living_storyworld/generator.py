@@ -25,7 +25,7 @@ from .prompts import Revision, chapter_messages, expected_words, notes_messages,
 from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
 from .providers.local import USUAL_CONTEXT_TOKENS
-from .providers.text import Messages, TextGenerationResult, TextProvider
+from .providers.text import Messages, TextGenerationResult, TextProvider, endless_reply
 from .settings import UserSettings, get_api_key_for_provider, load_user_settings
 from .storage import write_text
 
@@ -158,7 +158,7 @@ def _up_to(limit: int, on_text: Optional[OnText]) -> OnText:
         if on_text:
             on_text(text)
         if len(text) > limit:
-            raise LivingStoryworldError("The model did not stop writing", help_text="Try again or choose another model")
+            raise endless_reply()
 
     return follow
 

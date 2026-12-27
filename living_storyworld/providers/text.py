@@ -24,6 +24,8 @@ Messages = list[dict[str, str]]
 
 # Hosted models take far more than this. It bounds the cost of a long story.
 HOSTED_CONTEXT_TOKENS = 32_768
+# In characters. Some models think longer than they write, and a few never stop.
+LONGEST_REASONING = 400_000
 
 
 def _init_api_key(
@@ -34,6 +36,10 @@ def _init_api_key(
     if not key:
         raise RuntimeError(f"{provider_name} API key not found. Add it in Settings or set {env_var}.")
     return key
+
+
+def endless_reply() -> LivingStoryworldError:
+    return LivingStoryworldError("The model did not stop writing", help_text="Try again or choose another model")
 
 
 def without_reasoning(text: str) -> str:
@@ -180,7 +186,7 @@ class OpenAICompatibleProvider(TextProvider):
             choice, usage = response.choices[0], response.usage
             tokens = (usage.prompt_tokens, usage.completion_tokens) if usage else None
             return choice.message.content or "", choice.finish_reason, tokens
-        reply, finish_reason = "", None
+        reply, finish_reason, received = "", None, 0
         with client.chat.completions.create(**request, stream=True) as chunks:
             for chunk in chunks:
                 if not chunk.choices:
@@ -188,6 +194,10 @@ class OpenAICompatibleProvider(TextProvider):
                 choice = chunk.choices[0]
                 finish_reason = choice.finish_reason or finish_reason
                 reply += choice.delta.content or ""
+                # Servers send the reasoning in a field of its own or as part of the reply.
+                received += len(choice.delta.content or "") + len(getattr(choice.delta, "reasoning_content", "") or "")
+                if received > LONGEST_REASONING:
+                    raise endless_reply()
                 on_text(without_reasoning(reply))
         return reply, finish_reason, None
 
