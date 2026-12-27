@@ -3,6 +3,7 @@
 import base64
 import binascii
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
@@ -27,6 +28,8 @@ KOKORO_LANGUAGES = {
     "z": "Chinese",
 }
 KOKORO_GENDERS = {"f": "female", "m": "male"}
+# Words such as "written" and "button" before a pause.
+TN_WORD = re.compile(r"""\b[a-z]*t(?:en|on|ain|in|an)\b(?=[.,;:!?…—"”)]|['’](?!\w)|\s*$)""", re.IGNORECASE)
 
 
 @dataclass
@@ -61,6 +64,7 @@ class SpeechProvider:
     def __init__(self, base_url: str, timeout: Union[float, tuple[float, float]] = (8, 300)):
         self.base_url = validate_local_url(base_url)
         self.timeout = timeout
+        self._kokoro_url = f"{self.base_url.removesuffix('/v1')}/dev"
 
     def _request(self, url: str, body: Optional[dict] = None) -> requests.Response:
         response = requests.request(
@@ -108,8 +112,25 @@ class SpeechProvider:
         except requests.RequestException as exc:
             raise self.explain(exc) from exc
 
+    def _spell_out(self, text: str) -> str:
+        """Have Kokoro say the n of words like "written", which its American dictionary spells without a vowel."""
+
+        def spell(match: re.Match) -> str:
+            word = match[0]
+            reply = self._request(f"{self._kokoro_url}/phonemize", {"text": word, "language": "a"}).json()
+            sounds = reply["phonemes"]
+            return f"[{word}](/{sounds[:-1]}ᵊn/)" if sounds.endswith("tn") else word
+
+        try:
+            return TN_WORD.sub(spell, text)
+        except (requests.HTTPError, requests.JSONDecodeError, KeyError, TypeError) as exc:
+            logger.debug("No pronunciations from %s: %s", self.base_url, exc)
+            return text
+
     def _speak_with_words(self, request: dict) -> Speech:
-        reply = self._request(f"{self.base_url.removesuffix('/v1')}/dev/captioned_speech", request).json()
+        if request["voice"].startswith("a"):
+            request["input"] = self._spell_out(request["input"])
+        reply = self._request(f"{self._kokoro_url}/captioned_speech", request).json()
         words = [(word["word"], float(word["start_time"])) for word in reply["timestamps"]]
         return Speech(base64.b64decode(reply["audio"], validate=True), words)
 

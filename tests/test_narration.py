@@ -101,6 +101,8 @@ def speech_server():
                 self.send({"detail": {"message": "Voice not found"}}, 400)
             elif self.path == "/v1/audio/speech":
                 self.send(b"plain " + body["input"].encode())
+            elif server.kokoro and self.path == "/dev/phonemize" and server.sounds:
+                self.send({"phonemes": server.sounds[body["text"]]})
             elif server.kokoro:
                 words = [{"word": word, "start_time": second} for second, word in enumerate(body["input"].split())]
                 audio = base64.b64encode(b"timed " + body["input"].encode()).decode()
@@ -111,7 +113,7 @@ def speech_server():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     server.url = f"http://127.0.0.1:{server.server_port}/v1"
     server.requests, server.kokoro, server.fails, server.models = [], True, False, None
-    server.on_request = lambda: None
+    server.on_request, server.sounds = lambda: None, {}
     server.voices = [{"id": id} for id in ("bm_george", "af_bella", "af_v0bella", "af_heart", "zz_other")]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server
@@ -140,6 +142,15 @@ class TestSpeechServer:
         speech_server.kokoro = False
         speech = SpeechProvider(speech_server.url).speak("Hi there.", "af_heart")
         assert speech.audio == b"plain Hi there." and speech.words == []
+
+    def test_american_voices_say_the_end_of_written(self, speech_server):
+        text = "It was written. Martin's captain said ‘certain’, and the ten of them had written it on cotton"
+        provider = SpeechProvider(speech_server.url)
+        assert provider.speak(text, "af_heart").audio == b"timed " + text.encode()  # It can't spell them out.
+        speech_server.sounds = {"written": "ɹˈɪtn", "certain": "sˈɜɹtᵊn", "cotton": "kˈɑtn"}
+        assert provider.speak(text, "bm_george").audio == b"timed " + text.encode()
+        spelled = text.replace("written.", "[written](/ɹˈɪtᵊn/).").replace("on cotton", "on [cotton](/kˈɑtᵊn/)")
+        assert provider.speak(text, "af_heart").audio == b"timed " + spelled.encode()
 
     def test_errors_name_the_cause(self, speech_server):
         speech_server.fails = True
