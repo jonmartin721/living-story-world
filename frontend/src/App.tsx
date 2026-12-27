@@ -22,11 +22,12 @@ import { draftOf, Reader, type WorldActions } from "./features/reader/Reader";
 import { placeSaved } from "./features/reader/readingPlace";
 import { SearchDialog } from "./features/search/SearchDialog";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { useFirstServer } from "./features/settings/useFirstServer";
 import { ExportDialog } from "./features/worlds/ExportDialog";
 import { WorldEditor } from "./features/worlds/WorldEditor";
 import { type Failure, useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
-import { go, goBack, topOfPage, useRoute } from "./hooks/useRoute";
+import { go, goBack, routeAt, topOfPage, useRoute } from "./hooks/useRoute";
 import { useToastQueue } from "./hooks/useToastQueue";
 import { useWorld } from "./hooks/useWorld";
 import { applyColors } from "./shared/colors";
@@ -272,6 +273,19 @@ export function App() {
     }
   };
 
+  const firstServer = useFirstServer({
+    settings,
+    shown: route.page === "library" && !worlds?.length,
+    onChange: (change) => void changeSettings(change).catch(fail),
+    onFound: ({ name }) =>
+      pushToast(`${name} is running. It writes the next chapters.`, {
+        action: {
+          label: "Settings",
+          run: () => go({ page: "settings" }),
+        },
+      }),
+  });
+
   /** Resolves to whether it worked. */
   const perform = async (work: Task, run: () => Promise<unknown>) => {
     setTasks((all) => [...all, work]);
@@ -441,16 +455,21 @@ export function App() {
           settings={settings}
           sample={sample}
           damaged={damaged}
+          servers={firstServer.servers}
+          looking={firstServer.looking}
           onRead={async () => {
             try {
               const opened = await api.openSample();
+              // Another page may have been opened while it was copied.
+              if (routeAt(window.location.hash).page === "library")
+                go({ page: "read", slug: opened.slug, chapter: 1 });
               await loadWorlds();
-              go({ page: "read", slug: opened.slug, chapter: 1 });
             } catch (error) {
               fail(error);
             }
           }}
-          onSettings={(change) => void changeSettings(change).catch(fail)}
+          onUse={firstServer.use}
+          onLook={firstServer.look}
         />
       );
     if (!world) return null;

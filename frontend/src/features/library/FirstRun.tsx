@@ -1,12 +1,10 @@
 import { BookOpen } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { useEffect, useState } from "react";
 import type {
   DamagedWorld,
   LocalServer,
   Sample,
   SettingsResponse,
-  SettingsUpdateRequest,
 } from "../../api/types";
 import { GuideLink } from "../../components/GuideLink";
 import { Link } from "../../components/Link";
@@ -20,61 +18,28 @@ export function FirstRun({
   settings,
   sample,
   damaged,
+  servers,
+  looking,
   onRead,
-  onSettings,
+  onUse,
+  onLook,
 }: {
   settings: SettingsResponse;
   sample: Sample | null;
   damaged: DamagedWorld[];
+  servers: LocalServer[];
+  looking: boolean;
   onRead: () => Promise<void>;
-  onSettings: (change: SettingsUpdateRequest) => void;
+  onUse: (server: LocalServer) => void;
+  onLook: () => void;
 }) {
   const [opening, setOpening] = useState(false);
-  const [servers, setServers] = useState<LocalServer[]>([]);
-  const [looking, setLooking] = useState(true);
   const provider = settings.text_provider;
   const local = provider === "local" || provider === "ollama";
   const address = settings[addressKey(provider)] ?? "";
   const empty = servers.filter((server) => !hasModels(server));
   const none = empty.length === servers.length;
-  const now = useRef(settings);
-  now.current = settings;
-
-  const use = (server: LocalServer) =>
-    onSettings({
-      text_provider: server.provider,
-      [addressKey(server.provider)]: server.base_url,
-      default_text_model:
-        (server.models.find(({ loaded }) => loaded) ?? server.models[0])?.id ??
-        "",
-    });
-  const look = () => {
-    setLooking(true);
-    void api
-      .getLocalServers()
-      .then(({ text }) => {
-        setServers(text);
-        const { text_provider, default_text_model, ollama_base_url } =
-          now.current;
-        // A service, a model or another computer may have been chosen already.
-        const chosen =
-          text_provider !== "ollama" ||
-          !!default_text_model ||
-          !/localhost|127\.0\.0\.1/.test(ollama_base_url ?? "");
-        const ready = text.filter(hasModels);
-        const answers = ready.some(
-          (server) =>
-            server.provider === "ollama" && server.base_url === ollama_base_url,
-        );
-        const best =
-          ready.find(({ models }) => models.some(({ loaded }) => loaded)) ??
-          ready[0];
-        if (!chosen && !answers && best) use(best);
-      })
-      .catch(() => setServers([]))
-      .finally(() => setLooking(false));
-  };
-  useEffect(look, []);
+  useEffect(onLook, []);
 
   return (
     <main className="first-run">
@@ -91,8 +56,10 @@ export function FirstRun({
               <button
                 type="button"
                 className="cta"
-                disabled={opening}
+                // Not disabled, which would take the focus away.
+                aria-disabled={opening}
                 onClick={() => {
+                  if (opening) return;
                   setOpening(true);
                   void onRead().finally(() => setOpening(false));
                 }}
@@ -123,8 +90,8 @@ export function FirstRun({
           }
           describe={modelCount}
           ready={hasModels}
-          onUse={use}
-          onLook={look}
+          onUse={onUse}
+          onLook={onLook}
         />
         {local && none && !!empty.length && (
           <p>Download a model in {empty[0].name}, then look again.</p>

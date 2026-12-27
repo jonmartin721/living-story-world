@@ -122,7 +122,7 @@ The app never switches to a hosted service by itself. If you choose one, your st
 
 ## Quick start
 
-You can look around first. Skip to step 2 and click **Read a sample** for a finished story with four chapters.
+You can look around first. Skip to step 2 and click **Read a sample** for a story with four illustrated chapters. You can write the fifth once you have a model.
 
 **1. Start a model server.** If you don't have one, install [Ollama](https://ollama.com/download) and download a model that fits your graphics card. The model matters more for the writing than anything else here. With 24 GB of video memory, try [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5:30b), which wrote the best chapters in testing and has an Apache 2.0 license:
 
@@ -183,7 +183,7 @@ The app then opens in your browser at `http://127.0.0.1:8001`.
 
 </details>
 
-**3. Check your model.** On its first start, the app picks a model server that's running on your computer. To use another server or model, open **Settings**. For Muse Glimmer, set **Reasoning** to **Low** there, or it takes about four times as long.
+**3. Check your model.** The app picks a model server that's running on your computer, or waits until you start one. To use another server or model, open **Settings**. For Muse Glimmer, set **Reasoning** to **Low** there, or it takes about four times as long.
 
 <p align="center">
   <picture>

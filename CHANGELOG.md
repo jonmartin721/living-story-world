@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Read a sample story on the first start, before you have a model. Once you have one, you can go on with it
+- The app keeps looking for a model server until you have one. Before, it only looked while there were no worlds
 
 ## [3.0.1] - 2026-12-27
 
