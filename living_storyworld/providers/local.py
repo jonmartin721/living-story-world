@@ -103,6 +103,13 @@ def _writes_here(model_id: Any) -> bool:
     return isinstance(model_id, str) and "embed" not in model_id.lower() and not _named_as_cloud(model_id)
 
 
+def _gave_no_answer(error: requests.RequestException) -> bool:
+    """Whether a server may know more than it said. One that does not know a path says so."""
+    if isinstance(error, requests.HTTPError):
+        return error.response.status_code >= 500
+    return not isinstance(error, requests.JSONDecodeError)
+
+
 class LocalProvider(OpenAICompatibleProvider):
     """An OpenAI-compatible server such as LM Studio, llama.cpp, vLLM or KoboldCpp."""
 
@@ -159,12 +166,29 @@ class LocalProvider(OpenAICompatibleProvider):
                 self._details[model] = self._read("/api/show", json={"model": model})
             except requests.RequestException as exc:
                 logger.debug("%s does not say more about %s: %s", self.base_url, model, exc)
+                if _gave_no_answer(exc) and self._is_ollama():
+                    raise
                 self._details[model] = {}
         return self._details[model]
 
+    def _is_ollama(self) -> bool:
+        root = self.base_url.removesuffix("/v1")
+        reply = requests.get(root, timeout=self.check_timeout, allow_redirects=False)
+        return "Ollama is running" in reply.text
+
     def _in_the_cloud(self, model: str) -> bool:
         """Whether Ollama passes the model's requests on to its own servers. A copy can have any name."""
-        return _named_as_cloud(model) or bool(self._ask_ollama(model).get("remote_host"))
+        if _named_as_cloud(model):
+            return True
+        try:
+            return bool(self._ask_ollama(model).get("remote_host"))
+        except requests.ConnectionError as exc:
+            raise self.explain(exc) from exc
+        except requests.RequestException as exc:
+            raise LivingStoryworldError(
+                f"{self.provider_name} did not say whether {model} runs on your computer or on Ollama's servers",
+                help_text="Nothing was sent to the model. Try again, or restart Ollama",
+            ) from exc
 
     def read_server(self) -> LocalServer:
         """The server's name and its models for writing."""
@@ -187,7 +211,19 @@ class LocalProvider(OpenAICompatibleProvider):
         name = OWNERS.get(str(owner), "")
         if not any(model.context_tokens for model in models):
             name = self._read_native_api(owner, models) or name
+        if not name:
+            models = self._without_remote(models)
         return self._server(name or "Model server", models)
+
+    def _without_remote(self, models: list[LocalModel]) -> list[LocalModel]:
+        """Only Ollama lists models that run somewhere else."""
+        try:
+            listed = _dicts(self._read("/api/tags").get("models"))
+        except requests.RequestException as exc:
+            logger.debug("%s does not say where its models run: %s", self.base_url, exc)
+            return models
+        remote = {entry.get("name") for entry in listed if entry.get("remote_host")}
+        return [model for model in models if model.id not in remote]
 
     def _server(self, name: str, models: list[LocalModel]) -> LocalServer:
         for model in models:
@@ -300,6 +336,9 @@ class OllamaProvider(LocalProvider):
     provider_id = "ollama"
     provider_name = "Ollama"
 
+    def _is_ollama(self):
+        return True
+
     def read_server(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
             for model, limit in zip(self._models, pool.map(self.context_limit, [model.id for model in self._models])):
@@ -316,7 +355,10 @@ class OllamaProvider(LocalProvider):
 
     def context_limit(self, model):
         """The size the model was made for. Ollama runs it with whatever size it is asked for."""
-        details = _dict(self._ask_ollama(model).get("model_info"))
+        try:
+            details = _dict(self._ask_ollama(model).get("model_info"))
+        except requests.RequestException:
+            return None
         return _tokens(details.get(f"{details.get('general.architecture')}.context_length"))
 
     def automatic_context(self, limit):

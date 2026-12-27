@@ -71,7 +71,10 @@ def model_server(request, pages):
 
         def send_page(self):
             page = pages.get(self.path)
-            self.send(page or {"error": "unknown path"}, status=200 if page else 404)
+            if isinstance(page, int):
+                self.send({"error": "busy"}, status=page)
+            else:
+                self.send(page or {"error": "unknown path"}, status=200 if page else 404)
 
         def do_POST(self):
             # An answer before the request is read can reset the connection.
@@ -346,6 +349,24 @@ def test_a_cloud_model_with_a_name_of_its_own_is_found_out(model_server, pages, 
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_nothing_is_sent_while_ollama_does_not_say_where_a_model_runs(model_server, pages, server):
+    url, requests = model_server
+    pages.update({"/": "Ollama is running", "/api/show": 503})
+    for model in ("my-writer", None):
+        with pytest.raises(LivingStoryworldError, match="did not say whether"):
+            server(base_url=url).generate(STORY, model=model)
+    assert not [path for path, _ in requests if "chat" in path]
+    # Settings still lists the models.
+    assert [model.id for model in server(base_url=url).read_server().models] == ["installed-model"]
+
+
+def test_other_servers_may_fail_on_a_path_only_ollama_has(model_server, pages):
+    url, _ = model_server
+    pages["/api/show"] = 500
+    assert LocalProvider(base_url=url).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
 def test_a_model_that_never_stops_thinking_is_stopped(model_server, monkeypatch, server):
     for module in ("text", "local"):
         monkeypatch.setattr(f"living_storyworld.providers.{module}.LONGEST_REASONING", 20)
@@ -358,6 +379,7 @@ def test_a_model_that_never_stops_thinking_is_stopped(model_server, monkeypatch,
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
 def test_cloud_models_are_not_offered(model_server, pages, server):
     url, _ = model_server
+    pages["/v1/models"]["data"].append({"id": "my-copy", "object": "model"})
     pages["/api/tags"]["models"].append({"name": "my-copy", "remote_host": "https://ollama.com:443"})
     assert [model.id for model in server(base_url=url).read_server().models] == ["installed-model"]
 
