@@ -21,8 +21,11 @@ from ..providers.local_image import find_klein, missing_klein, validate_workflow
 from ..providers.speech import SpeechProvider, SpeechServer
 from ..settings import (
     API_KEYS,
-    READER_FONTS,
+    CHOICES,
+    LARGEST_CONTEXT,
+    SMALLEST_CONTEXT,
     get_api_key_for_provider,
+    is_context_size,
     load_user_settings,
     save_user_settings,
 )
@@ -145,7 +148,7 @@ class SettingsUpdateRequest(BaseModel):
     ollama_base_url: Optional[str] = Field(None, max_length=500)
     local_base_url: Optional[str] = Field(None, max_length=500)
     local_reasoning_effort: Optional[str] = Field(None, max_length=20)
-    local_context_tokens: Optional[int] = Field(None, ge=0, le=1_048_576)
+    local_context_tokens: Optional[int] = None
 
     # Global instructions and defaults
     global_instructions: Optional[str] = Field(None, max_length=10000)
@@ -162,8 +165,8 @@ class SettingsUpdateRequest(BaseModel):
     @field_validator("local_context_tokens")
     @classmethod
     def _room_for_a_chapter(cls, value: Optional[int]) -> Optional[int]:
-        if value and value < 2048:
-            raise ValueError("Use at least 2,048 tokens, or 0 to follow the server.")
+        if value is not None and not is_context_size(value):
+            raise ValueError(f"Use {SMALLEST_CONTEXT:,} to {LARGEST_CONTEXT:,} tokens, or 0 to follow the server.")
         return value
 
 
@@ -256,19 +259,12 @@ async def update_settings(request: SettingsUpdateRequest):
             and getattr(request, f"default_{kind}_model") is None
         ):
             setattr(request, f"default_{kind}_model", default_model(selected, kind))
-    for field, allowed in (
-        ("local_reasoning_effort", {"default", "none", "low", "medium", "high"}),
-        ("reader_font_family", READER_FONTS),
-        ("reader_font_size", {"small", "medium", "large", "xl"}),
-        ("reader_colors", {"pictures", "dark", "light"}),
-    ):
+    for field, allowed in CHOICES.items():
         value = getattr(request, field)
         if value is not None and value not in allowed:
             raise HTTPException(
                 status_code=400, detail=f"Invalid {field.replace('_', ' ')}"
             )
-        if value is not None:
-            setattr(settings, field, value)
     for service, (setting, _) in API_KEYS.items():
         value = getattr(request, setting)
         if value and value.strip():
@@ -276,41 +272,19 @@ async def update_settings(request: SettingsUpdateRequest):
             key = validate_api_key(value, name, prefix, min_length=1 if service == "local" else 20)
             setattr(settings, setting, key)
 
-    if request.text_provider is not None:
-        settings.text_provider = request.text_provider
-
-    if request.image_provider is not None:
-        settings.image_provider = request.image_provider
-
-    if request.local_context_tokens is not None:
-        settings.local_context_tokens = request.local_context_tokens
-
-    if request.speech_voice is not None:
-        settings.speech_voice = request.speech_voice
-
-    if request.global_instructions is not None:
-        settings.global_instructions = request.global_instructions
-
-    if request.default_style_pack is not None:
-        settings.default_style_pack = request.default_style_pack
-
-    if request.default_preset is not None:
-        settings.default_preset = request.default_preset
-
-    if request.default_text_model is not None:
-        settings.default_text_model = request.default_text_model
-
-    if request.default_image_model is not None:
-        settings.default_image_model = request.default_image_model
-
-    if request.reader_font_family is not None:
-        settings.reader_font_family = request.reader_font_family
-
-    if request.reader_font_size is not None:
-        settings.reader_font_size = request.reader_font_size
-
-    if request.reader_colors is not None:
-        settings.reader_colors = request.reader_colors
+    for field in (
+        *CHOICES,
+        "text_provider",
+        "image_provider",
+        "default_text_model",
+        "default_image_model",
+        "local_context_tokens",
+        "speech_voice",
+        "global_instructions",
+    ):
+        value = getattr(request, field)
+        if value is not None:
+            setattr(settings, field, value)
 
     save_user_settings(settings)
 

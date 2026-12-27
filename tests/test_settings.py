@@ -131,6 +131,25 @@ class TestLoadUserSettings:
         monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
         assert load_user_settings() == UserSettings(text_provider="gemini", gemini_api_key="key")
 
+    @pytest.mark.parametrize(
+        "name, value",
+        [
+            ("local_context_tokens", -1),
+            ("local_context_tokens", 100),
+            ("local_context_tokens", True),
+            ("local_reasoning_effort", "junk"),
+            ("default_style_pack", "finger-paint"),
+            ("default_preset", "western"),
+            ("reader_font_size", "huge"),
+            ("reader_colors", "other"),
+        ],
+    )
+    def test_a_value_nobody_can_choose_goes_back_to_the_default(self, tmp_path, monkeypatch, name, value):
+        config_path = tmp_path / "config.json"
+        config_path.write_text(json.dumps({name: value, "speech_voice": "bm_george"}))
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        assert load_user_settings() == UserSettings(speech_voice="bm_george")
+
     @pytest.mark.parametrize("saved, now", [("Georgia", "literata"), ("sans-serif", "figtree"), ("georgia", "georgia")])
     def test_fonts_from_before_the_new_look(self, tmp_path, monkeypatch, saved, now):
         config_path = tmp_path / "config.json"

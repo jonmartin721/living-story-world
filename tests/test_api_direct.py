@@ -544,7 +544,7 @@ class TestGenerateAPI:
 # ============================================================================
 
 
-def test_blank_titles_and_premises_are_refused(stored_world, monkeypatch):
+def test_blank_and_unknown_fields_of_a_world_are_refused(stored_world, monkeypatch):
     from fastapi.testclient import TestClient
 
     from living_storyworld.webapp import app
@@ -553,6 +553,9 @@ def test_blank_titles_and_premises_are_refused(stored_world, monkeypatch):
     client = TestClient(app)
     assert client.post("/api/worlds", json={"title": "    ", "theme": "Boats"}).status_code == 422
     assert client.put("/api/worlds/harbor", json={"theme": "  "}).status_code == 422
+    # A new world always starts with the models from Settings.
+    refused = client.post("/api/worlds", json={"title": "Pond", "theme": "Boats", "text_model": "special"})
+    assert (refused.status_code, refused.json()["detail"][0]["loc"]) == (422, ["body", "text_model"])
     assert client.post("/api/worlds", json={"title": " Lake ", "theme": " Boats "}).json()["title"] == "Lake"
 
 

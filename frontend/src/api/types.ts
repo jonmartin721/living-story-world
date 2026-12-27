@@ -130,6 +130,10 @@ export type WorldInput = {
   memory?: string;
   authors_note?: string;
   world_instructions?: string;
+};
+
+/** A new world always starts with the models from Settings. */
+export type WorldChanges = WorldInput & {
   text_model?: string;
   image_model?: string;
 };

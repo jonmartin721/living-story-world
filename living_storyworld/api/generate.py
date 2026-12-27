@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..config import STYLE_PACKS
+from ..presets import PRESETS
 
 logger = logging.getLogger(__name__)
 
@@ -40,23 +41,7 @@ def _generate_random_world(maturity_level: str) -> dict:
         from ..generator import ask_for_json
 
         # Pre-select preset and style pack for guaranteed variety
-        presets = [
-            "cozy-adventure",
-            "noir-mystery",
-            "epic-fantasy",
-            "solarpunk-explorer",
-            "gothic-horror",
-            "space-opera",
-            "slice-of-life",
-            "cosmic-horror",
-            "cyberpunk-noir",
-            "whimsical-fairy-tale",
-            "post-apocalyptic",
-            "historical-intrigue",
-        ]
-
-        # Randomly select preset and style
-        selected_preset = random.choice(presets)
+        selected_preset = random.choice(list(PRESETS))
         selected_style = random.choice(list(STYLE_PACKS))
 
         # Add entropy to the prompt to force variation

@@ -37,7 +37,7 @@ router = APIRouter(prefix="/api/worlds", tags=["worlds"])
 
 
 class WorldCreateRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     title: str = Field(..., min_length=1, max_length=200, description="World title")
     theme: str = Field(
@@ -60,7 +60,7 @@ class WorldCreateRequest(BaseModel):
 
 
 class WorldUpdateRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     text_model: Optional[str] = Field(None, max_length=500)
     image_model: Optional[str] = Field(None, max_length=500)

@@ -17,6 +17,7 @@ import type {
   SettingsUpdateRequest,
   SpeechServer,
   SpokenPart,
+  WorldChanges,
   WorldDetail,
   WorldInput,
   WorldSummary,
@@ -97,7 +98,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  updateWorld: (slug: string, input: Partial<WorldInput>) =>
+  updateWorld: (slug: string, input: Partial<WorldChanges>) =>
     request<{ message: string; config: WorldDetail["config"] }>(
       `/api/worlds/${slug}`,
       {
