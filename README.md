@@ -248,4 +248,4 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) co
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The interface includes open-source packages and fonts, and their licenses are in [licenses.md](living_storyworld/web/licenses.md).
