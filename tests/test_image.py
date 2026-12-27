@@ -44,9 +44,12 @@ def test_a_failed_picture_leaves_nothing_behind(tmp_path, provider):
     assert not (tmp_path / "media").exists()
 
 
-def test_skipped_image_does_not_bring_back_a_deleted_world(tmp_path, provider):
+@pytest.mark.parametrize("stopped, error", [(True, GenerationStopped), (False, FileNotFoundError)])
+def test_an_image_does_not_bring_back_a_deleted_world(tmp_path, provider, stopped, error):
+    """It can be stopped at any time, also when it was already checked."""
     stop = threading.Event()
-    stop.set()
-    with pytest.raises(GenerationStopped):
+    if stopped:
+        stop.set()
+    with pytest.raises(error):
         illustrate(tmp_path / "harbor", "flux-dev", "gouache", "A castle", WorldState(), SETTINGS, 1, stop=stop)
     assert not (tmp_path / "harbor").exists()

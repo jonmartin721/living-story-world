@@ -15,7 +15,6 @@ from living_storyworld.storage import (
     resolve_storage_root,
     slugify,
     validate_slug,
-    world_dirs,
     write_json,
 )
 
@@ -178,9 +177,12 @@ def test_a_folder_name_is_never_used_again(tmp_path, monkeypatch):
     (tmp_path / name).rmdir()
     with new_world("Lake") as name:
         assert name == "lake-2"
+    with pytest.raises(FileExistsError), new_world("Pond", slug="lake"):
+        pass
     # A world that could not be made leaves its name to the next one.
-    with pytest.raises(OSError), new_world("Pier"):
-        raise OSError(28, "No space left on device")
+    for slug in (None, "pier"):
+        with pytest.raises(OSError, match="No space"), new_world("Pier", slug):
+            raise OSError(28, "No space left on device")
     with new_world("Pier") as name:
         assert name == "pier"
 
@@ -189,8 +191,9 @@ def test_two_programs_cannot_make_the_same_world(tmp_path, monkeypatch):
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
     with new_world("Lake") as first, new_world("Lake") as second:
         assert (first, second) == ("lake", "lake-2")
-        with pytest.raises(WorldBusyError), new_world("Lake", slug="lake"):
-            pass
+        for slug in ("lake", "lake-2"):
+            with pytest.raises(FileExistsError), new_world("Lake", slug=slug):
+                pass
 
 
 def test_only_one_program_at_a_time_can_change_a_world(tmp_path):
@@ -245,16 +248,6 @@ def test_waits_for_a_file_that_is_open_elsewhere(tmp_path):
             with pytest.raises(PermissionError):
                 write_json(path, {"chapter": 3})
     assert read_text(path) == '{\n  "chapter": 2\n}'
-
-
-def test_a_name_is_free_again_when_only_empty_folders_are_left(tmp_path, monkeypatch):
-    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
-    (tmp_path / "harbor" / "media" / "items").mkdir(parents=True)
-    dirs = world_dirs("harbor", create_new=True)
-    assert dirs["chapters"].is_dir()
-    write_json(dirs["base"] / "config.json", {})
-    with pytest.raises(FileExistsError):
-        world_dirs("harbor", create_new=True)
 
 
 def test_atomic_save_retains_previous_json_on_serialization_failure(tmp_path):

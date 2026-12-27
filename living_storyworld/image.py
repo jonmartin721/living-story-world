@@ -20,7 +20,7 @@ from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
 from .settings import UserSettings, get_api_key_for_provider
-from .storage import delete_file
+from .storage import delete_file, make_folder
 from .world import save_world
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ def _provider(settings: UserSettings) -> ImageProvider:
 
 
 def _draw(
+    base_dir: Path,
     prompt: str,
     out: Path,
     model: str,
@@ -77,7 +78,7 @@ def _draw(
         )
         if stop and stop.is_set():
             raise GenerationStopped
-        out.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(base_dir, out.parent)
         shutil.move(drawn, out)
     return result
 
@@ -122,7 +123,7 @@ def draw_portrait(
     )
     # Not after their id: in older worlds that can be anything the model wrote.
     name = f"{uuid.uuid4().hex}.png"
-    _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", settings, stop=stop)
+    _draw(base_dir, prompt, _portrait_path(base_dir, name), image_model, "3:4", settings, stop=stop)
     if person.portrait:
         # The looks may have been corrected since it was drawn.
         person.previous_portrait, person.previous_looks = person.portrait, person.drawn_from or person.looks
@@ -200,6 +201,7 @@ def illustrate(
     name = f"scene-{chapter_num:04d}-{drawing[:8]}.png" if chapter_num else f"scene-{drawing[:8]}.png"
     out = base_dir / "media" / "scenes" / "revisions" / drawing / name
     result = _draw(
+        base_dir,
         " ".join(filter(None, [style, SCENE_FRAMING.get(style_pack), prompt])),
         out,
         image_model,

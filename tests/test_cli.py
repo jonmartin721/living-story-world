@@ -83,11 +83,12 @@ def test_a_new_world_starts_as_settings_say(stored_world, saved_settings):
 @pytest.mark.parametrize(
     "command, reason",
     [
-        (["init", "--title", "Harbor", "--theme", "Ships", "--slug", "harbor"], 'There already is a world "harbor"'),
+        (["init", "--title", "Harbor", "--theme", "Ships", "--slug", "harbor"], 'There is or was a world "harbor"'),
         (["init", "--title", "Lake", "--theme", "Boats", "--slug", "The Lake"], "only lowercase letters"),
         (["use", "Harbor"], 'There is no world "Harbor". Your worlds: harbor'),
         (["info", "--world", "nowhere"], 'There is no world "nowhere". Your worlds: harbor'),
         (["info", "--world", "Backup Copy"], "only small letters, numbers and hyphens, such as backup-copy"),
+        (["info", "--world", "H" * 120], f"such as {'h' * 80}"),
         (["chapter", "--world", "nowhere"], 'There is no world "nowhere"'),
         (["chapter", "--choice", "3"], 'Chapter 1 has no choice "3"'),
         (["chapter", "--choice=-1"], 'Chapter 1 has no choice "-1"'),
@@ -98,7 +99,8 @@ def test_a_new_world_starts_as_settings_say(stored_world, saved_settings):
     ],
 )
 def test_mistakes_are_explained_and_change_nothing(harbor, command, reason):
-    shutil.copytree(harbor, harbor.parent / "Backup Copy")
+    for name in ("Backup Copy", "H" * 120):
+        shutil.copytree(harbor, harbor.parent / name)
     before = (harbor / "world.json").read_bytes()
     with pytest.raises(SystemExit) as stopped:
         main(command)
@@ -119,6 +121,16 @@ def test_options_are_checked_first(command, reason, capsys):
     with pytest.raises(SystemExit):
         main(command)
     assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("current", [None, b"", b"\xff"])
+def test_worlds_are_listed_when_none_is_chosen(harbor, tmp_path, capsys, current):
+    (harbor.parent / "Backup Copy").mkdir()
+    (tmp_path / "current").unlink()
+    if current is not None:
+        (tmp_path / "current").write_bytes(current)
+    main(["info"])
+    assert capsys.readouterr().out == "Worlds: harbor\n"
 
 
 def test_a_damaged_world_is_explained(harbor):

@@ -16,7 +16,7 @@ from .exceptions import LivingStoryworldError
 from .models import WorldState
 from .providers.speech import SpeechProvider, is_recording
 from .settings import UserSettings
-from .storage import read_json, write_bytes, write_json
+from .storage import make_folder, read_json, write_bytes, write_json
 
 # Long enough for a natural reading, and short enough that the first one is ready in a second or two.
 PART_LENGTH = 300
@@ -77,7 +77,7 @@ def split_chapter(markdown: str) -> list[Part]:
     for index, paragraph in enumerate(paragraphs(markdown)):
         first = True
         for sentence in split_sentences(paragraph):
-            if first or len(parts[-1].text) + len(sentence) > PART_LENGTH:
+            if first or len(parts[-1].text) + 1 + len(sentence) > PART_LENGTH:
                 parts.append(Part(index, []))
             parts[-1].sentences.append(sentence)
             first = False
@@ -147,9 +147,7 @@ def speak_part(base_dir: Path, filename: str, parts: list[Part], index: int, set
                 speech = SpeechProvider(settings.speech_base_url).speak(parts[index].text, voice)
                 if not (base_dir / "chapters" / filename).exists():
                     raise LivingStoryworldError("This chapter was deleted")
-                # Not base_dir: the world may have been deleted meanwhile.
-                for parent in (base_dir / "media", folder.parent, folder):
-                    parent.mkdir(exist_ok=True)
+                make_folder(base_dir, folder)
                 write_json(details, {"voice": voice, "starts": sentence_starts(parts[index].sentences, speech.words)})
                 write_bytes(audio, speech.audio)
                 for path in folder.iterdir():

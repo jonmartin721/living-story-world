@@ -213,7 +213,7 @@ async def create_world(request: WorldCreateRequest):
     except (FileExistsError, WorldBusyError):
         raise HTTPException(
             status_code=409,
-            detail="A world with that name already exists. Choose another name.",
+            detail="There is or was a world with that name. Choose another name.",
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

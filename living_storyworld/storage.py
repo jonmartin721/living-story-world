@@ -59,14 +59,8 @@ def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
     slug = validate_slug(slug)
     base = WORLDS_DIR / slug
     if create_new:
-        try:
-            base.mkdir(parents=True)
-        except FileExistsError:
-            # Up to 2.2, a world that was read while it was deleted left its empty folders behind.
-            if any(path.is_file() for path in base.rglob("*")):
-                raise
-        (base / "chapters").mkdir(exist_ok=True)
-        (base / "media" / "scenes").mkdir(parents=True, exist_ok=True)
+        (base / "chapters").mkdir(parents=True)
+        (base / "media" / "scenes").mkdir(parents=True)
     return {
         "base": base,
         "chapters": base / "chapters",
@@ -125,6 +119,13 @@ def when_free(action: Callable[[], T]) -> T:
         except PermissionError:
             time.sleep(wait)
     return action()
+
+
+def make_folder(world: Path, folder: Path) -> None:
+    """Make a folder in a world, but not the world itself, which may have been deleted meanwhile."""
+    for part in folder.relative_to(world).parts:
+        world /= part
+        world.mkdir(exist_ok=True)
 
 
 def delete_file(path: Path) -> None:
@@ -243,32 +244,34 @@ def slugify(value: str) -> str:
 @contextmanager
 def new_world(title: str, slug: Optional[str] = None) -> Iterator[str]:
     """The folder name for a new world, which nobody else gets or changes until it is complete."""
-    name = slug or _claim_name(title)
+    # Titles can be long, alike or in a script that slugify drops.
+    name = base = validate_slug(slug) if slug else slugify(title[:80])
+    number = 2
+    while not _claim(name):
+        if slug:
+            raise FileExistsError(f"{slug} is or was the name of another world")
+        name, number = f"{base}-{number}", number + 1
     try:
         with WorldLock(name):
             yield name
     except OSError:
-        if not slug:
-            delete_file(WORLDS_DIR / LOCKS / name)
+        delete_file(WORLDS_DIR / LOCKS / name)
         raise
 
 
-def _claim_name(title: str) -> str:
-    """Titles can be long, alike or in a script that slugify drops.
+def _claim(name: str) -> bool:
+    """Take the name of a folder, unless a world has or had it.
 
-    No name is used twice, even after its world is deleted. A page that still shows the old world
-    would change the new one.
+    A page that still shows a deleted world would change a new one with its name.
     """
-    locks = WORLDS_DIR / LOCKS
-    locks.mkdir(parents=True, exist_ok=True)
-    base = slugify(title[:80])
-    number, name = 2, base
-    while True:
-        if not (WORLDS_DIR / name).exists():
-            with suppress(FileExistsError):
-                (locks / name).touch(exist_ok=False)
-                return name
-        name, number = f"{base}-{number}", number + 1
+    (WORLDS_DIR / LOCKS).mkdir(parents=True, exist_ok=True)
+    if (WORLDS_DIR / name).exists():
+        return False
+    try:
+        (WORLDS_DIR / LOCKS / name).touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
 
 
 def validate_slug(slug: str) -> str:
@@ -297,10 +300,11 @@ def set_current_world(slug: str) -> None:
 
 def forget_current_world(slug: str) -> None:
     if get_current_world() == slug:
-        CURRENT_FILE.unlink(missing_ok=True)
+        delete_file(CURRENT_FILE)
 
 
 def get_current_world() -> Optional[str]:
-    if CURRENT_FILE.exists():
+    try:
         return read_text(CURRENT_FILE).strip() or None
-    return None
+    except (OSError, UnicodeDecodeError):
+        return None

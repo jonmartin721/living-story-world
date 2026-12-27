@@ -32,17 +32,20 @@ def _find_world(slug: Optional[str]) -> str:
     slug = slug or get_current_world()
     if not slug:
         raise SystemExit(f"Which world? Add --world, or choose one for every command: {COMMAND} use WORLD")
-    worlds = sorted(folder.name for folder in world_folders())
-    usable = [name for name in worlds if _can_be_opened(name)]
+    usable = _worlds()
     if slug in usable:
         return slug
-    if slug in worlds:
+    if slug in {folder.name for folder in world_folders()}:
         raise SystemExit(
             f'The folder "{slug}" can\'t be opened. Give it a name with only small letters, numbers and hyphens, '
-            f"such as {slugify(slug)}"
+            f"such as {slugify(slug[:80])}"
         )
     # Windows would also find it with other capitals, but nothing else would.
     raise SystemExit(f'There is no world "{slug}". Your worlds: {", ".join(usable) or "none yet"}')
+
+
+def _worlds() -> list[str]:
+    return sorted(folder.name for folder in world_folders() if _can_be_opened(folder.name))
 
 
 def _can_be_opened(folder: str) -> bool:
@@ -64,7 +67,7 @@ def cmd_init(args: argparse.Namespace) -> None:
             enable_choices=args.choices,
         )
     except FileExistsError:
-        raise SystemExit(f'There already is a world "{args.slug}". Choose another --slug.')
+        raise SystemExit(f'There is or was a world "{args.slug}". Choose another --slug.')
     except ValueError as exc:
         raise SystemExit(str(exc))
     print(f"Created {slug}{', which is now the current world' if get_current_world() == slug else ''}")
@@ -157,7 +160,7 @@ def cmd_image(args: argparse.Namespace) -> None:
 
 def cmd_info(args: argparse.Namespace) -> None:
     if not args.world and not get_current_world():
-        print("Worlds:", ", ".join(sorted(folder.name for folder in world_folders())) or "none yet")
+        print("Worlds:", ", ".join(_worlds()) or "none yet")
         return
     slug = _find_world(args.world)
     cfg, state, dirs = load_world(slug)
