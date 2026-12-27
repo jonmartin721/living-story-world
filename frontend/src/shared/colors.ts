@@ -2,7 +2,18 @@ import type { CSSProperties } from "react";
 import type { Palette } from "../api/types";
 import { readSaved, save } from "./storage";
 
-const names = ["ground", "raised", "edge", "ink", "soft", "glow", "on-glow"];
+const names = [
+  "ground",
+  "raised",
+  "edge",
+  "ink",
+  "soft",
+  "glow",
+  "on-glow",
+  "field",
+];
+// For errors and what can't be undone. It is the same in every world.
+const danger = { dark: "#ffa08f", light: "#a3261b" };
 const savedKey = "storyworld.colors";
 
 type Colors = { mode: "dark" | "light"; colors: string[] };
@@ -17,20 +28,23 @@ const choose = (palette: Palette, preference: string): Colors => {
 
 /** The colors of a world for one element and everything in it. */
 export function colorsOf(palette: Palette, preference: string) {
-  const { mode, colors } = choose(palette, preference);
-  const variables = colors.map((color, index) => [`--${names[index]}`, color]);
+  const chosen = choose(palette, preference);
   return {
-    colorScheme: mode,
-    ...Object.fromEntries(variables),
+    colorScheme: chosen.mode,
+    ...Object.fromEntries(variablesOf(chosen)),
   } as CSSProperties;
 }
 
-function apply({ mode, colors }: Colors) {
+const variablesOf = ({ mode, colors }: Colors) => [
+  ...colors.map((color, index) => [`--${names[index]}`, color]),
+  ["--danger", danger[mode]],
+];
+
+function apply(colors: Colors) {
   const { style } = document.documentElement;
-  style.colorScheme = mode;
-  colors.forEach((color, index) =>
-    style.setProperty(`--${names[index]}`, color),
-  );
+  style.colorScheme = colors.mode;
+  for (const [name, color] of variablesOf(colors))
+    style.setProperty(name, color);
 }
 
 export function applyColors(palette: Palette, preference: string) {

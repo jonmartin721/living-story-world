@@ -1327,6 +1327,34 @@ describe("listening", () => {
     expect(FakeAudio.latest.paused).toBe(false);
   });
 
+  it("has everything in a menu for a small screen", async () => {
+    vi.mocked(api.getNarration).mockResolvedValue({
+      parts: [
+        { paragraph: 0, sentences: ["Text 1"] },
+        { paragraph: 1, sentences: ["of Harbor."] },
+      ],
+    });
+    vi.mocked(api.speak).mockImplementation(async (_, __, part) => ({
+      audio: `part-${part}.mp3`,
+      starts: [0],
+    }));
+    const bar = await listen();
+    expect(FakeAudio.latest.src).toContain("part-0.mp3");
+    fireEvent.click(
+      within(bar).getByRole("button", { name: "Voice, speed and paragraphs" }),
+    );
+    const menu = within(document.querySelector<HTMLElement>(".menu")!);
+    fireEvent.click(menu.getByRole("button", { name: "Next paragraph" }));
+    await waitFor(() =>
+      expect(FakeAudio.latest.src).toContain("part-1.mp3"),
+    );
+    fireEvent.change(menu.getByRole("combobox", { name: "Voice" }), {
+      target: { value: "bm_george" },
+    });
+    await waitFor(() => expect(saved.speech_voice).toBe("bm_george"));
+    expect(FakeAudio.latest.paused).toBe(false);
+  });
+
   it("gives the focus back when it is closed", async () => {
     const bar = await listen();
     expect(within(bar).getByRole("button", { name: "Pause" })).toHaveFocus();

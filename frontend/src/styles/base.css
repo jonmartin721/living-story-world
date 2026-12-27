@@ -8,7 +8,8 @@
   --soft: #a9bcc4;
   --glow: #e7b63c;
   --on-glow: #1b1503;
-  --danger: light-dark(#a3261b, #ffa08f);
+  --field: #668291;
+  --danger: #ffa08f;
   --serif: "Literata Variable", Georgia, serif;
   --sans: "Figtree Variable", system-ui, sans-serif;
   --shade: 0 14px 50px #0006;
@@ -346,7 +347,7 @@ a.pill:hover,
 
 .chips span {
   height: 42px;
-  border: 1.5px solid var(--edge);
+  border: 1.5px solid var(--field);
   border-radius: 21px;
 }
 
@@ -553,6 +554,12 @@ a.pill:hover,
 
 .problem--page {
   min-height: 80dvh;
+}
+
+/* Not over a menu that opened from the top of the page */
+body:has(.bar .popover__panel) > .toasts {
+  top: auto;
+  bottom: calc(var(--dock, 0px) + 32px);
 }
 
 /* Only when it takes long enough to notice */

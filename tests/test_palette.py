@@ -34,20 +34,21 @@ def contrast_of(*colors):
 
 
 def check_readable(palette):
-    for ground, raised, _, ink, soft, glow, on_glow in (palette["dark"], palette["light"]):
+    for ground, raised, _, ink, soft, glow, on_glow, field in (palette["dark"], palette["light"]):
         assert min(contrast_of(ink, ground), contrast_of(ink, raised)) >= 10
         assert min(contrast_of(soft, ground), contrast_of(soft, raised)) >= 4.5
         assert min(contrast_of(glow, ground), contrast_of(glow, raised), contrast_of(on_glow, glow)) >= 4.5
+        assert min(contrast_of(field, ground), contrast_of(field, raised)) >= 3
 
 
-@pytest.mark.parametrize("main", ["#101820", "#f4f0e0", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#808080", "#000000", "#ffffff"])
+@pytest.mark.parametrize("main", ["#101820", "#f4f0e0", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#808080", "#000000", "#ffffff", "#5e00ff"])
 @pytest.mark.parametrize("small", [None, "#ffd000", "#ff40a0", "#00e0ff"])
 def test_text_is_readable_whatever_is_in_the_picture(main, small):
     check_readable(picture_palette([picture(main, small)]).to_dict())
 
 
 def test_the_ground_follows_the_main_color_and_the_button_the_vivid_one():
-    ground, *_, glow, _ = picture_palette([picture("#28486a", "#f0c020")]).to_dict()["dark"]
+    ground, *_, glow, _, _ = picture_palette([picture("#28486a", "#f0c020")]).to_dict()["dark"]
     assert 190 < hue(ground) < 230
     assert 35 < hue(glow) < 60
 
@@ -55,7 +56,7 @@ def test_the_ground_follows_the_main_color_and_the_button_the_vivid_one():
 def test_a_vivid_coat_does_not_outweigh_a_muted_sky():
     scene = picture("#5a7088")
     scene.paste("#e0b020", (80, 0, 140, 90))
-    ground, *_, glow, _ = picture_palette([scene]).to_dict()["dark"]
+    ground, *_, glow, _, _ = picture_palette([scene]).to_dict()["dark"]
     assert 190 < hue(ground) < 230
     assert 35 < hue(glow) < 60
 
@@ -67,14 +68,14 @@ def test_every_picture_of_the_world_counts():
 
 
 def test_a_picture_in_black_and_white_gets_no_colors():
-    ground, *_, ink, _, glow, on_glow = picture_palette([picture("#404040", "#e0e0e0")]).to_dict()["dark"]
+    ground, *_, ink, _, glow, on_glow, _ = picture_palette([picture("#404040", "#e0e0e0")]).to_dict()["dark"]
     assert (glow, on_glow) == (ink, ground)
 
 
 def test_a_little_color_does_not_tint_the_ground():
     scene = picture("#202020")
     scene.paste("#6a5020", (0, 0, 20, 30))
-    ground, *_, glow, _ = picture_palette([scene]).to_dict()["dark"]
+    ground, *_, glow, _, _ = picture_palette([scene]).to_dict()["dark"]
     assert max(rgb(ground)) - min(rgb(ground)) < 0.04
     assert 25 < hue(glow) < 60
 

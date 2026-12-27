@@ -51,7 +51,7 @@ def test_the_page_shows_the_picture_and_its_colors(client):
     shown = client.get("/api/sample").json()
     picture = client.get(shown["picture"])
     assert picture.headers["content-type"] == "image/webp" and picture.content[8:12] == b"WEBP"
-    assert len(shown["colors"]["dark"]) == len(shown["colors"]["light"]) == 7
+    assert len(shown["colors"]["dark"]) == len(shown["colors"]["light"]) == 8
 
 
 def test_it_does_not_replace_a_world_with_the_same_name(client, tmp_path):
