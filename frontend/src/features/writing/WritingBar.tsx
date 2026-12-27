@@ -179,7 +179,11 @@ export function WritingBar({
   );
   return (
     <>
-      {failed}
+      {failures.length > 0 && (
+        <div className="failures">
+          <div>{failed}</div>
+        </div>
+      )}
       {(working || waiting.length > 0) && (
         <div className="writing" role="group" aria-label="Writing">
           {working}

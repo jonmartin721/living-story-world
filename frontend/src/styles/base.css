@@ -618,6 +618,20 @@ body:has(.bar .popover__panel) > .toasts {
   max-height: 45dvh;
 }
 
+/* Starts at the end, where the latest one is. */
+.failures {
+  display: flex;
+  overflow-y: auto;
+  flex-direction: column-reverse;
+  max-height: 40dvh;
+}
+
+.failures > div {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
 .failure,
 .writing__line {
   gap: 8px 14px;

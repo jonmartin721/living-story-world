@@ -150,6 +150,8 @@ export function TextForm({
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
+        // The same key would close the question that may come next.
+        event.preventDefault();
         if (!working) onClose();
       }}
       onSubmit={(event) => {
@@ -255,6 +257,7 @@ export function CorrectionForm({
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();
+        event.preventDefault();
         onClose();
       }}
       onSubmit={(event) => {

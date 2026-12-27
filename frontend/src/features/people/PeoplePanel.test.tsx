@@ -245,6 +245,11 @@ describe("corrections", () => {
     press("Edit Bryn");
     type("Name", "STRASSE");
     expect(screen.getByText(/Stra\u00dfe already exists/)).toBeInTheDocument();
+    turnTo(3, [person("Ilgin"), person("Aylin")]);
+    press("Edit Aylin");
+    type("Name", "Ilg\u0131n");
+    expect(screen.queryByText(/already exists/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it("doesn't join someone with a person who only appears later", () => {

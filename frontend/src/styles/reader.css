@@ -454,6 +454,11 @@
   margin: -11px -8px -11px 0;
 }
 
+/* The top of the panel would cut off a ring around it. */
+.person__name .icon-button:focus-visible {
+  outline-offset: -3px;
+}
+
 .person__name .lucide {
   width: 17px;
   height: 17px;

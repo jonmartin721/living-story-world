@@ -21,7 +21,6 @@ import type {
 import { Confirmation } from "../../components/Dialog";
 import { IconButton } from "../../components/IconButton";
 import { Link } from "../../components/Link";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { go, leave } from "../../hooks/useRoute";
 import { isForPage } from "../../shared/keys";
 import { latestOf } from "../../shared/latest";
@@ -81,6 +80,7 @@ export function Reader({
   busy,
   drawing,
   people,
+  covered,
   listening,
   actions,
   onReload,
@@ -107,6 +107,8 @@ export function Reader({
   /** Whose portrait is being drawn. */
   drawing?: string;
   people: { wanted?: string } | null;
+  /** Whether the people are on top of the page. */
+  covered: boolean;
   /** Whether the chapter is being read aloud. Undefined while the player is closed. */
   listening?: boolean;
   actions: WorldActions;
@@ -127,8 +129,6 @@ export function Reader({
   const moved = useRef(false);
   const peopleButton = useRef<HTMLButtonElement>(null);
   if (number !== opened.current) moved.current = true;
-  // On a small screen the panel is on top of the page.
-  const covered = useMediaQuery("(max-width: 1100px)");
 
   const draft = draftOf(world, writer);
   const live = !!draft && draft.number === number;
@@ -195,7 +195,11 @@ export function Reader({
       // With Shift they select text.
       if (event.key === "ArrowLeft" && !event.shiftKey) open(before);
       if (event.key === "ArrowRight" && !event.shiftKey) open(after);
-      if (event.key === "Escape" && people) closePeople();
+      if (event.key === "Escape" && people) {
+        // The same key would close the question that may come next.
+        event.preventDefault();
+        closePeople();
+      }
     };
     document.addEventListener("keydown", press);
     return () => document.removeEventListener("keydown", press);
@@ -375,7 +379,7 @@ export function Reader({
           onClick={onSearch}
         />
       </header>
-      <main inert={!!people && covered}>{page}</main>
+      <main inert={covered}>{page}</main>
       {textError && (
         <div className="problem" role="alert">
           <p>{textError}</p>

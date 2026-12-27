@@ -28,6 +28,7 @@ import { WorldEditor } from "./features/worlds/WorldEditor";
 import { type Failure, useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
 import { go, goBack, routeAt, topOfPage, useRoute } from "./hooks/useRoute";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useToastQueue } from "./hooks/useToastQueue";
 import { useWorld } from "./hooks/useWorld";
 import { applyColors } from "./shared/colors";
@@ -75,6 +76,8 @@ export function App() {
   // Whether a chapter from before this page was opened has been looked for.
   const [looked, setLooked] = useState(false);
   const [people, setPeople] = useState<{ wanted?: string } | null>(null);
+  const small = useMediaQuery("(max-width: 1100px)");
+  const covered = route.page === "read" && !!people && small;
   const [searching, setSearching] = useState(false);
   const [exporting, setExporting] = useState<WorldDetail | null>(null);
   const [deleting, setDeleting] = useState<WorldSummary | null>(null);
@@ -530,6 +533,7 @@ export function App() {
         busy={!!task}
         drawing={task?.label ? task.person : undefined}
         people={people}
+        covered={covered}
         listening={listening}
         actions={actions}
         onReload={() => void reload(number)}
@@ -553,7 +557,7 @@ export function App() {
         {current && !writer.saved && "Writing the chapter"}
         {writer.saved && "The chapter is ready"}
       </p>
-      <div ref={dock} className="dock">
+      <div ref={dock} className="dock" inert={covered}>
         <WritingBar
           writer={writer}
           titleOf={titleOf}
