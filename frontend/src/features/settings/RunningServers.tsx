@@ -40,23 +40,22 @@ export function RunningServers<T extends Server>({
                 {[host, describe?.(server)].filter(Boolean).join(", ")}
               </small>
             </span>
-            {used ? (
-              ready(server) && (
+            {ready(server) &&
+              (used ? (
                 <span className="server__used">
                   <Check />
                   In use
                 </span>
-              )
-            ) : (
-              <button
-                type="button"
-                className="button"
-                aria-label={`Use ${server.name} at ${host}`}
-                onClick={() => onUse(server)}
-              >
-                Use
-              </button>
-            )}
+              ) : (
+                <button
+                  type="button"
+                  className="button"
+                  aria-label={`Use ${server.name} at ${host}`}
+                  onClick={() => onUse(server)}
+                >
+                  Use
+                </button>
+              ))}
           </div>
         );
       })}

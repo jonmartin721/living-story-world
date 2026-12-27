@@ -48,6 +48,9 @@ export function hasProviderKey(settings: SettingsResponse, provider: string) {
   return !!connection && !!settings[connection.status];
 }
 
+/** Where Ollama answers, unless someone chose another address. */
+export const OLLAMA_ADDRESS = "http://127.0.0.1:11434/v1";
+
 /** The setting with the address of a model server. */
 export const addressKey = (provider: string) =>
   provider === "ollama" ? "ollama_base_url" : "local_base_url";

@@ -1,5 +1,5 @@
 import { Volume2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, voiceSample } from "../../api/client";
 import type { SpeechServer } from "../../api/types";
 import { VoiceSelect } from "../narration/VoiceSelect";
@@ -22,6 +22,7 @@ export function SpeechFields({
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState("");
+  const voiceField = useId();
   useEffect(() => () => audio.current?.pause(), []);
 
   const play = () => {
@@ -62,26 +63,24 @@ export function SpeechFields({
       />
       {!!server?.voices.length && (
         <div className="field">
-          <label>
-            Voice
-            <span className="field__row">
-              <VoiceSelect
-                aria-label="Voice"
-                voices={server.voices}
-                value={voice}
-                onChange={(value) => void onSave({ speech_voice: value })}
-              />
-              <button
-                type="button"
-                className="button button--quiet"
-                disabled={playing}
-                onClick={play}
-              >
-                <Volume2 />
-                {playing ? "Playing" : "Play sample"}
-              </button>
-            </span>
-          </label>
+          <label htmlFor={voiceField}>Voice</label>
+          <div className="field__row">
+            <VoiceSelect
+              id={voiceField}
+              voices={server.voices}
+              value={voice}
+              onChange={(value) => void onSave({ speech_voice: value })}
+            />
+            <button
+              type="button"
+              className="button button--quiet"
+              disabled={playing}
+              onClick={play}
+            >
+              <Volume2 />
+              {playing ? "Playing" : "Play sample"}
+            </button>
+          </div>
           {error && (
             <p role="alert" className="note note--warning">
               {error}

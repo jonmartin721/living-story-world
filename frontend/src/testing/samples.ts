@@ -6,15 +6,15 @@ import type {
 } from "../api/types";
 
 export const colors = {
-  dark: ["#111", "#222", "#333", "#eee", "#aaa", "#fc0", "#000"],
-  light: ["#fff", "#eee", "#ccc", "#111", "#555", "#940", "#fff"],
+  dark: ["#111", "#222", "#333", "#eee", "#aaa", "#fc0", "#000", "#888"],
+  light: ["#fff", "#eee", "#ccc", "#111", "#555", "#940", "#fff", "#777"],
   prefers: "dark" as const,
 };
 
 export const settings: SettingsResponse = {
   text_provider: "ollama",
   image_provider: "none",
-  ollama_base_url: "http://127.0.0.1:11434",
+  ollama_base_url: "http://127.0.0.1:11434/v1",
   local_base_url: "http://127.0.0.1:1234/v1",
   local_context_tokens: 0,
   default_text_model: "",

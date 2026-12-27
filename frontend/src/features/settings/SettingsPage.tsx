@@ -378,10 +378,9 @@ export function SettingsPage({
                 ...followServer,
                 [addressKey(provider)]: value,
                 // It may not have the model of the server before it.
-                ...(found &&
-                  !found.models.some(
-                    ({ id }) => id === settings.default_text_model,
-                  ) && { default_text_model: "" }),
+                ...(!found?.models.some(
+                  ({ id }) => id === settings.default_text_model,
+                ) && { default_text_model: "" }),
               })
             }
             onSave={change}

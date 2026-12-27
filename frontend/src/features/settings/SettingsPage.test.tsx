@@ -286,7 +286,7 @@ describe("local model servers", () => {
     vi.mocked(api.checkLocalModels).mockResolvedValue(remote);
     const { onChange } = await show("writing", onLlamaCpp);
     await enter(
-      screen.getByRole("textbox", { name: /Server address/ }),
+      screen.getByRole("textbox", { name: "Server address" }),
       "http://192.168.1.20:8000",
     );
     expect(
@@ -313,7 +313,11 @@ describe("local model servers", () => {
       remote.base_url,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("No answer");
-    expect(onChange).toHaveBeenCalledWith({ local_base_url: remote.base_url });
+    // The model of the server before it may not be there.
+    expect(onChange).toHaveBeenCalledWith({
+      local_base_url: remote.base_url,
+      default_text_model: "",
+    });
   });
 
   it("stops listing one that no longer answers", async () => {
@@ -401,7 +405,7 @@ describe("API keys", () => {
     const { onChange } = await show("keys");
     const field = screen.getByLabelText("Google Gemini API key");
     fireEvent.change(field, { target: { value: " secret " } });
-    await act(async () => fireEvent.submit(field.closest("form")!));
+    await press("Save key for Google Gemini");
     expect(onChange).toHaveBeenCalledWith({ gemini_api_key: "secret" });
     expect(field).toHaveValue("");
   });

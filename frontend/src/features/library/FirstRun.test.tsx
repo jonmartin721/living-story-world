@@ -80,6 +80,7 @@ it("takes the server that answers when the one in use doesn't", async () => {
     text_provider: "local",
     local_base_url: "http://127.0.0.1:8080/v1",
     default_text_model: "story-model",
+    local_context_tokens: 0,
   });
 });
 
@@ -91,13 +92,14 @@ it("changes nothing when the one in use answers", async () => {
 });
 
 it("doesn't call a server without models ready", async () => {
-  running({ ...ollama, models: [] });
+  running({ ...ollama, models: [] }, { ...llamaCpp, models: [] });
   const onSettings = show();
   expect(
     await screen.findByText("Download a model in Ollama, then look again."),
   ).toBeInTheDocument();
-  expect(screen.getByText(/no models/)).toBeInTheDocument();
+  expect(screen.getAllByText(/no models/)).toHaveLength(2);
   expect(screen.queryByText("In use")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Use/ })).toBeNull();
   expect(
     screen.getByRole("link", { name: "How to set up a model" }),
   ).toBeInTheDocument();
@@ -122,13 +124,16 @@ it("prefers a server with a loaded model to one without", async () => {
     text_provider: "local",
     local_base_url: "http://127.0.0.1:1234/v1",
     default_text_model: "story-model",
+    local_context_tokens: 0,
   });
 });
 
 it.each([
   ["a hosted service", { text_provider: "gemini" }],
   ["a model", { default_text_model: "gemma4" }],
-  ["another computer", { ollama_base_url: "http://192.168.1.20:11434" }],
+  ["another computer", { ollama_base_url: "http://192.168.1.20:11434/v1" }],
+  ["another port", { ollama_base_url: "http://127.0.0.1:8053/v1" }],
+  ["a context size", { local_context_tokens: 4096 }],
 ])("keeps %s that was chosen meanwhile", async (_, changes) => {
   let answer = (_: LocalServers) => {};
   vi.mocked(api.getLocalServers).mockReturnValue(
