@@ -74,9 +74,10 @@ def model_server(request, pages):
             self.send(page or {"error": "unknown path"}, status=200 if page else 404)
 
         def do_POST(self):
+            # An answer before the request is read can reset the connection.
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if not self.authorized():
                 return
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, body))
             if self.path == "/api/show":
                 self.send_page()
