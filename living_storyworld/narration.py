@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Optional
 
-from .chapter_text import paragraphs
+from .chapter_text import ends_with_abbreviation, paragraphs
 from .exceptions import LivingStoryworldError
 from .models import WorldState
 from .providers.speech import SpeechProvider
@@ -21,7 +21,6 @@ from .storage import read_json, write_bytes, write_json
 # Long enough for a natural reading, and short enough that the first one is ready in a second or two.
 PART_LENGTH = 300
 
-ABBREVIATIONS = ("mr", "mrs", "ms", "dr", "st", "prof", "capt", "lt", "sgt", "rev", "jr", "sr", "vs")
 WORD = re.compile(r"\w+(?:['\u2019-]\w+)*")
 SENTENCE_END = re.compile(r"""[.!?\u2026]+["'\u201d\u2019)\]]*\s+(?=[^a-z\s])""")
 
@@ -51,8 +50,7 @@ class SpokenPart:
 def split_sentences(paragraph: str) -> list[str]:
     sentences, start = [], 0
     for end in SENTENCE_END.finditer(paragraph):
-        last_word = re.search(r"(\w+)\.\s*$", paragraph[start : end.end()])
-        if last_word and (last_word[1].lower() in ABBREVIATIONS or re.fullmatch(r"[A-Z]", last_word[1])):
+        if ends_with_abbreviation(paragraph[start : end.end()]):
             continue
         sentences.append(paragraph[start : end.end()].strip())
         start = end.end()

@@ -241,6 +241,17 @@ class TestWriteChapter:
         draft = write_chapter(Path("unused"), world(), WorldState(), chapter_length="short")
         assert "The model did not stop writing" in draft.warning
 
+    @pytest.mark.parametrize("chapter", ["\u96e8\u304c\u964d\u3063\u305f\u3002" * 700, "# The Gate\n\nRain fell."])
+    def test_a_rewrite_can_be_much_longer_than_the_words_before_it(self, model, chapter):
+        """Chinese and Japanese have no spaces to count words by, and a chapter that broke off has few words."""
+        model.replies = [f"# The Gate\n\n{chr(0x96e8) * 4999}\u3002"]
+        draft = write_chapter(Path("unused"), world(), WorldState(), revision=Revision(chapter, "Go on"))
+        assert len(draft.markdown) == 5000 + len("# The Gate\n\n") and not draft.warning
+
+    def test_a_chapter_does_not_end_with_a_title(self, model):
+        model.replies = [Partly("Rain fell. " * 60 + "He met Mr. Tho", LivingStoryworldError("Gone"), False)]
+        assert write_chapter(Path("unused"), world(), WorldState()).markdown.endswith("Rain fell.")
+
     def test_nothing_is_asked_after_a_stop(self, model):
         model.replies = ["# The Gate\n\nRain fell.", json.dumps(NOTES)]
         stopped = MagicMock()

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Optional, TypeVar
 from uuid import uuid4
 
-from .chapter_text import without_comments
+from .chapter_text import ends_with_abbreviation, without_comments
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
 from .memory import cuts_previous_chapter, remember, story_so_far, without_number
 from .models import (
@@ -323,8 +323,9 @@ def _read_chapter(text: str, number: int, model: str, *, cut_off: bool) -> Optio
     text = re.sub(r"^(\d+)([.)])(?= +\d+[.)])", r"\1\\\2", text, flags=re.MULTILINE)
     if "\n\n" not in text:
         text = re.sub(r"\n+", "\n\n", text)  # Markdown would join these into one paragraph.
-    ends = [match.end() for match in SENTENCE_END.finditer(text)] if cut_off else []
-    text = text[: ends[-1]] if ends else text
+    if cut_off:
+        ends = [match.end() for match in SENTENCE_END.finditer(text)]
+        text = next((text[:end] for end in reversed(ends) if not ends_with_abbreviation(text[:end])), text)
     return GeneratedChapterDraft(f"# {title}\n\n{text}" if heading else text, title, model or None) if text else None
 
 
