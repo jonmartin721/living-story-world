@@ -132,8 +132,11 @@ def delete_folder(folder: Path) -> None:
 
 
 def delete_leftovers() -> None:
-    for unfinished in (DELETED, COPYING):
-        for folder in WORLDS_DIR.glob(f"{unfinished}*/"):
+    for folder in WORLDS_DIR.glob(f"{DELETED}*/"):
+        delete_folder(folder)
+    for folder in WORLDS_DIR.glob(f"{COPYING}*/"):
+        # Another copy of the app may still be filling it.
+        with suppress(WorldBusyError, ValueError), WorldLock(folder.name.removeprefix(COPYING)):
             delete_folder(folder)
 
 

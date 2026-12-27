@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import List, Optional
@@ -166,11 +167,8 @@ async def list_worlds():
     return await run_in_threadpool(_summarize_all)
 
 
-@router.post("", response_model=WorldResponse)
-async def create_world(request: WorldCreateRequest):
-    """Create a new world"""
-    import os
-
+def check_room() -> None:
+    """Refuse another world when there are too many or the disk is almost full."""
     existing_worlds = len(world_folders())
     max_worlds = int(os.environ.get("MAX_WORLDS_PER_INSTANCE", "100"))
 
@@ -193,10 +191,13 @@ async def create_world(request: WorldCreateRequest):
             )
     except OSError as e:
         # Log but don't block on disk check failure
-        import logging
+        logger.warning(f"Failed to check disk space: {e}")
 
-        logging.warning(f"Failed to check disk space: {e}")
 
+@router.post("", response_model=WorldResponse)
+async def create_world(request: WorldCreateRequest):
+    """Create a new world"""
+    check_room()
     try:
         slug = init_world(
             title=request.title,
