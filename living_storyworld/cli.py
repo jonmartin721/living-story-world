@@ -18,16 +18,17 @@ from .generator import generate_chapter, resolve_image_model, resolve_text_model
 from .image import illustrate
 from .presets import PRESETS
 from .settings import (
+    UserSettings,
     get_available_text_providers,
     load_user_settings,
     save_user_settings,
 )
-from .storage import WORLDS_DIR, get_current_world, set_current_world, slugify
+from .storage import WORLDS_DIR, WorldLock, free_slug, get_current_world, set_current_world, world_folders
 from .world import init_world, load_world, save_world, tick_world
 
 
 def cmd_init(args: argparse.Namespace) -> None:
-    slug = args.slug or slugify(args.title)
+    slug = args.slug or free_slug(args.title)
     style = args.style if args.style in STYLE_PACKS else "storybook-ink"
     image_model = getattr(args, "image_model", None)
     init_world(args.title, args.theme, style, slug, image_model=image_model)
@@ -51,7 +52,8 @@ def cmd_tick(args: argparse.Namespace) -> None:
         raise SystemExit(
             "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
         )
-    n = tick_world(slug)
+    with WorldLock(slug):
+        n = tick_world(slug)
     print(f"Ticked world '[cyan]{slug}[/]' to tick=[bold]{n}[/]")
 
 
@@ -67,6 +69,11 @@ def cmd_chapter(args: argparse.Namespace) -> None:
             "[red]No text providers configured.[/] Add an API key in `story setup` or Settings."
         )
         raise SystemExit(2)
+    with WorldLock(slug):
+        _write_chapter(slug, args, settings)
+
+
+def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) -> None:
     cfg, state, dirs = load_world(slug)
 
     previous = state.chapters[-1] if state.chapters else None
@@ -111,31 +118,36 @@ def cmd_image(args: argparse.Namespace) -> None:
         raise SystemExit(
             "[yellow]No world chosen.[/] Use --world or `story use <slug>`. "
         )
-    cfg, state, dirs = load_world(slug)
     if args.kind == "scene":
         if not args.prompt and args.chapter is None:
             raise SystemExit(
                 "[yellow]Provide --prompt or --chapter[/] to render a scene."
             )
-        prompt = args.prompt
-        chap_num = args.chapter
-        if chap_num is not None and not prompt:
-            # Try to pull from chapter record
-            for c in state.chapters:
-                if c.number == chap_num:
-                    prompt = c.image_prompt or c.scene_prompt
-                    break
-        if not prompt:
-            raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
-        _draw_scene(slug, cfg, state, dirs, prompt, chap_num)
+        with WorldLock(slug):
+            _redraw_scene(slug, args)
     else:
         raise SystemExit("[yellow]Only 'scene' images are implemented in MVP.[/]")
+
+
+def _redraw_scene(slug: str, args: argparse.Namespace) -> None:
+    cfg, state, dirs = load_world(slug)
+    prompt = args.prompt
+    chap_num = args.chapter
+    if chap_num is not None and not prompt:
+        # Try to pull from chapter record
+        for c in state.chapters:
+            if c.number == chap_num:
+                prompt = c.image_prompt or c.scene_prompt
+                break
+    if not prompt:
+        raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
+    _draw_scene(slug, cfg, state, dirs, prompt, chap_num)
 
 
 def cmd_info(args: argparse.Namespace) -> None:
     slug = args.world or get_current_world()
     if not slug:
-        worlds = [p.name for p in (WORLDS_DIR.glob("*/"))]
+        worlds = [folder.name for folder in world_folders()]
         print("[bold]Worlds:[/] ", ", ".join(worlds) or "(none)")
         current = get_current_world()
         if current:

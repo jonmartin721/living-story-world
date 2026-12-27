@@ -3,6 +3,7 @@ import { api } from "./api/client";
 import type {
   ChapterOptions,
   ChapterSummary,
+  DamagedWorld,
   FinishedChapter,
   SearchHit,
   SettingsResponse,
@@ -54,6 +55,7 @@ export function App() {
   const number = route.page === "read" ? route.chapter : undefined;
   const { toasts, pushToast, dismissToast } = useToastQueue();
   const [worlds, setWorlds] = useState<WorldSummary[] | null>(null);
+  const [damaged, setDamaged] = useState<DamagedWorld[]>([]);
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const lastChange = useRef(0);
   const [loadError, setLoadError] = useState("");
@@ -86,7 +88,9 @@ export function App() {
 
   const loadWorlds = async () => {
     await placeSaved();
-    setWorlds(await api.listWorlds());
+    const all = await api.listWorlds();
+    setWorlds(all.filter((item): item is WorldSummary => "slug" in item));
+    setDamaged(all.filter((item): item is DamagedWorld => "problem" in item));
   };
   const load = () => {
     setLoadError("");
@@ -420,6 +424,7 @@ export function App() {
       return worlds.length ? (
         <Library
           worlds={worlds}
+          damaged={damaged}
           writing={current?.slug}
           colors={colors}
           onSearch={() => setSearching(true)}
@@ -429,6 +434,7 @@ export function App() {
       ) : (
         <FirstRun
           settings={settings}
+          damaged={damaged}
           onSettings={(change) => void changeSettings(change).catch(fail)}
         />
       );

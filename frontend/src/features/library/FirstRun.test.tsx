@@ -36,7 +36,11 @@ const running = (...text: LocalServer[]) =>
 const show = (changes: Partial<SettingsResponse> = {}) => {
   const onSettings = vi.fn();
   render(
-    <FirstRun settings={{ ...settings, ...changes }} onSettings={onSettings} />,
+    <FirstRun
+      settings={{ ...settings, ...changes }}
+      damaged={[]}
+      onSettings={onSettings}
+    />,
   );
   return onSettings;
 };
@@ -91,10 +95,14 @@ it.each([
   );
   const onSettings = vi.fn();
   const { rerender } = render(
-    <FirstRun settings={settings} onSettings={onSettings} />,
+    <FirstRun settings={settings} damaged={[]} onSettings={onSettings} />,
   );
   rerender(
-    <FirstRun settings={{ ...settings, ...changes }} onSettings={onSettings} />,
+    <FirstRun
+      settings={{ ...settings, ...changes }}
+      damaged={[]}
+      onSettings={onSettings}
+    />,
   );
   await act(async () => answer({ text: [llamaCpp], comfyui: [], speech: [] }));
   expect(screen.getByText("llama.cpp")).toBeInTheDocument();

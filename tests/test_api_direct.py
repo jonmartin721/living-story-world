@@ -286,7 +286,7 @@ class TestWorldsAPI:
         worlds_dir.mkdir()
         (worlds_dir / "test-world").mkdir()
 
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
+        with patch("living_storyworld.storage.WORLDS_DIR", worlds_dir), patch(
             "living_storyworld.api.worlds.load_world"
         ) as mock_load:
             mock_load.return_value = (sample_world_config, sample_world_state, {"base": worlds_dir / "test-world"})
@@ -306,23 +306,10 @@ class TestWorldsAPI:
                 Chapter(number=3, title="Three", filename="3.md", scene_filename=""),
             ]
         )
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch(
+        with patch("living_storyworld.storage.WORLDS_DIR", tmp_path), patch(
             "living_storyworld.api.worlds.load_world", return_value=(sample_world_config, state, {"base": tmp_path / "test-world"})
         ):
             assert (await list_worlds())[0].cover == "/worlds/test-world/media/scenes/two.png"
-
-    @pytest.mark.asyncio
-    async def test_list_worlds_skips_invalid(self, tmp_path):
-        """list_worlds skips worlds that fail to load."""
-        worlds_dir = tmp_path / "worlds"
-        worlds_dir.mkdir()
-        (worlds_dir / "bad-world").mkdir()
-
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", worlds_dir), patch(
-            "living_storyworld.api.worlds.load_world", side_effect=Exception("Load failed")
-        ):
-            worlds = await list_worlds()
-            assert worlds == []
 
     @pytest.mark.asyncio
     async def test_create_world_success(self, tmp_path):
@@ -356,7 +343,7 @@ class TestWorldsAPI:
         for i in range(100):
             (tmp_path / f"world-{i}").mkdir()
 
-        with patch("living_storyworld.api.worlds.WORLDS_DIR", tmp_path), patch.dict(
+        with patch("living_storyworld.storage.WORLDS_DIR", tmp_path), patch.dict(
             os.environ, {"MAX_WORLDS_PER_INSTANCE": "100"}
         ):
             request = WorldCreateRequest(title="Too Many", theme="Overflow")
@@ -412,7 +399,7 @@ class TestWorldsAPI:
         mock_dirs = {"base": world_dir}
 
         with patch("living_storyworld.api.worlds.load_world") as mock_load, patch(
-            "living_storyworld.world.save_world"
+            "living_storyworld.api.worlds.save_config"
         ) as mock_save:
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -710,7 +697,7 @@ class TestImagesAPI:
 async def test_create_world_returns_conflict_for_duplicate(stored_world):
     with pytest.raises(HTTPException) as exc:
         await worlds.create_world(
-            worlds.WorldCreateRequest(title="Harbor", theme="Overwrite")
+            worlds.WorldCreateRequest(title="Harbor", theme="Overwrite", slug="harbor")
         )
     assert exc.value.status_code == 409
 

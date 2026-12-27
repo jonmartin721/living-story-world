@@ -15,7 +15,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 from .api import chapters, characters, export, generate, images, narration, search, settings, worlds
+from .exceptions import describe_error
 from .providers.local import is_home_host
+from .world import DamagedWorldError
 
 
 def get_base_path() -> Path:
@@ -147,6 +149,11 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],  # Explicit headers only
     max_age=600,  # Cache preflight requests for 10 minutes
 )
+
+@app.exception_handler(DamagedWorldError)
+async def explain_damaged_world(request: Request, exc: DamagedWorldError) -> JSONResponse:
+    return JSONResponse({"detail": f"This world can't be opened. {describe_error(exc, '')}"}, status_code=409)
+
 
 app.add_middleware(SameSiteWritesMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)

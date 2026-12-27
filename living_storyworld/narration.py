@@ -124,6 +124,9 @@ def speak_part(base_dir: Path, filename: str, parts: list[Part], index: int, set
                 speech = SpeechProvider(settings.speech_base_url).speak(parts[index].text, voice)
                 if not (base_dir / "chapters" / filename).exists():
                     raise LivingStoryworldError("This chapter was deleted")
+                # Not base_dir: the world may have been deleted meanwhile.
+                for parent in (base_dir / "media", folder.parent, folder):
+                    parent.mkdir(exist_ok=True)
                 write_json(details, {"starts": sentence_starts(parts[index].sentences, speech.words)})
                 write_bytes(audio, speech.audio)
                 for path in folder.iterdir():

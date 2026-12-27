@@ -1,9 +1,22 @@
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from living_storyworld.storage import read_json, read_text, slugify, validate_slug, world_dirs, write_json
+from living_storyworld.storage import (
+    WorldBusyError,
+    WorldLock,
+    free_slug,
+    read_json,
+    read_text,
+    slugify,
+    validate_slug,
+    world_dirs,
+    write_json,
+)
 
 
 class TestSlugify:
@@ -108,6 +121,39 @@ class TestValidateSlug:
     def test_hyphens_allowed_in_middle(self):
         assert validate_slug("my-long-world-name") == "my-long-world-name"
         assert validate_slug("test-123-abc") == "test-123-abc"
+
+
+def test_new_worlds_get_a_free_folder_name(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    for title, slug in (("\u6d77", "world"), ("\u661f", "world-2"), ("Lake", "lake"), ("Lake", "lake-2")):
+        assert free_slug(title) == slug
+        (tmp_path / slug).mkdir()
+    assert validate_slug(free_slug("a" * 200))
+
+
+def test_only_one_program_at_a_time_can_change_a_world(tmp_path):
+    """The second one is a real process, since a lock may not count within one."""
+    code = """
+import sys
+from living_storyworld.storage import WorldBusyError, WorldLock
+try:
+    with WorldLock("harbor"):
+        print("free")
+except WorldBusyError:
+    print("busy")
+"""
+
+    def other_program():
+        environment = {**os.environ, "LIVING_STORYWORLD_ROOT": str(tmp_path)}
+        return subprocess.run([sys.executable, "-c", code], env=environment, capture_output=True, text=True).stdout.strip()
+
+    with patch("living_storyworld.storage.WORLDS_DIR", tmp_path / "worlds"):
+        with WorldLock("harbor"):
+            assert other_program() == "busy"
+            with WorldLock("lake"), pytest.raises(WorldBusyError):
+                WorldLock("harbor")
+        assert other_program() == "free"
+        assert list((tmp_path / "worlds").rglob("harbor")) == []
 
 
 def test_atomic_save_retains_previous_json_on_replace_failure(tmp_path):

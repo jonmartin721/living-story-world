@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type {
+  DamagedWorld,
   LocalServer,
   SettingsResponse,
   SettingsUpdateRequest,
@@ -9,13 +10,16 @@ import { Link } from "../../components/Link";
 import { modelCount } from "../settings/LocalServerFields";
 import { RunningServers } from "../settings/RunningServers";
 import { addressKey } from "../settings/connections";
+import { DamagedWorlds } from "./DamagedWorlds";
 
 /** The library without worlds: is there a model to write with? */
 export function FirstRun({
   settings,
+  damaged,
   onSettings,
 }: {
   settings: SettingsResponse;
+  damaged: DamagedWorld[];
   onSettings: (change: SettingsUpdateRequest) => void;
 }) {
   const [servers, setServers] = useState<LocalServer[]>([]);
@@ -87,6 +91,7 @@ export function FirstRun({
       <Link className="cta" to={{ page: "new" }}>
         New world
       </Link>
+      <DamagedWorlds worlds={damaged} />
     </main>
   );
 }

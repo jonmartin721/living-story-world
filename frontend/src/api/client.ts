@@ -3,6 +3,7 @@ import type {
   ChapterOptions,
   ChapterSummary,
   Character,
+  DamagedWorld,
   LocalServer,
   LocalServers,
   NarrationPart,
@@ -63,7 +64,7 @@ export const voiceSample = (voice: string) =>
   `/api/settings/speech/sample?voice=${encodeURIComponent(voice)}`;
 
 export const api = {
-  listWorlds: () => request<WorldSummary[]>("/api/worlds"),
+  listWorlds: () => request<(WorldSummary | DamagedWorld)[]>("/api/worlds"),
   getWorld: (slug: string) => request<WorldDetail>(`/api/worlds/${slug}`),
   createWorld: (input: WorldInput) =>
     request<WorldSummary>("/api/worlds", {

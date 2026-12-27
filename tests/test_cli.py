@@ -53,6 +53,17 @@ def test_cli_chapter_uses_its_preset_and_focus_without_changing_the_world(
     assert len(state.chapters) == 1
 
 
+@pytest.mark.parametrize("command", [["chapter"], ["tick"], ["image", "scene", "--prompt", "A boat"]])
+def test_cli_leaves_a_world_alone_while_the_app_changes_it(stored_world, monkeypatch, command):
+    from living_storyworld.cli import main
+    from living_storyworld.settings import UserSettings
+    from living_storyworld.storage import WorldLock
+
+    monkeypatch.setattr("living_storyworld.cli.load_user_settings", lambda: UserSettings())
+    with WorldLock("harbor"), pytest.raises(SystemExit, match="Another program is changing this world"):
+        main([*command, "--world", "harbor"])
+
+
 @pytest.mark.parametrize("image_provider", ["none", "comfyui"])
 def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, image_provider):
     from living_storyworld.cli import main

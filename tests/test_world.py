@@ -3,10 +3,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from living_storyworld.models import Choice
+from living_storyworld.models import Chapter, Choice, WorldState
 from living_storyworld.settings import UserSettings
 from living_storyworld.world import (
-    _deserialize_world_state,
+    DamagedWorldError,
     init_world,
     load_world,
     save_world,
@@ -27,7 +27,7 @@ class TestDeserializeWorldState:
             "items": {},
             "chapters": [],
         }
-        state = _deserialize_world_state(data)
+        state = WorldState.from_dict(data)
         assert state.tick == 0
         assert state.next_chapter == 1
         assert len(state.characters) == 0
@@ -62,7 +62,7 @@ class TestDeserializeWorldState:
                 },
             ],
         }
-        state = _deserialize_world_state(data)
+        state = WorldState.from_dict(data)
         assert len(state.chapters) == 2
         assert len(state.chapters[0].choices) == 1
         assert state.chapters[0].choices[0].id == "choice-1"
@@ -96,7 +96,7 @@ class TestDeserializeWorldState:
             },
             "chapters": [],
         }
-        state = _deserialize_world_state(data)
+        state = WorldState.from_dict(data)
         assert "hero" in state.characters
         assert state.characters["hero"].name == "Hero Name"
         assert "village" in state.locations
@@ -107,7 +107,7 @@ class TestDeserializeWorldState:
     def test_deserialize_defaults(self):
         """Test deserialization with missing fields uses defaults."""
         data = {}
-        state = _deserialize_world_state(data)
+        state = WorldState.from_dict(data)
         assert state.tick == 0
         assert state.next_chapter == 1
         assert len(state.characters) == 0
@@ -168,7 +168,7 @@ class TestInitAndLoadWorld:
     def test_load_missing_world(self, tmp_path):
         """Test loading non-existent world."""
         with patch("living_storyworld.storage.WORLDS_DIR", tmp_path / "worlds"):
-            with pytest.raises(RuntimeError, match="config.json not found"):
+            with pytest.raises(DamagedWorldError, match="config.json is missing"):
                 load_world("nonexistent")
 
     def test_load_corrupted_config(self, tmp_path):
@@ -179,7 +179,7 @@ class TestInitAndLoadWorld:
             world_dir.mkdir(parents=True)
             (world_dir / "config.json").write_text("{invalid")
 
-            with pytest.raises(RuntimeError, match="config.json not found or corrupted"):
+            with pytest.raises(DamagedWorldError, match="config.json"):
                 load_world("bad")
 
     def test_load_backward_compat_image_model(self, tmp_path):
@@ -291,8 +291,25 @@ def test_existing_world_cannot_be_overwritten(stored_world):
     cfg, state, base = stored_world
     original = (base / "config.json").read_bytes()
     with pytest.raises(FileExistsError):
-        init_world("Harbor", "Overwrite")
+        init_world("Harbor", "Overwrite", slug="harbor")
     assert (base / "config.json").read_bytes() == original
+
+
+def test_a_world_that_could_not_be_saved_leaves_its_name_free(stored_world):
+    with patch("living_storyworld.world.write_json", side_effect=[None, OSError("disk full")]):
+        with pytest.raises(OSError):
+            init_world("Lake", "Boats")
+    assert init_world("Lake", "Boats") == "lake"
+
+
+def test_a_counter_that_is_behind_does_not_reuse_a_chapters_number(stored_world):
+    cfg, state, base = stored_world
+    state.chapters = [Chapter(number=1, title="One", filename="1.md"), Chapter(number=2, title="Two", filename="2.md")]
+    save_world("harbor", cfg, state)
+    saved = json.loads((base / "world.json").read_text(encoding="utf-8"))
+    for counter in ({}, {"next_chapter": 1}):
+        (base / "world.json").write_text(json.dumps({**saved, "next_chapter": 0, **counter}), encoding="utf-8")
+        assert load_world("harbor")[1].next_chapter == 3
 
 
 def test_load_and_save_world_preserves_image_model(tmp_path):

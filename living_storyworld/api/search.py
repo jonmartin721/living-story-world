@@ -5,8 +5,8 @@ from dataclasses import asdict
 
 from fastapi import APIRouter, Query
 
-from .. import storage
 from ..search import Hit, search_world
+from ..storage import world_folders
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,7 @@ def search(q: str = Query(..., min_length=1, max_length=200)) -> list[dict]:
     """Search all worlds."""
     wanted = " ".join(q.split())
     hits: list[Hit] = []
-    for folder in storage.WORLDS_DIR.glob("*/") if wanted else ():
+    for folder in world_folders() if wanted else ():
         try:
             hits += search_world(folder.name, wanted)
         except Exception:

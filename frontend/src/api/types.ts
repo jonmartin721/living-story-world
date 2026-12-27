@@ -56,6 +56,9 @@ export type WorldSummary = {
   world_instructions?: string | null;
 };
 
+/** A world whose files can't be read. */
+export type DamagedWorld = { title: string; folder: string; problem: string };
+
 export type WorldConfig = {
   title: string;
   slug: string;

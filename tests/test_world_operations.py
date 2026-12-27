@@ -19,7 +19,7 @@ async def test_world_reservation_blocks_all_competing_writers(stored_world):
             chapters.start_chapter_generation(cfg.slug, chapters.ChapterGenerateRequest()),
             chapters.reroll_chapter(cfg.slug, 1),
             chapters.choose_version(1, chapters.VersionRequest(version=1), (cfg.slug, base)),
-            chapters.delete_chapter(cfg.slug, 1),
+            chapters.delete_chapter(1, (cfg.slug, base)),
             worlds.update_world(worlds.WorldUpdateRequest(title="Changed"), (cfg.slug, base)),
             worlds.delete_world((cfg.slug, base)),
             images.generate_image(images.ImageGenerateRequest(chapter=1), (cfg.slug, base)),
@@ -101,7 +101,7 @@ async def test_deleting_a_chapter_removes_every_image_made_for_it(stored_world):
     for path in (kept, *removed):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"png")
-    await chapters.delete_chapter(cfg.slug, 2)
+    await chapters.delete_chapter(2, (cfg.slug, base))
     assert [path for path in scenes.rglob("*.png")] == [kept]
     assert [path.name for path in (scenes / "revisions").iterdir()] == ["a"]
 
