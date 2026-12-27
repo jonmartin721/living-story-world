@@ -1,6 +1,6 @@
-import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/client";
+import { GuideLink } from "../../components/GuideLink";
 import { AddressField, type SaveSettings } from "./fields";
 
 type WorkflowNode = {
@@ -81,15 +81,7 @@ export function ComfyUIFields({
               <li key={file}>{file}</li>
             ))}
           </ul>
-          <a
-            className="link"
-            href="https://github.com/jonmartin721/living-story-world#local-illustrations"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Where to get them
-            <ExternalLink />
-          </a>
+          <GuideLink section="local-illustrations">Where to get them</GuideLink>
         </div>
       )}
       <div className="field">

@@ -1,4 +1,3 @@
-import { ExternalLink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type {
@@ -10,6 +9,7 @@ import type {
   SpeechServer,
 } from "../../api/types";
 import { Confirmation } from "../../components/Dialog";
+import { GuideLink } from "../../components/GuideLink";
 import { Link } from "../../components/Link";
 import { Page } from "../../components/Page";
 import { DisplayOptions } from "../reader/DisplayMenu";
@@ -252,15 +252,7 @@ export function SettingsPage({
             onLook={lookForServers}
           />
           {!speech.length && !looking && (
-            <a
-              className="link"
-              href="https://github.com/jonmartin721/living-story-world#narration"
-              target="_blank"
-              rel="noreferrer"
-            >
-              How to get Kokoro
-              <ExternalLink />
-            </a>
+            <GuideLink section="narration">How to get Kokoro</GuideLink>
           )}
           <SpeechFields
             address={settings.speech_base_url}
