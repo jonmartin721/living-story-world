@@ -282,6 +282,7 @@ class TestWriteChapter:
         [
             (4096, ["Rain fell. " * 10] * 200, True),
             (4096, ["Rain fell. " * 1000], True),
+            (2048, ["Rain fell. " * 1000], True),
             (4096, ["Rain fell. " * 10], False),
             (8192, ["Rain fell. " * 10] * 450, False),
         ],
@@ -289,11 +290,12 @@ class TestWriteChapter:
     def test_warns_when_a_small_context_cuts_the_last_chapter(self, model, tmp_path, context, paragraphs, warned):
         (tmp_path / "chapters").mkdir()
         (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "\n\n".join(paragraphs))
-        state = WorldState(next_chapter=2, chapters=[Chapter(number=1, title="One", filename="1.md")])
+        long = Chapter(number=1, title="One", filename="1.md", summary="It rains. " * 1000)
         model.context_for.return_value = context
         model.replies = ["# Two\n\nBryn rows out."]
-        warning = write_chapter(tmp_path, world(), state).warning
-        assert ("4,096 tokens" in warning) == warned
+        warning = write_chapter(tmp_path, world(), WorldState(next_chapter=2, chapters=[long])).warning
+        assert (f"{context:,} tokens" in warning) == warned
+        assert generator._prompt_tokens(model.requests[0]["messages"]) < context
 
 
     def test_fields_that_leave_no_room_for_the_story_are_pointed_out(self, model, tmp_path):
@@ -351,6 +353,33 @@ class TestTakeNotes:
             assert len(asked) / 3.6 + 1200 <= 8192
             assert "- Bryn3. Looks: a tall woman" in asked and "Pier 7, Pier" in asked
         assert "Bryn3 opens." in asked and "[...]" in asked and "Bryn4 closes." in asked
+
+    @pytest.mark.parametrize(
+        "context, sentence, name",
+        [
+            (2048, "Bryn climbed up to the lantern and saw the water rise. " * 2, "Bryn"),
+            (2048, "Bryn climbed up to the lantern and saw the water rise. " * 60, "Bryn"),
+            (3072, "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002" * 14, "\u6d77\u6597\u6625\u4e00"),
+            (3072, "Bryn climbed up to the lantern and saw the water rise. " * 2, "\u6d77\u6597\u6625\u4e00"),
+        ],
+    )
+    @pytest.mark.parametrize("people", [0, 200])
+    def test_a_small_context_mostly_goes_to_the_chapter(self, model, context, sentence, name, people):
+        model.context_for.return_value = context
+        model.replies = [json.dumps(NOTES)]
+        everyone = {str(number): Character(id=str(number), name=f"{name}{number}", looks="tall") for number in range(people)}
+        paragraphs = [f"{number}. {sentence.strip()}" for number in range(1, 5)]
+        take_notes(world(enable_choices=True), WorldState(characters=everyone), "\n\n".join(paragraphs))
+        asked = model.requests[-1]["messages"]
+        assert generator._prompt_tokens(asked) + generator.NOTES_TOKENS <= context
+        text = asked[1]["content"].partition("## Chapter\n")[2].partition("\n\n## ")[0]
+        assert len(text) > 180 and text.endswith(paragraphs[-1][-40:])
+
+    def test_no_notes_are_made_up_when_the_chapter_does_not_fit(self, model):
+        model.context_for.return_value = 1900
+        with pytest.raises(LivingStoryworldError, match="context size of 1,900 tokens is too small"):
+            take_notes(world(enable_choices=True), WorldState(), "\u96e8\u304c\u964d\u3063\u305f\u3002" * 300)
+        assert not model.requests
 
     @pytest.mark.parametrize("reply", ["```json\n{}\n```", "Here you go: {} Enjoy!"])
     def test_accepts_json_with_something_around_it(self, model, reply):

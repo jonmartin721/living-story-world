@@ -50,6 +50,8 @@ PLAN_CHARACTERS = 2000
 NOTES_TOKENS = 1200
 # Room for the people and places in the notes, however long the chapter is.
 KNOWN_CHARACTERS = 1500
+# With less of a chapter to read, a model would make up its notes.
+SHORTEST_PART = 200
 # A model that repeats itself may never stop. Chapters can be three times as long as asked for.
 LONGEST_REPLY = 40_000
 LONGEST_CHAPTER = 8
@@ -219,7 +221,9 @@ def write_chapter(
         return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions, plan, revision)
 
     choice = state.chapters[-1].chosen if state.chapters else None
-    wanted = [focus, choice and choice.text, choice and choice.description, *(revision or ())]
+    wanted = [focus, choice and choice.text, choice and choice.description]
+    if revision:
+        wanted += [revision.chapter, revision.change]
     provider = _writing_provider(settings)
     ask_writer = partial(ask, temperature=WRITING_TEMPERATURE, cfg=cfg, settings=settings, provider=provider)
     context = provider.context_for(resolve_text_model(cfg, settings))
@@ -291,12 +295,27 @@ def _notes_request(
 
     A chapter that is too long for the model loses its middle, because the choices depend on its ending.
     """
+
+    def known(limit: int) -> tuple[str, str]:
+        places = known_places(state, markdown, limit // 4)
+        return known_people(state, markdown, limit - len(places)), places
+
     room = context - NOTES_TOKENS - _prompt_tokens(notes_messages(cfg, "-", "-", "-"))
-    chapter = without_middle(markdown, max(0, _characters(room, like=markdown) - KNOWN_CHARACTERS))
-    left = _characters(room - _reasoning_tokens(settings, context) - _tokens(chapter), like=markdown)
-    known = max(KNOWN_CHARACTERS, left)
-    places = known_places(state, markdown, known // 4)
-    return notes_messages(cfg, chapter, known_people(state, markdown, known - len(places)), places)
+    people, places = known(KNOWN_CHARACTERS)
+    # They can be in another alphabet than the chapter, which gets most of a small context.
+    least = min(KNOWN_CHARACTERS, _characters(room / 4, like=people + places))
+    people, places = known(least)
+    fits = _characters(room - _tokens(people + places), like=markdown)
+    if fits < min(len(markdown), SHORTEST_PART):
+        raise LivingStoryworldError(
+            f"The model's context size of {context:,} tokens is too small to read the chapter again",
+            help_text=f"Give it {USUAL_CONTEXT_TOKENS:,} or more",
+        )
+    chapter = without_middle(markdown, fits)
+    left = _characters(room - _reasoning_tokens(settings, context) - _tokens(chapter), like=people + places)
+    if left > least:
+        people, places = known(left)
+    return notes_messages(cfg, chapter, people, places)
 
 
 def take_notes(

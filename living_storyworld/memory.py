@@ -16,6 +16,8 @@ from .storage import slugify
 FULL_CHAPTERS = 3
 RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
+# In characters, for the previous chapter
+SHORTEST_RECAP = 400
 TITLES = set(
     "the a an mr mrs ms miss dr sir lady lord dame old young little big king queen prince princess captain "
     "professor father mother brother sister uncle aunt master madam saint".split()
@@ -226,7 +228,7 @@ def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) ->
     *before, previous = chapters[-FULL_CHAPTERS:]
     whole = prose(chapters_dir, previous)
     text = _ending(whole, budget)
-    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else _recap(previous)]
+    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else _shortened(_recap(previous), max(budget, SHORTEST_RECAP))]
     for chapter in reversed(before if text == whole else []):
         budget -= len(latest[0])
         text = prose(chapters_dir, chapter)
@@ -374,12 +376,12 @@ def _ending(text: str, limit: int) -> str:
 
 
 def without_middle(text: str, limit: int) -> str:
-    """The text, or as many of its first and last paragraphs as fit."""
+    """The text, or as many of its first and last paragraphs as fit. A last one that is too long is cut."""
     if len(text) <= limit:
         return text
-    paragraphs = re.split(r"\n+", text)
+    paragraphs, ending = re.split(r"\n+", text), limit - limit // 3
     start = _within(paragraphs, limit // 3)
-    end = _within(reversed(paragraphs[len(start) :]), limit - limit // 3)
+    end = _within(reversed(paragraphs[len(start) :]), ending) or [text[-ending:].partition(" ")[2] or text[-ending:]]
     return "\n\n".join([*start, "[...]", *reversed(end)])
 
 
