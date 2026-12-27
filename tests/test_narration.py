@@ -101,9 +101,9 @@ def speech_server():
                 self.send({"detail": {"message": "Voice not found"}}, 400)
             elif self.path == "/v1/audio/speech":
                 self.send(b"plain " + body["input"].encode())
-            elif server.kokoro and self.path == "/dev/phonemize" and server.sounds:
+            elif self.path == "/dev/phonemize" and server.sounds:
                 self.send({"phonemes": server.sounds[body["text"]]})
-            elif server.kokoro:
+            elif self.path == "/dev/captioned_speech" and server.kokoro:
                 words = [{"word": word, "start_time": second} for second, word in enumerate(body["input"].split())]
                 audio = base64.b64encode(b"timed " + body["input"].encode()).decode()
                 self.send({"audio": audio, "timestamps": words})
