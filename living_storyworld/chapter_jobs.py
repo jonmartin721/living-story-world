@@ -176,7 +176,7 @@ async def run_chapter_job(
         try:
             chapter = await in_thread(persist_generated_chapter, dirs["base"], state, draft, notes, number, filename)
         except OSError as exc:
-            raise _not_saved(number, exc) from exc
+            raise _NotSaved(number, exc, draft.markdown) from exc
         chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if replaced:
             # Also for people who first appeared in the chapter that is replaced
@@ -190,7 +190,8 @@ async def run_chapter_job(
         try:
             await in_thread(save_world, slug, cfg, state, dirs)
         except OSError as exc:
-            raise _not_saved(number, exc, dirs["base"] / "chapters" / chapter.filename) from exc
+            file = dirs["base"] / "chapters" / chapter.filename
+            raise _NotSaved(number, exc, draft.markdown, file) from exc
 
         if chapter.image_prompt and not request.no_images and settings.image_provider != "none":
             subject = "the picture"
@@ -245,16 +246,21 @@ async def run_chapter_job(
             {
                 "stage": "error",
                 "error": describe_error(exc, "Something went wrong while writing. The log has the details."),
+                "unsaved": exc.chapter if isinstance(exc, _NotSaved) else None,
                 "job_id": job_id,
             }
         )
 
 
-def _not_saved(number: int, reason: OSError, text: Optional[Path] = None) -> LivingStoryworldError:
-    return LivingStoryworldError(
-        f"Chapter {number} could not be saved: {reason.strerror or reason}",
-        help_text=f"Its text is in {text}" if text else None,
-    )
+class _NotSaved(LivingStoryworldError):
+    """The chapter comes along, so that the reader can still copy it."""
+
+    def __init__(self, number: int, reason: OSError, chapter: str, file: Optional[Path] = None) -> None:
+        super().__init__(
+            f"Chapter {number} could not be saved: {reason.strerror or reason}",
+            help_text=f"Its text is in {file}" if file else None,
+        )
+        self.chapter = chapter
 
 
 def _in_own_thread(function, *args, **kwargs) -> asyncio.Future:

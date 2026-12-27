@@ -23,7 +23,7 @@ import { SearchDialog } from "./features/search/SearchDialog";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { ExportDialog } from "./features/worlds/ExportDialog";
 import { WorldEditor } from "./features/worlds/WorldEditor";
-import { useWriter } from "./features/writing/useWriter";
+import { type Failure, useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
 import { go, goBack, topOfPage, useRoute } from "./hooks/useRoute";
 import { useToastQueue } from "./hooks/useToastQueue";
@@ -129,11 +129,11 @@ export function App() {
       if (failed === slug) await reload(number);
     },
   });
-  const { current, failure } = writer;
-  const outdated =
-    failure?.request?.kind === "next" &&
-    world?.config.slug === failure.slug &&
-    world.state.next_chapter !== failure.request.number;
+  const { current } = writer;
+  const isOutdated = ({ slug, request }: Failure) =>
+    request?.kind === "next" &&
+    world?.config.slug === slug &&
+    world.state.next_chapter !== request.number;
 
   // A chapter may be on its way from before this page was opened.
   useEffect(() => {
@@ -499,7 +499,7 @@ export function App() {
           writer={writer}
           titleOf={titleOf}
           shown={route.page === "read" ? { slug: slug!, number } : undefined}
-          outdated={outdated}
+          isOutdated={isOutdated}
           drawing={task?.label ? task : tasks.find(({ label }) => label)}
           onError={(message) => pushToast(message, { tone: "error" })}
         />
@@ -539,6 +539,7 @@ export function App() {
           onConfirm={async () => {
             try {
               await api.deleteWorld(deleting.slug);
+              writer.forget(deleting.slug);
               await loadWorlds();
             } catch (error) {
               fail(error);

@@ -302,6 +302,7 @@ describe("writing", () => {
     text: "",
     chapter: null,
     error: null,
+    unsaved: null,
   });
   const start = async () => {
     details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
@@ -404,12 +405,64 @@ describe("writing", () => {
     );
   });
 
+  it("stops at a failure, so that nothing that waits is lost", async () => {
+    details.Forest.chapters = [chapter(1), chapter(2, { choices })];
+    await start();
+    act(() => go({ page: "read", slug: "Forest", chapter: 2 }));
+    await screen.findByText("Text 2 of Forest.");
+    click("button", "Stay");
+    const error = "Chapter 3 could not be saved: No space left on device.";
+    const unsaved = "# The Lantern\n\nBryn climbed.";
+    await act(async () => FakeStream.latest.emit("error", { error, unsaved }));
+    expect(screen.getByRole("alert")).toHaveTextContent(`Harbor: ${error}`);
+    expect(screen.getByText("Next chapter is waiting")).toBeInTheDocument();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    click("button", "Copy the chapter");
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith(unsaved);
+    expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);
+    click("button", "Dismiss");
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+        "Forest",
+        expect.objectContaining({ choice_id: "stay" }),
+      ),
+    );
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("does not write for a world that was deleted", async () => {
+    details.Forest.chapters = [chapter(1), chapter(2, { choices })];
+    vi.mocked(api.deleteWorld).mockResolvedValue({ message: "" });
+    await start();
+    act(() => go({ page: "read", slug: "Forest", chapter: 2 }));
+    await screen.findByText("Text 2 of Forest.");
+    click("button", "Stay");
+    act(() => go({ page: "library" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More for Forest" }),
+    );
+    click("button", "Delete world");
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Delete world",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Next chapter is waiting")).toBeNull(),
+    );
+    store("Harbor", chapter(3));
+    await finish(chapter(3));
+    expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);
+  });
+
   it("can take a waiting choice back", async () => {
     await start();
     store("Harbor", chapter(3, { choices }));
     progress("image", "Drawing the scene");
     fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
-    click("button", "Don't write it");
+    click("button", "Don't write it: Harbor");
     await finish(chapter(3, { choices }));
     expect(screen.getByRole("button", { name: "Stay" })).toBeEnabled();
     expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);

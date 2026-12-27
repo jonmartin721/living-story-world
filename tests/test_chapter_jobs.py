@@ -267,20 +267,24 @@ async def test_a_chapter_is_saved_when_its_notes_are_not_complete(stored_world, 
 
 
 @pytest.mark.asyncio
-async def test_a_chapter_that_could_not_be_saved_says_where_its_text_is(stored_world):
+@pytest.mark.parametrize("function", ["persist_generated_chapter", "save_world"])
+async def test_a_chapter_that_could_not_be_saved_is_not_lost(stored_world, function):
     cfg, _, base = stored_world
     queue = asyncio.Queue()
     draft = GeneratedChapterDraft(markdown="# New\n\nNew story", title="New")
     with (
         patch("living_storyworld.chapter_jobs.write_chapter", return_value=draft),
         patch("living_storyworld.chapter_jobs.take_notes", return_value=ChapterNotes(summary="Summary")),
-        patch("living_storyworld.chapter_jobs.save_world", side_effect=OSError(28, "No space left on device")),
+        patch(f"living_storyworld.chapter_jobs.{function}", side_effect=OSError(28, "No space left on device")),
     ):
         await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), queue, "job", None)
-    (text,) = (base / "chapters").iterdir()
-    assert text.read_text(encoding="utf-8") == "# New\n\nNew story"
-    reason = f"Chapter 1 could not be saved: No space left on device. Its text is in {text}."
-    assert _drain_queue(queue)[-1]["error"] == reason
+    last = _drain_queue(queue)[-1]
+    assert last["unsaved"] == "# New\n\nNew story"
+    reason = "Chapter 1 could not be saved: No space left on device."
+    for file in (base / "chapters").iterdir():
+        assert file.read_text(encoding="utf-8") == last["unsaved"]
+        reason += f" Its text is in {file}."
+    assert last["error"] == reason
 
 
 @pytest.mark.asyncio

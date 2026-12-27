@@ -41,6 +41,7 @@ class ChapterProgress:
             "text": self.text if self.finished_at is None else "",
             "chapter": self.latest.get("chapter"),
             "error": self.latest.get("error"),
+            "unsaved": self.latest.get("unsaved"),
         }
 
     async def updates(self):

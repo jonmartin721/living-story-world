@@ -264,4 +264,6 @@ export type ChapterJobStatus = {
   text: string;
   chapter: FinishedChapter | null;
   error: string | null;
+  /** The text of a chapter that could not be saved. */
+  unsaved: string | null;
 };

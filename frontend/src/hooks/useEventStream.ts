@@ -18,7 +18,8 @@ const idle: StreamState = {
 
 type StreamOptions = {
   onComplete?: (chapter: FinishedChapter) => void | Promise<void>;
-  onError?: (message: string) => void;
+  /** unsaved is the text of a chapter that could not be saved. */
+  onError?: (message: string, unsaved?: string) => void;
   onStopped?: () => void;
 };
 
@@ -52,12 +53,12 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
     const controller = new AbortController();
     setState({ ...idle, status: "streaming" });
 
-    const closeWithError = (message: string) => {
+    const closeWithError = (message: string, unsaved?: string | null) => {
       if (settled) {
         return;
       }
       settled = true;
-      onErrorRef.current?.(message);
+      onErrorRef.current?.(message, unsaved ?? undefined);
       setState((previous) => ({ ...previous, status: "error", error: message }));
       source.close();
     };
@@ -110,7 +111,7 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
         const job = await response.json() as ChapterJobStatus;
         if (settled) return;
         if (job.status === "complete" && job.chapter) { complete(job.chapter); return; }
-        if (job.status === "error") { closeWithError(job.error ?? "Chapter generation failed."); return; }
+        if (job.status === "error") { closeWithError(job.error ?? "Chapter generation failed.", job.unsaved); return; }
         if (job.status === "stopped") { stopped(); return; }
         setState({ status: "reconnecting", progress: job.progress, draft: job.text, error: null });
       } catch {
@@ -141,8 +142,8 @@ export function useEventStream(path: string | null, options: StreamOptions = {})
       }
 
       try {
-        const payload = JSON.parse(data) as { error?: string };
-        closeWithError(payload.error ?? "Connection lost while streaming progress.");
+        const payload = JSON.parse(data) as { error?: string; unsaved?: string | null };
+        closeWithError(payload.error ?? "Connection lost while streaming progress.", payload.unsaved);
       } catch {
         closeWithError("Connection lost while streaming progress.");
       }

@@ -3,14 +3,14 @@ import { useEffect, useState } from "react";
 import { IconButton } from "../../components/IconButton";
 import { Link } from "../../components/Link";
 import { go } from "../../hooks/useRoute";
-import type { Writer } from "./useWriter";
+import type { Failure, Writer } from "./useWriter";
 
 /** What is being written, on every page. */
 export function WritingBar({
   writer,
   titleOf,
   shown,
-  outdated,
+  isOutdated,
   drawing,
   onError,
 }: {
@@ -19,13 +19,14 @@ export function WritingBar({
   /** The chapter on the page. */
   shown?: { slug: string; number?: number };
   /** What failed is written by now, so there is nothing to try again. */
-  outdated: boolean;
+  isOutdated: (failure: Failure) => boolean;
   /** A picture that is drawn on its own, without a chapter. */
   drawing?: { slug: string; label: string };
   onError: (message: string) => void;
 }) {
-  const { current, stage, failure, queued, stopping } = writer;
+  const { current, stage, failures, queued, stopping } = writer;
   const [asking, setAsking] = useState(false);
+  const [copied, setCopied] = useState<Failure | null>(null);
   const picture = stage === "image";
   const unfinished = stage === "text";
   const words = !!writer.draft && !picture;
@@ -36,30 +37,44 @@ export function WritingBar({
     writer.stop(keep).catch((error: Error) => onError(error.message));
   };
 
-  const failed = failure && (
-    <div className="failure" role="alert">
+  const copy = (failure: Failure) =>
+    navigator.clipboard.writeText(failure.unsaved!).then(
+      () => setCopied(failure),
+      () => onError("The chapter could not be copied."),
+    );
+  const failed = failures.map((failure, index) => (
+    <div key={index} className="failure" role="alert">
       <CircleAlert />
       <p>
         {failure.slug !== shown?.slug && <b>{titleOf(failure.slug)}: </b>}
         {failure.message}
       </p>
-      {!outdated && failure.request && (
+      {failure.unsaved && (
+        <button type="button" className="button" onClick={() => copy(failure)}>
+          {copied === failure ? "Copied" : "Copy the chapter"}
+        </button>
+      )}
+      {!isOutdated(failure) && failure.request && (
         <button
           type="button"
-          className="button"
+          className={failure.unsaved ? "button button--quiet" : "button"}
           onClick={() => writer.start(failure.request!)}
         >
           Try again
         </button>
       )}
-      {!outdated && (
+      {!isOutdated(failure) && (
         <Link className="button button--quiet" to={{ page: "settings" }}>
           Settings
         </Link>
       )}
-      <IconButton icon={X} label="Dismiss" onClick={writer.dismiss} />
+      <IconButton
+        icon={X}
+        label="Dismiss"
+        onClick={() => writer.dismiss(failure)}
+      />
     </div>
-  );
+  ));
   // The page itself shows which world it is.
   const line = (slug: string, status: string) => (
     <p>
@@ -77,6 +92,7 @@ export function WritingBar({
       <button
         type="button"
         className="button button--quiet"
+        aria-label={`Don't write it: ${titleOf(request.slug)}`}
         onClick={() => writer.cancel(request)}
       >
         Don't write it
