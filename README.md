@@ -226,15 +226,16 @@ After a restart, start it again with `docker start kokoro`. The app looks for it
 
 ```mermaid
 flowchart TB
-    choice([Your choice]) --> write[Write the chapter]
-    memory[(Story so far)] --> write
+    choice([Your choice]) --> plan[Plan the chapter]
+    memory[(Story so far)] --> plan
+    plan --> write[Write the chapter]
     write --> notes[Take notes]
     notes --> memory
     notes --> portraits[Draw new characters]
     portraits --> picture[Draw the scene]
 ```
 
-The model writes plain prose first, so you can read along. A second request reads the finished chapter and notes down what happened, who was there and what they look like. The chapter is saved before anything is drawn, so a failed picture never costs you the text. [Read more](docs/how-it-works.md)
+A chapter usually takes three requests to the model. The first one makes a short plan. The second one writes plain prose, so you can read along. The third one reads the finished chapter and notes down what happened, who was there and what they look like. The chapter is saved before anything is drawn, so a failed picture never costs you the text. [Read more](docs/how-it-works.md)
 
 **Built with** Python, FastAPI, React and TypeScript.
 
@@ -250,4 +251,4 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) co
 
 ## License
 
-[MIT](LICENSE). The interface includes open-source packages and fonts, and their licenses are in [licenses.md](living_storyworld/web/licenses.md).
+[MIT](LICENSE). The interface includes open-source packages and fonts, and their licenses are in [licenses.md](living_storyworld/web/licenses.md). The downloads also list the ones of their Python packages, at the bottom of Settings.

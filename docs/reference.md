@@ -70,7 +70,7 @@ Each one tells the model what kind of things happen in the story.
 
 ## Command line
 
-The command line comes with the source, not with the downloads. It uses the same worlds and settings as the app, so you can write in one and read in the other. Run it from the `living-story-world` folder:
+The command line comes with the source, not with the downloads. It uses the same worlds and settings as the app, so you can write in one and read in the other. The services you choose have to be running, with a model loaded or the ComfyUI files in place. Run it from the `living-story-world` folder:
 
 ```bash
 # What writes and what draws. Without options, this only shows it.
@@ -89,8 +89,9 @@ python -m living_storyworld image scene --chapter 1
 # A book, as .epub or .html
 python -m living_storyworld export --output blue-door.epub
 
-# Go back to another world
-python -m living_storyworld use the-lantern-orchard
+# Your current world, and going on with another one
+python -m living_storyworld info
+python -m living_storyworld use the-blue-door
 ```
 
 `--choice` takes the number of a choice, `random`, or your own words in quotes. A script can always add `--choice random`: it does nothing when there is nothing to choose. For a world without choices, add `--no-choices` to `init`.

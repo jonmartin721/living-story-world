@@ -53,7 +53,7 @@ Each chapter is saved with the people and places as they were before it and afte
 
 ## Writing a chapter
 
-Every chapter takes three requests:
+A chapter usually takes three requests. A rewrite with a change you asked for has no plan, and the notes are asked for a second time if they can't be used:
 
 1. **A plan.** Five lines the reader doesn't see: what the main character wants, who is in the way, what happens, what the reader learns and what changes. Without it, models tend to hint at events instead of letting them happen
 2. **The chapter.** Prose only, so the model can concentrate on the story and the reader can follow along. The instructions include a short sample passage, because models follow an example better than a list of rules
