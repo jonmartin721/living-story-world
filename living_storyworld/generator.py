@@ -21,7 +21,7 @@ from .models import (
     WorldConfig,
     WorldState,
 )
-from .prompts import Revision, chapter_messages, notes_messages, notes_schema, plan_messages, target_words
+from .prompts import Revision, chapter_messages, expected_words, notes_messages, notes_schema, plan_messages
 from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
 from .providers.local import USUAL_CONTEXT_TOKENS
@@ -195,7 +195,7 @@ def write_chapter(
     provider = _writing_provider(settings)
     ask_writer = partial(ask, temperature=WRITING_TEMPERATURE, cfg=cfg, settings=settings, provider=provider)
     context = provider.context_for(resolve_text_model(cfg, settings))
-    words = len(revision.chapter.split()) if revision else target_words(chapter_length)
+    words = expected_words(chapter_length, revision)
     budget = max(0, _story_budget(settings, context, words, prompt("")) - PLAN_CHARACTERS)
     chapters_dir = base_dir / "chapters"
     story = story_so_far(state, chapters_dir, "\n".join(filter(None, wanted)), budget)

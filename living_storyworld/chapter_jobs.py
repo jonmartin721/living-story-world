@@ -25,7 +25,7 @@ from .image import delete_unused_portraits, illustrate
 from .memory import keep_appearances
 from .models import ChapterNotes, WorldState
 from .narration import delete_unused_narration
-from .prompts import Revision, target_words
+from .prompts import Revision, expected_words
 from .settings import load_user_settings
 from .storage import read_text
 from .versions import add_version
@@ -124,7 +124,7 @@ async def run_chapter_job(
         number = chapter_num or state.next_chapter
         await queue.put({"stage": "init", "percent": 2, "message": "Starting...", "number": number})
         live = _LiveText(stop)
-        words = len(revision.chapter.split()) if revision else target_words(request.chapter_length)
+        words = expected_words(request.chapter_length, revision)
         try:
             writing = model_call(
                 write_chapter,
