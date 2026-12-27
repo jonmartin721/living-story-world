@@ -1,6 +1,7 @@
 import asyncio
+import json
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -19,6 +20,9 @@ from living_storyworld.models import (
     WorldState,
 )
 from living_storyworld.narration import narration_dir
+from living_storyworld.providers.image import ImageGenerationResult
+from living_storyworld.providers.text import TextGenerationResult
+from living_storyworld.settings import UserSettings
 from living_storyworld.world import load_world, save_world
 
 
@@ -153,7 +157,6 @@ async def test_story_waits_for_a_choice_instead_of_picking_one(stored_world):
 )
 async def test_failed_illustration_keeps_the_chapter_and_says_why(stored_world, failure, reason):
     from living_storyworld.exceptions import handle_api_error
-    from living_storyworld.settings import UserSettings
 
     cfg, _, base = stored_world
     error = handle_api_error(failure, "ComfyUI") if isinstance(failure, RuntimeError) else failure
@@ -187,6 +190,42 @@ async def test_writing_errors_reach_the_reader(stored_world):
         with patch("living_storyworld.chapter_jobs.write_chapter", side_effect=error):
             await run_chapter_job(cfg.slug, ChapterGenerateRequest(no_images=True), queue, "job", None)
         assert _drain_queue(queue)[-1]["error"].startswith(expected)
+
+
+@pytest.mark.asyncio
+async def test_a_chapter_stays_with_the_services_it_began_with(stored_world, monkeypatch):
+    """A story written on this computer must not go anywhere else because Settings changed halfway."""
+    saved = UserSettings(text_provider="local", default_text_model="mine", image_provider="comfyui")
+    asked = []
+
+    def service(kind):
+        def create(name, api_key=None, settings=None):
+            def generate(messages=None, *, model, schema=None, output_path=None, **options):
+                nonlocal saved
+                asked.append((kind, name, settings.text_provider, model))
+                saved = UserSettings(text_provider="openai", default_text_model="gpt-5", image_provider="openai")
+                if output_path:
+                    output_path.write_bytes(b"image")
+                    return ImageGenerationResult(output_path, name, model, None)
+                notes = json.dumps({"summary": "It rains.", "image_prompt": "Rain."})
+                return TextGenerationResult(notes if schema else "# The Gate\n\nIt rains.", name, model, None)
+
+            provider = MagicMock(takes_references=False)
+            provider.generate.side_effect = generate
+            provider.context_for.return_value = 8192
+            return provider
+
+        return create
+
+    for module in ("chapter_jobs", "generator"):
+        monkeypatch.setattr(f"living_storyworld.{module}.load_user_settings", lambda: saved)
+    monkeypatch.setattr("living_storyworld.generator.get_text_provider", service("text"))
+    monkeypatch.setattr("living_storyworld.image.get_image_provider", service("picture"))
+    queue = asyncio.Queue()
+    await run_chapter_job(stored_world[0].slug, ChapterGenerateRequest(), queue, "job", None)
+    assert "warning" not in _drain_queue(queue)[-1]["chapter"]
+    text, picture = ("text", "local", "local", "mine"), ("picture", "comfyui", "local", "workflow")
+    assert asked == [text, text, text, picture]
 
 
 @pytest.mark.asyncio
@@ -312,7 +351,6 @@ async def test_stop_discards_the_chapter_until_it_is_saved(stored_world, stage):
     import time
 
     from living_storyworld.exceptions import GenerationStopped
-    from living_storyworld.settings import UserSettings
 
     cfg, _, base = stored_world
     job = ChapterProgress(cfg.slug, "job")
@@ -359,7 +397,7 @@ async def test_progress_follows_the_words_written(stored_world):
     cfg, _, _ = stored_world
     queue = asyncio.Queue()
 
-    def write(base_dir, cfg, state, *, chapter_length, revision, on_text):
+    def write(base_dir, cfg, state, *, on_text, **options):
         time.sleep(0.25)
         for text in ("", "word " * 250, "word " * 600):
             on_text(text)
@@ -487,12 +525,8 @@ def test_create_and_reroll_emit_same_chapter_shape(tmp_path):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failing_save", [False, True])
 async def test_image_revision_is_published_only_with_saved_chapter(stored_world, failing_save):
-    from unittest.mock import MagicMock
-
     from living_storyworld.generator import find_chapter_scene_path
     from living_storyworld.image import illustrate
-    from living_storyworld.providers.image import ImageGenerationResult
-    from living_storyworld.settings import UserSettings
 
     cfg, state, base = stored_world
     old = Chapter(number=1, title="Old", filename="chapter-0001.md")
@@ -520,7 +554,6 @@ async def test_image_revision_is_published_only_with_saved_chapter(stored_world,
             "living_storyworld.chapter_jobs.save_world",
             side_effect=OSError("disk error") if failing_save else save_world,
         ),
-        patch("living_storyworld.image.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.chapter_jobs.load_user_settings", return_value=UserSettings(image_provider="horde")),
         patch("living_storyworld.image.get_image_provider", return_value=provider),
         patch("living_storyworld.chapter_jobs.illustrate", wraps=illustrate),

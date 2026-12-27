@@ -85,7 +85,7 @@ def model(monkeypatch):
     provider.generate.side_effect = generate
     settings = UserSettings(text_provider="local", local_api_key="key")
     monkeypatch.setattr(generator, "load_user_settings", lambda: settings)
-    monkeypatch.setattr(generator, "get_text_provider", lambda name, api_key=None: provider)
+    monkeypatch.setattr(generator, "get_text_provider", lambda name, **options: provider)
     provider.settings = settings
     return provider
 

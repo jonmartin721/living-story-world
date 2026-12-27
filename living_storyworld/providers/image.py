@@ -5,11 +5,15 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from .catalog import default_model
 from .text import _init_api_key
+
+if TYPE_CHECKING:
+    from ..settings import UserSettings  # Reads the catalog in this package
 
 
 def _validate_image_data(image_data: bytes) -> bool:
@@ -146,13 +150,18 @@ class OpenAIImageProvider(ImageProvider):
         return True
 
 
-def get_image_provider(provider_name: str, api_key: Optional[str] = None) -> ImageProvider:
-    """Create a provider by its catalog key. Without an api_key it reads the environment."""
+def get_image_provider(
+    provider_name: str, api_key: Optional[str] = None, settings: Optional[UserSettings] = None
+) -> ImageProvider:
+    """Create a provider by its catalog key. Without an api_key it reads the environment.
+
+    ComfyUI is described in settings, the saved ones if there are none.
+    """
     from .horde import HordeImageProvider
     from .local_image import ComfyUIProvider
 
     providers: dict[str, Callable[..., ImageProvider]] = {
-        "comfyui": ComfyUIProvider,
+        "comfyui": partial(ComfyUIProvider, settings=settings),
         "horde": HordeImageProvider,
         "openai": OpenAIImageProvider,
     }

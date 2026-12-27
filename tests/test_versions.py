@@ -202,7 +202,7 @@ class TestStoppingEarly:
                 on_text(text)
             return GeneratedChapterDraft(markdown=f"# Done\n\n{text}", title="Done")
 
-        def read(cfg, state, markdown, *, on_text):
+        def read(cfg, state, markdown, *, settings, on_text):
             reads.append(markdown)
             if during_notes and len(reads) == 1:
                 end()

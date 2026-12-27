@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from functools import partial
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 from uuid import uuid4
@@ -25,7 +26,7 @@ from .providers import get_text_provider
 from .providers.catalog import IMAGE_PROVIDERS, OLD_TEXT_DEFAULTS, TEXT_PROVIDERS, default_model
 from .providers.local import USUAL_CONTEXT_TOKENS
 from .providers.text import Messages, TextGenerationResult, TextProvider
-from .settings import get_api_key_for_provider, load_user_settings
+from .settings import UserSettings, get_api_key_for_provider, load_user_settings
 from .storage import write_text
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ def resolve_image_model(cfg: WorldConfig, settings) -> str:
 def _writing_provider(settings) -> TextProvider:
     name = settings.text_provider
     try:
-        return get_text_provider(name, api_key=get_api_key_for_provider(name, settings))
+        return get_text_provider(name, api_key=get_api_key_for_provider(name, settings), settings=settings)
     except Exception as exc:
         raise handle_api_error(exc, TEXT_PROVIDERS[name]["name"]) from exc
 
@@ -94,12 +95,17 @@ def ask(
     temperature: float,
     cfg: Optional[WorldConfig] = None,
     *,
+    settings: Optional[UserSettings] = None,
     provider: Optional[TextProvider] = None,
     schema: Optional[dict] = None,
     on_text: Optional[OnText] = None,
 ) -> TextGenerationResult:
-    """Send messages to the writing provider chosen in Settings."""
-    settings = load_user_settings()
+    """Send messages to the writing provider chosen in Settings.
+
+    A job that asks more than once passes the settings it began with. A story that is being written on this
+    computer must not go to a hosted service because Settings changed in the meantime.
+    """
+    settings = settings or load_user_settings()
     provider = provider or _writing_provider(settings)
     try:
         result = provider.generate(
@@ -124,13 +130,15 @@ def ask_for_json(
     read: Callable[[dict], T],
     cfg: Optional[WorldConfig] = None,
     *,
+    settings: Optional[UserSettings] = None,
     on_text: Optional[OnText] = None,
 ) -> T:
     """Return read(reply), asking a second time if the reply is not JSON or read() rejects it."""
     for attempt in (1, 2):
         if on_text:
             on_text("")  # Nothing is asked once the reader has stopped it.
-        result = ask(messages, temperature, cfg, schema=schema, on_text=_up_to(LONGEST_REPLY, on_text))
+        follow = _up_to(LONGEST_REPLY, on_text)
+        result = ask(messages, temperature, cfg, settings=settings, schema=schema, on_text=follow)
         reply = result.content
         try:
             # Models that cannot enforce a schema tend to wrap the object in a code fence or a remark.
@@ -173,10 +181,11 @@ def write_chapter(
     chapter_length: str = "medium",
     focus: Optional[str] = None,
     revision: Optional[Revision] = None,
+    settings: Optional[UserSettings] = None,
     on_text: Optional[OnText] = None,
 ) -> GeneratedChapterDraft:
     """Write the next chapter's prose, or a revision of the chapter that is already there."""
-    settings = load_user_settings()
+    settings = settings or load_user_settings()
 
     def prompt(story: str, plan: str = "") -> Messages:
         return chapter_messages(cfg, state, story, chapter_length, focus, settings.global_instructions, plan, revision)
@@ -184,6 +193,7 @@ def write_chapter(
     choice = state.chapters[-1].chosen if state.chapters else None
     wanted = [focus, choice and choice.text, choice and choice.description, *(revision or ())]
     provider = _writing_provider(settings)
+    ask_writer = partial(ask, temperature=WRITING_TEMPERATURE, cfg=cfg, settings=settings, provider=provider)
     context = provider.context_for(resolve_text_model(cfg, settings))
     words = len(revision.chapter.split()) if revision else target_words(chapter_length)
     budget = max(0, _story_budget(settings, context, words, prompt("")) - PLAN_CHARACTERS)
@@ -194,7 +204,7 @@ def write_chapter(
         # The plan is not shown, but writing it can be stopped.
         unseen = _up_to(LONGEST_REPLY, on_text and (lambda _: on_text("")))
         planning = plan_messages(cfg, state, story, focus, settings.global_instructions)
-        plan = ask(planning, WRITING_TEMPERATURE, cfg, provider=provider, on_text=unseen).content[:PLAN_CHARACTERS]
+        plan = ask_writer(planning, on_text=unseen).content[:PLAN_CHARACTERS]
         unseen("")  # The chapter is not asked for once the reader has stopped it.
 
     written = ""
@@ -208,7 +218,7 @@ def write_chapter(
     model, problem = resolve_text_model(cfg, settings), None
     try:
         longest = words * 6 * LONGEST_CHAPTER
-        result = ask(prompt(story, plan), WRITING_TEMPERATURE, cfg, provider=provider, on_text=_up_to(longest, follow))
+        result = ask_writer(prompt(story, plan), on_text=_up_to(longest, follow))
         written, model, problem = result.content, result.model, result.cut_off
     except LivingStoryworldError as exc:
         problem = exc
@@ -229,7 +239,12 @@ def write_chapter(
 
 
 def take_notes(
-    cfg: WorldConfig, state: WorldState, markdown: str, *, on_text: Optional[OnText] = None
+    cfg: WorldConfig,
+    state: WorldState,
+    markdown: str,
+    *,
+    settings: Optional[UserSettings] = None,
+    on_text: Optional[OnText] = None,
 ) -> ChapterNotes:
     """Read a finished chapter for what later chapters, the reader's choices and the illustration need.
 
@@ -263,6 +278,7 @@ def take_notes(
             0.3,
             read,
             cfg,
+            settings=settings,
             on_text=on_text,
         )
     except LivingStoryworldError:
@@ -312,9 +328,9 @@ def _read_chapter(text: str, number: int, model: str, *, cut_off: bool) -> Optio
     return GeneratedChapterDraft(f"# {title}\n\n{text}" if heading else text, title, model or None) if text else None
 
 
-def cut_short(cfg: WorldConfig, state: WorldState, text: str) -> Optional[GeneratedChapterDraft]:
+def cut_short(cfg: WorldConfig, state: WorldState, text: str, settings: UserSettings) -> Optional[GeneratedChapterDraft]:
     """A chapter from what the model wrote before it was stopped, or None if it had not begun."""
-    return _read_chapter(text, state.next_chapter, resolve_text_model(cfg, load_user_settings()), cut_off=True)
+    return _read_chapter(text, state.next_chapter, resolve_text_model(cfg, settings), cut_off=True)
 
 
 def persist_generated_chapter(
@@ -360,12 +376,14 @@ def generate_chapter(
     state: WorldState,
     chapter_length: str = "medium",
     focus: Optional[str] = None,
+    settings: Optional[UserSettings] = None,
 ) -> Chapter:
-    draft = write_chapter(base_dir, cfg, state, chapter_length=chapter_length, focus=focus)
+    settings = settings or load_user_settings()
+    draft = write_chapter(base_dir, cfg, state, chapter_length=chapter_length, focus=focus, settings=settings)
     if draft.warning:
         logger.warning(draft.warning)
     try:
-        notes = take_notes(cfg, state, draft.markdown)
+        notes = take_notes(cfg, state, draft.markdown, settings=settings)
     except LivingStoryworldError as exc:
         logger.warning("The chapter has no summary, character updates or choices: %s", exc.user_message)
         notes = ChapterNotes()

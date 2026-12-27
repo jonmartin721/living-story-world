@@ -6,13 +6,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cached_property
 from ipaddress import ip_address, ip_network
-from typing import Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 from urllib.parse import urlparse
 
 import requests
 
 from ..exceptions import GenerationStopped, LivingStoryworldError, error_details
 from .text import OpenAICompatibleProvider, without_reasoning
+
+if TYPE_CHECKING:
+    from ..settings import UserSettings  # Reads the catalog in this package
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +94,14 @@ def _tokens(*values: Any) -> Optional[int]:
     return next((value for value in values if isinstance(value, int) and value > 0), None)
 
 
-def _writes(model_id: Any) -> bool:
+def _in_the_cloud(model_id: str) -> bool:
+    """Whether Ollama passes a model's requests on to its own servers. Also when it is added as another server."""
+    return model_id.endswith(("-cloud", ":cloud"))
+
+
+def _writes_here(model_id: Any) -> bool:
     """Servers list the models they use for search next to the ones that write."""
-    return isinstance(model_id, str) and "embed" not in model_id.lower()
+    return isinstance(model_id, str) and "embed" not in model_id.lower() and not _in_the_cloud(model_id)
 
 
 class LocalProvider(OpenAICompatibleProvider):
@@ -108,10 +116,10 @@ class LocalProvider(OpenAICompatibleProvider):
     check_timeout: Union[float, tuple[float, float]] = 8
     _contexts: dict[str, int]
 
-    def __init__(self, api_key=None, *, base_url=None):
+    def __init__(self, api_key=None, *, base_url=None, settings: Optional["UserSettings"] = None):
         from ..settings import get_api_key_for_provider, load_user_settings
 
-        settings = load_user_settings()
+        settings = settings or load_user_settings()
         if base_url is None:
             base_url = getattr(settings, f"{self.provider_id}_base_url")
         self.base_url = validate_local_url(base_url)
@@ -121,6 +129,10 @@ class LocalProvider(OpenAICompatibleProvider):
         self._contexts = {}
 
     def request_options(self, model, temperature):
+        if _in_the_cloud(model):
+            raise LivingStoryworldError(
+                f"{model} runs on Ollama's servers, not on yours", help_text="Choose another model in Settings"
+            )
         options = {"temperature": temperature}
         if self.reasoning_effort != "default":
             options["reasoning_effort"] = self.reasoning_effort
@@ -145,7 +157,7 @@ class LocalProvider(OpenAICompatibleProvider):
         listed = self._read(path).get("data")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"There is no model server at {self.base_url}")
-        entries = [entry for entry in _dicts(listed) if _writes(entry.get("id"))]
+        entries = [entry for entry in _dicts(listed) if _writes_here(entry.get("id"))]
         models = []
         for entry in entries:
             meta, status = _dict(entry.get("meta")), _dict(entry.get("status"))
@@ -283,8 +295,9 @@ class OllamaProvider(LocalProvider):
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
-        names = [entry.get("name") for entry in _dicts(listed)]
-        return [LocalModel(name) for name in names if _writes(name) and not name.endswith(("-cloud", ":cloud"))]
+        # A copy of a cloud model can have any name.
+        names = [entry.get("name") for entry in _dicts(listed) if not entry.get("remote_host")]
+        return [LocalModel(name) for name in names if _writes_here(name)]
 
     def context_limit(self, model):
         """The size the model was made for. Ollama runs it with whatever size it is asked for."""
@@ -301,19 +314,17 @@ class OllamaProvider(LocalProvider):
 
     def generate(self, messages, temperature=1.0, model=None, *, schema=None, on_text=None):
         model_name = model or self.get_default_model()
-        if model_name.endswith(("-cloud", ":cloud")):
-            raise ValueError(
-                "Choose an installed local model for Ollama. Cloud models are not part of the free local connection."
-            )
+        options = self.request_options(model_name, temperature)
+        reasoning = options.pop("reasoning_effort", None)
         request = {
             "model": model_name,
             "messages": messages,
-            "options": {"temperature": temperature, "num_ctx": self.context_for(model_name)},
+            "options": {**options, "num_ctx": self.context_for(model_name)},
         }
         if schema:
             request["format"] = schema
-        if self.reasoning_effort != "default":
-            request["think"] = False if self.reasoning_effort == "none" else self.reasoning_effort
+        if reasoning:
+            request["think"] = False if reasoning == "none" else reasoning
         reply, finish_reason = "", None
         try:
             with requests.post(

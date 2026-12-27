@@ -133,11 +133,12 @@ async def run_chapter_job(
                 state,
                 chapter_length=request.chapter_length,
                 revision=revision,
+                settings=settings,
                 on_text=live.update,
             )
             draft = await _report(queue, writing, partial(_writing_progress, live, words), stop, live)
         except GenerationStopped:
-            unfinished = cut_short(cfg, state, live.text) if stop.keep else None
+            unfinished = cut_short(cfg, state, live.text, settings) if stop.keep else None
             if unfinished is None:
                 raise
             draft = unfinished
@@ -149,7 +150,7 @@ async def run_chapter_job(
             live = _LiveText(stop)
             describe = _timer("post-processing", 82, "Updating summary and characters...")
             try:
-                reading = model_call(take_notes, cfg, state, draft.markdown, on_text=live.update)
+                reading = model_call(take_notes, cfg, state, draft.markdown, settings=settings, on_text=live.update)
                 notes = await _report(queue, reading, describe, stop, live)
             except GenerationStopped:
                 if not stop.keep:
@@ -210,6 +211,7 @@ async def run_chapter_job(
                         cfg.style_pack,
                         chapter.image_prompt,
                         state,
+                        settings,
                         chapter.number,
                         stop=stop,
                         on_portrait=on_portrait,

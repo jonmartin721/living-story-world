@@ -87,6 +87,7 @@ def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) 
         dataclasses.replace(cfg, preset=args.preset or cfg.preset),
         state,
         focus=args.focus,
+        settings=settings,
     )
 
     save_world(slug, cfg, state, dirs)
@@ -95,13 +96,13 @@ def _write_chapter(slug: str, args: argparse.Namespace, settings: UserSettings) 
     )
 
     if not args.no_images and settings.image_provider != "none" and (ch.image_prompt or ch.scene_prompt):
-        _draw_scene(slug, cfg, state, dirs, ch.image_prompt or ch.scene_prompt or "", ch.number)
+        _draw_scene(slug, cfg, state, dirs, settings, ch.image_prompt or ch.scene_prompt or "", ch.number)
 
 
-def _draw_scene(slug, cfg, state, dirs, scene: str, chapter_num: Optional[int]) -> None:
-    model = resolve_image_model(cfg, load_user_settings())
+def _draw_scene(slug, cfg, state, dirs, settings: UserSettings, scene: str, chapter_num: Optional[int]) -> None:
+    model = resolve_image_model(cfg, settings)
     try:
-        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, chapter_num)
+        result = illustrate(dirs["base"], model, cfg.style_pack, scene, state, settings, chapter_num)
         for chapter in state.chapters:
             if chapter.number == chapter_num:
                 chapter.scene_filename = result.image_path.relative_to(dirs["base"] / "media" / "scenes").as_posix()
@@ -141,7 +142,7 @@ def _redraw_scene(slug: str, args: argparse.Namespace) -> None:
                 break
     if not prompt:
         raise SystemExit("[yellow]No prompt found[/] for the requested chapter.")
-    _draw_scene(slug, cfg, state, dirs, prompt, chap_num)
+    _draw_scene(slug, cfg, state, dirs, load_user_settings(), prompt, chap_num)
 
 
 def cmd_info(args: argparse.Namespace) -> None:

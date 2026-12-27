@@ -74,12 +74,12 @@ def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, i
 
     drawn = []
 
-    def write(base, config, state, focus=None):
+    def write(base, config, state, focus, settings):
         chapter = Chapter(number=1, title="The Clock", filename="chapter-0001.md", scene_prompt="A clock")
         state.chapters.append(chapter)
         return chapter
 
-    def draw(base, model, style, prompt, state, number):
+    def draw(base, model, style, prompt, state, settings, number):
         drawn.append((model, prompt))
         return ImageGenerationResult(base / "media" / "scenes" / "scene-0001.png", image_provider, model, None)
 

@@ -10,6 +10,7 @@ import re
 import secrets
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Optional
 from urllib.parse import quote
 
 import requests
@@ -18,6 +19,9 @@ from PIL import Image
 from ..exceptions import LivingStoryworldError, error_details
 from .image import ImageGenerationResult, ImageProvider
 from .local import validate_local_url
+
+if TYPE_CHECKING:
+    from ..settings import UserSettings  # Reads the catalog in this package
 
 KLEIN = "FLUX.2 klein 4B"
 # Where ComfyUI keeps each file of the model, how to recognize it, and the name to ask for.
@@ -129,10 +133,10 @@ def save_image_bytes(data: bytes, output_path: Path) -> Path:
 
 
 class ComfyUIProvider(ImageProvider):
-    def __init__(self, api_key=None):
+    def __init__(self, api_key=None, *, settings: Optional["UserSettings"] = None):
         from ..settings import load_user_settings
 
-        settings = load_user_settings()
+        settings = settings or load_user_settings()
         self.base_url = validate_local_url(settings.comfyui_base_url, default_path="")
         self.prompt_node = settings.comfyui_prompt_node
         self.workflow = (

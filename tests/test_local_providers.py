@@ -245,7 +245,7 @@ def test_local_discovery_and_generation_use_the_same_credentials(
         "/api/settings/local-models", json={"provider": "local", "base_url": url}
     )
     assert response.status_code == 200
-    assert [model["id"] for model in response.json()["models"]] == ["installed-model", "remote:cloud"]
+    assert [model["id"] for model in response.json()["models"]] == ["installed-model"]
     result = LocalProvider(
         api_key=get_api_key_for_provider("local", settings)
     ).generate([{"role": "user", "content": "Tell a story"}], model="installed-model")
@@ -325,9 +325,20 @@ def test_context_size_is_saved_within_limits(tmp_path, monkeypatch):
         assert client.get("/api/settings").json()["local_context_tokens"] == size
 
 
-def test_ollama_does_not_generate_with_a_cloud_model():
-    with pytest.raises(ValueError, match="installed local model"):
-        OllamaProvider().generate([], model="remote:cloud")
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+@pytest.mark.parametrize("model", ["remote:cloud", "gpt-oss:120b-cloud"])
+def test_a_local_server_does_not_pass_a_chapter_on_to_the_cloud(model_server, server, model):
+    url, requests = model_server
+    with pytest.raises(LivingStoryworldError, match="runs on Ollama's servers"):
+        server(base_url=url).generate(STORY, model=model)
+    assert not requests
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_cloud_models_are_not_offered(model_server, pages, server):
+    url, _ = model_server
+    pages["/api/tags"]["models"].append({"name": "my-copy", "remote_host": "https://ollama.com:443"})
+    assert [model.id for model in server(base_url=url).read_server().models] == ["installed-model"]
 
 
 def test_settings_catalog_and_local_discovery_do_not_return_secrets(model_server):

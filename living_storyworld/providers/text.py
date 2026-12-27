@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from functools import partial
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from ..exceptions import (
     ContentPolicyError,
@@ -15,6 +16,9 @@ from ..exceptions import (
     handle_api_error,
 )
 from .catalog import TEXT_PROVIDERS, default_model, text_cost
+
+if TYPE_CHECKING:
+    from ..settings import UserSettings  # Reads the catalog in this package
 
 Messages = list[dict[str, str]]
 
@@ -270,13 +274,18 @@ class GeminiProvider(TextProvider):
         return {"STOP": "stop", "MAX_TOKENS": "length"}.get(reason.name, "content_filter") if reason else None
 
 
-def get_text_provider(provider_name: str, api_key: Optional[str] = None) -> TextProvider:
-    """Create a provider by its catalog key. Without an api_key it reads the environment."""
+def get_text_provider(
+    provider_name: str, api_key: Optional[str] = None, settings: Optional[UserSettings] = None
+) -> TextProvider:
+    """Create a provider by its catalog key. Without an api_key it reads the environment.
+
+    Local servers are described in settings, the saved ones if there are none.
+    """
     from .local import LocalProvider, OllamaProvider
 
-    providers = {
-        "ollama": OllamaProvider,
-        "local": LocalProvider,
+    providers: dict[str, Callable[..., TextProvider]] = {
+        "ollama": partial(OllamaProvider, settings=settings),
+        "local": partial(LocalProvider, settings=settings),
         "openai": OpenAIProvider,
         "gemini": GeminiProvider,
         "openrouter": OpenRouterProvider,
