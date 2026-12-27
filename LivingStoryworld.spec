@@ -1,8 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+import sys
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_all
 
+sys.path.insert(0, os.path.join(SPECPATH, 'scripts'))
+from python_licenses import collect
+
+licenses = Path(workpath) / 'licenses.txt'
+licenses.parent.mkdir(parents=True, exist_ok=True)
+licenses.write_text(collect(), encoding='utf-8')
+
 datas = [
+    (str(licenses), '.'),
     ('living_storyworld/web', 'web'),
     ('living_storyworld/fonts', 'living_storyworld/fonts'),
     ('living_storyworld/sample', 'living_storyworld/sample'),

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -206,6 +206,13 @@ async def index():
     if html_path.exists():
         return FileResponse(html_path)
     return {"message": "Living Storyworld API", "docs": "/docs"}
+
+
+@app.get("/licenses.txt", response_class=PlainTextResponse)
+def licenses() -> str:
+    """The licenses of the packages in the interface, and in the download also of the ones behind it."""
+    files = (get_base_path() / "licenses.txt", get_base_path() / "web" / "licenses.md")
+    return "\n\n".join(file.read_text(encoding="utf-8") for file in files if file.exists())
 
 
 @app.get("/api/health")

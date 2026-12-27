@@ -16,23 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Extract version from tag
-        id: get_version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-
-      - name: Check if changelog contains version
+      - name: Check that the changelog says what is new
         if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          VERSION=${{ steps.get_version.outputs.VERSION }}
-          if ! grep -q "## \[$VERSION\]" CHANGELOG.md; then
-            echo "ERROR: CHANGELOG.md does not contain an entry for version $VERSION"
-            echo "Please add a changelog entry before creating a release."
-            echo ""
-            echo "Expected format:"
-            echo "## [$VERSION] - $(date +%Y-%m-%d)"
-            exit 1
-          fi
-          echo "✓ Changelog contains entry for version $VERSION"
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}"
 
   test:
     name: Tests
@@ -105,18 +91,22 @@ jobs:
           sleep 10
           curl -fs http://127.0.0.1:8001/ | grep -q "Living Storyworld"
           curl -fs http://127.0.0.1:8001/api/settings > /dev/null
+          curl -fs http://127.0.0.1:8001/licenses.txt -o licenses.txt
+          grep -q "^uvicorn " licenses.txt
+          grep -q "^## react " licenses.txt
           # A cover needs the title font.
           curl -fs http://127.0.0.1:8001/api/worlds -H "Content-Type: application/json" -d '{"title": "Smoke", "theme": "A test"}' > /dev/null
-          curl -fs http://127.0.0.1:8001/api/worlds/smoke/export/cover -o cover.jpg && test -s cover.jpg
+          curl -fs http://127.0.0.1:8001/api/worlds/smoke/export/cover -o cover.jpg
+          python -c "from PIL import Image; Image.open('cover.jpg').load()"
           curl -fs -X POST http://127.0.0.1:8001/api/sample > /dev/null
           if [ "${{ matrix.platform }}" = linux ]; then
             # The page is empty until its script runs. All three builds have the same one.
             timeout 60 google-chrome --headless --no-sandbox --virtual-time-budget=10000 --dump-dom http://127.0.0.1:8001/ > page.html
             grep -q "The Lantern Orchard" page.html
-          elif grep -q "ERROR" app.log; then
-            # Not on Linux, where the build has no window toolkit and opens the browser instead.
-            exit 1
+            # The Linux build has no window toolkit, so it opens the browser instead.
+            sed -i "/Failed to start webview/d" app.log
           fi
+          if grep "ERROR" app.log; then exit 1; fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -143,10 +133,7 @@ jobs:
 
       - name: Take the release notes from the changelog
         run: |
-          awk -v version="${GITHUB_REF_NAME#v}" '
-            /^## \[/ { found = index($0, "[" version "]") }
-            found && !/^## \[/
-          ' CHANGELOG.md > notes.md
+          python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
 
       - name: Create release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3

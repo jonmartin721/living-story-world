@@ -433,6 +433,14 @@ describe("API keys", () => {
   });
 });
 
+it("has the licenses of the packages in the app", async () => {
+  await show("display");
+  expect(screen.getByRole("link", { name: "Licenses" })).toHaveAttribute(
+    "href",
+    "/licenses.txt",
+  );
+});
+
 it("saves how new worlds start", async () => {
   const { onChange, open } = await show("worlds");
   expect(

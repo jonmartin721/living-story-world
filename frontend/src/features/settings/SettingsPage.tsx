@@ -431,6 +431,14 @@ export function SettingsPage({
             </p>
           )}
           {content()}
+          <a
+            className="note link"
+            href="/licenses.txt"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Licenses
+          </a>
         </main>
       </div>
       {clearing && (
