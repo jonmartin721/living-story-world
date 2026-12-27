@@ -124,7 +124,7 @@ def model_server(request, pages):
             )
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
+    thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{server.server_port}/v1", requests
     server.shutdown()
@@ -225,7 +225,6 @@ def test_local_discovery_and_generation_use_the_same_credentials(
     model_server, source, monkeypatch
 ):
     url, _ = model_server
-    monkeypatch.delenv("LOCAL_API_KEY", raising=False)
     settings = UserSettings(text_provider="local", local_base_url=url)
     if source == "settings":
         settings.local_api_key = "local-test-token"
@@ -505,7 +504,6 @@ def test_the_context_size_is_a_guess_when_the_server_is_off():
 @pytest.mark.parametrize("model_server", ["saved-key"], indirect=True)
 def test_checking_a_server_says_why_it_failed(model_server, monkeypatch):
     monkeypatch.setattr("living_storyworld.settings.load_user_settings", UserSettings)
-    monkeypatch.delenv("LOCAL_API_KEY", raising=False)
     response = TestClient(app).post(
         "/api/settings/local-models", json={"provider": "local", "base_url": model_server[0]}
     )

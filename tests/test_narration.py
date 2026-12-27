@@ -115,7 +115,7 @@ def speech_server():
     server.requests, server.kokoro, server.fails, server.models = [], True, False, None
     server.on_request, server.sounds = lambda: None, {}
     server.voices = [{"id": id} for id in ("bm_george", "af_bella", "af_v0bella", "af_heart", "zz_other")]
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield server
     server.shutdown()
     server.server_close()

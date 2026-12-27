@@ -368,7 +368,6 @@ class TestAsk:
         assert len(model.requests) == 1
 
     def test_missing_key_is_explained(self, monkeypatch):
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="openrouter"))
         with pytest.raises(LivingStoryworldError, match="OpenRouter API key not found. Add it in Settings"):
             write_chapter(Path("unused"), world(), WorldState())

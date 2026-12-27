@@ -22,13 +22,20 @@ from living_storyworld.models import (
     WorldConfig,
     WorldState,
 )
-from living_storyworld.settings import UserSettings
+from living_storyworld.settings import API_KEYS, UserSettings
 from living_storyworld.storage import world_dirs
 from living_storyworld.world import save_world
 
 
 def pytest_unconfigure():
     shutil.rmtree(os.environ["LIVING_STORYWORLD_ROOT"], ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def no_api_keys(monkeypatch):
+    """The developer may have some in the environment."""
+    for _, variable in API_KEYS.values():
+        monkeypatch.delenv(variable, raising=False)
 
 
 @pytest.fixture

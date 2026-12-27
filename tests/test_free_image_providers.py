@@ -86,7 +86,7 @@ def test_comfyui_submission_history_and_image_download(
                 )
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = Thread(target=server.serve_forever, daemon=True)
+    thread = Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     settings = UserSettings(
         comfyui_base_url=f"http://127.0.0.1:{server.server_port}",

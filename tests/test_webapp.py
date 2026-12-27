@@ -94,23 +94,38 @@ class TestStaticFileServing:
         assert response.content == b"picture"
 
 
-class TestStartupValidation:
-    """Test startup validation logic."""
+class TestStartup:
+    """TestClient only starts the app inside a with block."""
 
-    def test_startup_checks_api_keys(self):
-        """Startup logs warning if no API keys configured."""
-        # This is tested indirectly via the startup event handler
-        # The actual validation happens in startup.py which logs warnings
+    @pytest.fixture
+    def worlds_folder(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path / "worlds")
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", tmp_path / "config.json")
+        return tmp_path / "worlds"
+
+    def test_the_first_start_makes_a_library(self, worlds_folder, caplog):
         from living_storyworld.webapp import app
 
-        assert app is not None
+        with TestClient(app) as client:
+            assert client.get("/api/health").status_code == 200
+        assert list(worlds_folder.iterdir()) == []
+        assert not [record for record in caplog.records if record.levelname in {"WARNING", "ERROR"}]
 
-    def test_startup_checks_writable_directories(self):
-        """Startup checks that data directories are writable."""
+    def test_the_app_starts_without_the_key_its_service_needs(self, worlds_folder, caplog):
+        from living_storyworld.settings import UserSettings, save_user_settings
         from living_storyworld.webapp import app
 
-        # App should initialize successfully
-        assert app is not None
+        save_user_settings(UserSettings(text_provider="gemini"))
+        with TestClient(app) as client:
+            assert client.get("/api/settings").json()["has_gemini_key"] is False
+        assert "gemini needs an API key" in caplog.text
+
+    def test_the_app_does_not_start_where_it_cannot_save_worlds(self, worlds_folder):
+        from living_storyworld.webapp import app
+
+        worlds_folder.write_text("A file, not a folder", encoding="utf-8")
+        with pytest.raises(RuntimeError, match="Cannot write to worlds directory"), TestClient(app):
+            pass
 
 
 class TestHealthEndpoints:
