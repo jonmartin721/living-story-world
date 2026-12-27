@@ -94,14 +94,13 @@ def _tokens(*values: Any) -> Optional[int]:
     return next((value for value in values if isinstance(value, int) and value > 0), None)
 
 
-def _in_the_cloud(model_id: str) -> bool:
-    """Whether Ollama passes a model's requests on to its own servers. Also when it is added as another server."""
+def _named_as_cloud(model_id: str) -> bool:
     return model_id.endswith(("-cloud", ":cloud"))
 
 
 def _writes_here(model_id: Any) -> bool:
     """Servers list the models they use for search next to the ones that write."""
-    return isinstance(model_id, str) and "embed" not in model_id.lower() and not _in_the_cloud(model_id)
+    return isinstance(model_id, str) and "embed" not in model_id.lower() and not _named_as_cloud(model_id)
 
 
 class LocalProvider(OpenAICompatibleProvider):
@@ -115,6 +114,7 @@ class LocalProvider(OpenAICompatibleProvider):
     max_retries = 0
     check_timeout: Union[float, tuple[float, float]] = 8
     _contexts: dict[str, int]
+    _details: dict[str, dict]
 
     def __init__(self, api_key=None, *, base_url=None, settings: Optional["UserSettings"] = None):
         from ..settings import get_api_key_for_provider, load_user_settings
@@ -127,9 +127,10 @@ class LocalProvider(OpenAICompatibleProvider):
         self.reasoning_effort = settings.local_reasoning_effort
         self.context_tokens = settings.local_context_tokens
         self._contexts = {}
+        self._details = {}
 
     def request_options(self, model, temperature):
-        if _in_the_cloud(model):
+        if self._in_the_cloud(model):
             raise LivingStoryworldError(
                 f"{model} runs on Ollama's servers, not on yours", help_text="Choose another model in Settings"
             )
@@ -150,6 +151,20 @@ class LocalProvider(OpenAICompatibleProvider):
         )
         response.raise_for_status()
         return _dict(response.json())
+
+    def _ask_ollama(self, model: str) -> dict:
+        """What Ollama says about a model. It can also be added as another server. Empty for every other kind."""
+        if model not in self._details:
+            try:
+                self._details[model] = self._read("/api/show", json={"model": model})
+            except requests.RequestException as exc:
+                logger.debug("%s does not say more about %s: %s", self.base_url, model, exc)
+                self._details[model] = {}
+        return self._details[model]
+
+    def _in_the_cloud(self, model: str) -> bool:
+        """Whether Ollama passes the model's requests on to its own servers. A copy can have any name."""
+        return _named_as_cloud(model) or bool(self._ask_ollama(model).get("remote_host"))
 
     def read_server(self) -> LocalServer:
         """The server's name and its models for writing."""
@@ -213,11 +228,12 @@ class LocalProvider(OpenAICompatibleProvider):
             models = self._models
         except Exception as exc:
             raise self.explain(exc) from exc
-        if not models:
+        here = next((model.id for model in models if not self._in_the_cloud(model.id)), None)
+        if here is None:
             raise LivingStoryworldError(
                 f"{self.provider_name} has no models. Load one, then check the connection in Settings."
             )
-        return models[0].id
+        return here
 
     def context_limit(self, model: str) -> Optional[int]:
         """The most tokens the server gives a model, if it says."""
@@ -295,17 +311,12 @@ class OllamaProvider(LocalProvider):
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
-        # A copy of a cloud model can have any name.
         names = [entry.get("name") for entry in _dicts(listed) if not entry.get("remote_host")]
         return [LocalModel(name) for name in names if _writes_here(name)]
 
     def context_limit(self, model):
         """The size the model was made for. Ollama runs it with whatever size it is asked for."""
-        try:
-            details = _dict(self._read("/api/show", json={"model": model}).get("model_info"))
-        except requests.RequestException as exc:
-            logger.debug("Ollama does not say more about %s: %s", model, exc)
-            return None
+        details = _dict(self._ask_ollama(model).get("model_info"))
         return _tokens(details.get(f"{details.get('general.architecture')}.context_length"))
 
     def automatic_context(self, limit):

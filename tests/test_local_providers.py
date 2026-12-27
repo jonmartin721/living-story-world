@@ -154,7 +154,7 @@ def test_local_replies_leave_out_the_reasoning(model_server, server, live):
 def test_openai_compatible_request(model_server):
     url, requests = model_server
     LocalProvider(base_url=url).generate(STORY, 0.7, "story-model", schema=SCHEMA)
-    path, body = requests[0]
+    path, body = requests[-1]
     assert path == "/v1/chat/completions"
     assert (body["temperature"], body["reasoning_effort"]) == (0.7, "none")
     assert body["response_format"]["json_schema"]["schema"] == SCHEMA
@@ -173,7 +173,7 @@ def test_schema_is_dropped_when_the_model_cannot_enforce_it(model_server):
     url, requests = model_server
     result = LocalProvider(base_url=url).generate(STORY, model="no-schema", schema=SCHEMA)
     assert result.content == "# The Lantern\nA story."
-    assert ["response_format" in body for _, body in requests] == [True, False]
+    assert ["response_format" in body for path, body in requests if path == "/v1/chat/completions"] == [True, False]
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
@@ -335,6 +335,27 @@ def test_a_local_server_does_not_pass_a_chapter_on_to_the_cloud(model_server, se
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_a_cloud_model_with_a_name_of_its_own_is_found_out(model_server, pages, server):
+    url, requests = model_server
+    pages["/api/show"]["remote_host"] = "https://ollama.com:443"
+    with pytest.raises(LivingStoryworldError, match="my-writer runs on Ollama's servers"):
+        server(base_url=url).generate(STORY, model="my-writer")
+    with pytest.raises(LivingStoryworldError, match="has no models"):
+        server(base_url=url).generate(STORY)
+    assert not [path for path, _ in requests if "chat" in path]
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_a_model_that_never_stops_thinking_is_stopped(model_server, monkeypatch, server):
+    for module in ("text", "local"):
+        monkeypatch.setattr(f"living_storyworld.providers.{module}.LONGEST_REASONING", 20)
+    seen = []
+    with pytest.raises(LivingStoryworldError, match="did not stop writing"):
+        server(base_url=model_server[0]).generate(STORY, on_text=seen.append)
+    assert not "".join(seen)
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
 def test_cloud_models_are_not_offered(model_server, pages, server):
     url, _ = model_server
     pages["/api/tags"]["models"].append({"name": "my-copy", "remote_host": "https://ollama.com:443"})
@@ -467,7 +488,7 @@ def test_a_server_with_one_model_uses_its_size_for_any_name(model_server, pages)
     assert LocalProvider(base_url=model_server[0]).context_for("name-from-last-week") == 4096
 
 
-@pytest.mark.parametrize("server, asked", [(LocalProvider, ["/v1/models"]), (OllamaProvider, ["/api/tags", "/api/show"])])
+@pytest.mark.parametrize("server, asked", [(LocalProvider, ["/v1/models", "/api/show"]), (OllamaProvider, ["/api/tags", "/api/show"])])
 def test_the_server_is_asked_about_itself_once_per_chapter(model_server, pages, server, asked):
     url, requests = model_server
     pages.update(llama_cpp(context_length=16384))
