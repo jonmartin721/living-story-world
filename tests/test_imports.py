@@ -39,7 +39,7 @@ class TestCoreModules:
 
         output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
         monkeypatch.setattr(sys, "stdout", output)
-        monkeypatch.setattr(desktop, "start_server", lambda port: MagicMock())
+        monkeypatch.setattr(desktop, "start_server", lambda port: (MagicMock(), "http://127.0.0.1:8001"))
         monkeypatch.setattr(desktop, "webview", window := MagicMock())
         with pytest.raises(SystemExit) as stopped:
             desktop.launch_desktop()

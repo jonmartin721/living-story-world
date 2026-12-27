@@ -17,6 +17,7 @@ hiddenimports = [
     'living_storyworld.config',
     'living_storyworld.presets',
     'living_storyworld.settings',
+    'living_storyworld.server',
     'living_storyworld.image',
     'living_storyworld.exceptions',
     'living_storyworld.api',

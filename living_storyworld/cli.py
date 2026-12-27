@@ -287,19 +287,22 @@ def main(argv: Optional[list[str]] = None) -> None:
     )
 
     def _web(args: argparse.Namespace) -> None:
-        import time
         import webbrowser
-        from threading import Timer
+        from threading import Thread
+
+        from .server import Server, listen
 
         url = f"http://localhost:{args.port}"
+        try:
+            listener = listen(args.port)
+        except OSError:
+            raise SystemExit(
+                f"Port {args.port} is in use, perhaps by another copy of the app. Choose another one with --port."
+            )
 
-        if not args.no_browser:
-            # Open browser after a short delay
-            def open_browser():
-                time.sleep(1.5)
-                webbrowser.open(url)
-
-            Timer(0, open_browser).start()
+        def open_browser() -> None:
+            if not args.no_browser:
+                Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 
         print(f"[bold green]Starting web server at {url}[/]")
         print("[dim]Press Ctrl+C to stop[/]")
@@ -310,15 +313,13 @@ def main(argv: Optional[list[str]] = None) -> None:
         )
         print()
 
-        # Run uvicorn
-        import uvicorn
-
-        uvicorn.run(
-            "living_storyworld.webapp:app",
-            host="127.0.0.1",
-            port=args.port,
-            log_level="info",
-        )
+        server = Server(open_browser, log_level="info")
+        try:
+            server.run([listener])
+        except KeyboardInterrupt:
+            pass
+        if not server.started:
+            raise SystemExit(3)
 
     sp.set_defaults(func=_web)
 

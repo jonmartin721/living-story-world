@@ -99,12 +99,20 @@ def test_cli_chapter_respects_illustration_settings(stored_world, monkeypatch, i
 
 
 def test_the_web_app_opens_when_no_command_is_given(monkeypatch):
-    from unittest.mock import Mock
+    from queue import Queue
 
     from living_storyworld.cli import main
+    from living_storyworld.server import Server
 
-    run = Mock()
-    monkeypatch.setattr("uvicorn.run", run)
-    monkeypatch.setattr("threading.Timer", Mock())
+    opened = Queue()
+
+    def run(server, sockets):
+        assert sockets == ["port 8001"] and opened.empty()
+        server.started = True
+        server._on_start()
+
+    monkeypatch.setattr("living_storyworld.server.listen", lambda port: f"port {port}")
+    monkeypatch.setattr(Server, "run", run)
+    monkeypatch.setattr("webbrowser.open", opened.put)
     main([])
-    assert run.call_args.args == ("living_storyworld.webapp:app",)
+    assert opened.get(timeout=5) == "http://localhost:8001"
