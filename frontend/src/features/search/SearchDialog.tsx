@@ -175,9 +175,9 @@ export function SearchDialog({
 
 /** Text with the words that were searched for marked. */
 function Found({ text, words }: { text: string; words: string }) {
-  const start = words ? findWords(text, words) : -1;
-  if (start < 0) return text;
-  const end = start + words.length;
+  const found = findWords(text, words);
+  if (!found) return text;
+  const { start, end } = found;
   return (
     <>
       {text.slice(0, start)}

@@ -41,8 +41,8 @@ export function findSentences(body: Node, sentences: string[]) {
 export function findPassage(body: Node, wanted: string) {
   const { text, rangeOf } = readPage(body);
   const words = wanted.trim().replace(/\s+/g, " ");
-  const start = findWords(text, words);
-  return words && start >= 0 ? rangeOf(start, words.length) : undefined;
+  const found = findWords(text, words);
+  return found && rangeOf(found.start, found.end - found.start);
 }
 
 /** Marks a passage without changing the page. Older browsers show no mark. */

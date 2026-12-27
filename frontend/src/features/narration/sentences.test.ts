@@ -31,6 +31,14 @@ it("finds words with straight or curly quotes", () => {
   );
 });
 
+it("finds words with letters that become two in capitals", () => {
+  const body = document.createElement("div");
+  body.innerHTML = "<p>Gro\u00dfe Augen. Die Stra\u00dfe war leer.</p>";
+  expect(findPassage(body, "STRASSE WAR")?.toString()).toBe("Stra\u00dfe war");
+  expect(findPassage(body, "stra\u00dfe")?.toString()).toBe("Stra\u00dfe");
+  expect(findPassage(body, "die stras")?.toString()).toBe("Die Stra\u00df");
+});
+
 it("finds words in upper or lower case and across formatting", () => {
   const body = document.createElement("div");
   body.innerHTML = "<p>The tin <em>of\nBiscuits</em> was open.</p>";
