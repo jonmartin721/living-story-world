@@ -10,6 +10,8 @@ export type WritingRequest = {
   slug: string;
   /** The chapter it writes. */
   number: number;
+  /** The ones at the time. They can change while it waits. */
+  options: ChapterOptions;
 } & (
   | {
       kind: "next";
@@ -31,15 +33,13 @@ type Job = {
 
 type Failure = { slug: string; message: string; request?: WritingRequest };
 
-/** Writes one chapter at a time. A request made meanwhile waits for its turn. */
+/** Writes one chapter at a time. Requests made meanwhile wait for their turn. */
 export function useWriter({
-  options,
   waiting,
   onSaved,
   onFinished,
   onFailed,
 }: {
-  options: ChapterOptions;
   /** Something else has to be done before the next chapter. */
   waiting: boolean;
   /** The chapter can be read. Its picture may still be on its way. */
@@ -50,12 +50,8 @@ export function useWriter({
   const [job, setJob] = useState<Job | null>(null);
   const [starting, setStarting] = useState<WritingRequest | null>(null);
   // Kept when the page is loaded again.
-  const [queued, setQueued] = useState<WritingRequest | null>(() =>
-    readSaved(
-      queueKey,
-      (value) => !!value && typeof value === "object" && "slug" in value,
-      () => sessionStorage,
-    ),
+  const [queued, setQueued] = useState<WritingRequest[]>(
+    () => readSaved(queueKey, Array.isArray, () => sessionStorage) ?? [],
   );
   useEffect(() => save(queueKey, queued, () => sessionStorage), [queued]);
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -90,7 +86,7 @@ export function useWriter({
   const number = stream.progress?.number ?? job?.number;
 
   const launch = async (request: WritingRequest) => {
-    const { slug } = request;
+    const { slug, options } = request;
     setStarting(request);
     setSaved(false);
     setStoppedAt("");
@@ -125,9 +121,10 @@ export function useWriter({
   }, [drawing]);
 
   useEffect(() => {
-    if (!queued || job || starting || waiting) return;
-    setQueued(null);
-    void launch(queued);
+    if (!queued.length || job || starting || waiting) return;
+    const [next, ...later] = queued;
+    setQueued(later);
+    void launch(next);
   }, [queued, job, starting, waiting]);
 
   const current = job
@@ -152,10 +149,11 @@ export function useWriter({
     failure,
     start(request: WritingRequest) {
       setFailure(null);
-      if (job || starting || waiting) setQueued(request);
+      if (job || starting || waiting) setQueued((all) => [...all, request]);
       else void launch(request);
     },
-    cancelQueued: () => setQueued(null),
+    cancel: (request: WritingRequest) =>
+      setQueued((all) => all.filter((item) => item !== request)),
     /** Follows a job that was started before this page was opened. */
     async attach(slug: string) {
       const found = await api.getCurrentChapterJob(slug);

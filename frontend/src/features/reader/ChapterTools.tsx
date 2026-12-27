@@ -149,6 +149,8 @@ export function ChapterTools({
           onCancel={cancel}
           options={options}
           canDraw={canDraw}
+          // A change keeps the length, unless it is about the length.
+          length={!change.trim()}
           onOptions={onOptions}
         >
           <IconButton

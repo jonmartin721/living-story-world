@@ -1,4 +1,4 @@
-import { CircleAlert, X } from "lucide-react";
+import { CircleAlert, Clock, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { IconButton } from "../../components/IconButton";
 import { Link } from "../../components/Link";
@@ -36,13 +36,11 @@ export function WritingBar({
     writer.stop(keep).catch((error: Error) => onError(error.message));
   };
 
-  const worldOf = (slug: string) =>
-    slug !== shown?.slug && <b>{titleOf(slug)}: </b>;
   const failed = failure && (
-    <div className="writing writing--failed" role="alert">
+    <div className="failure" role="alert">
       <CircleAlert />
       <p>
-        {worldOf(failure.slug)}
+        {failure.slug !== shown?.slug && <b>{titleOf(failure.slug)}: </b>}
         {failure.message}
       </p>
       {!outdated && failure.request && (
@@ -62,43 +60,35 @@ export function WritingBar({
       <IconButton icon={X} label="Dismiss" onClick={writer.dismiss} />
     </div>
   );
-  const next = queued && (
-    <>
-      <p className="writing__next">Next chapter is waiting</p>
+  // The page itself shows which world it is.
+  const line = (slug: string, status: string) => (
+    <p>
+      {slug !== shown?.slug && <b>{titleOf(slug)}</b>}
+      <span>{status}</span>
+    </p>
+  );
+  const waiting = queued.map((request) => (
+    <div key={request.slug} className="writing__line writing__line--waiting">
+      <Clock />
+      {line(
+        request.slug,
+        `${request.kind === "next" ? "Next chapter" : "The rewrite"} is waiting`,
+      )}
       <button
         type="button"
         className="button button--quiet"
-        onClick={writer.cancelQueued}
+        onClick={() => writer.cancel(request)}
       >
         Don't write it
       </button>
-    </>
-  );
-  if (!current)
-    return (
-      <>
-        {failed}
-        {drawing && (
-          <div className="writing" role="status">
-            <i className="spinner" />
-            <p>
-              {worldOf(drawing.slug)}
-              {drawing.label}
-            </p>
-            {next}
-          </div>
-        )}
-      </>
-    );
-
+    </div>
+  ));
   const here =
-    shown?.slug === current.slug && shown.number === current.number;
+    shown?.slug === current?.slug && shown?.number === current?.number;
   const status = stopping ? "Stopping" : writer.message.replace("...", ",");
-  const bar = (
+  const working = current ? (
     <div
-      className="writing"
-      role="group"
-      aria-label="Writing"
+      className="writing__line"
       onKeyDown={(event) => event.key === "Escape" && setAsking(false)}
     >
       <i className="spinner" />
@@ -116,7 +106,6 @@ export function WritingBar({
           <span>{status}</span>
         </button>
       )}
-      {next}
       {asking ? (
         <span className="writing__ask">
           {words && (
@@ -159,11 +148,23 @@ export function WritingBar({
         )
       )}
     </div>
+  ) : (
+    drawing && (
+      <div className="writing__line" role="status">
+        <i className="spinner" />
+        {line(drawing.slug, drawing.label)}
+      </div>
+    )
   );
   return (
     <>
       {failed}
-      {bar}
+      {(working || waiting.length > 0) && (
+        <div className="writing" role="group" aria-label="Writing">
+          {working}
+          {waiting}
+        </div>
+      )}
     </>
   );
 }

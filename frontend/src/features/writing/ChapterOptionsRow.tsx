@@ -6,24 +6,31 @@ import { Segments } from "../../components/Segments";
 export function ChapterOptionsRow({
   options,
   canDraw,
+  length = true,
   onChange,
 }: {
   options: ChapterOptions;
   canDraw: boolean;
+  /** Whether the length can be chosen. */
+  length?: boolean;
   onChange: (options: ChapterOptions) => void;
 }) {
   return (
     <>
-      <Segments
-        label="Chapter length"
-        options={[
-          { value: "short", label: "Short" },
-          { value: "medium", label: "Medium" },
-          { value: "long", label: "Long" },
-        ]}
-        value={options.chapter_length}
-        onChange={(chapter_length) => onChange({ ...options, chapter_length })}
-      />
+      {length && (
+        <Segments
+          label="Chapter length"
+          options={[
+            { value: "short", label: "Short" },
+            { value: "medium", label: "Medium" },
+            { value: "long", label: "Long" },
+          ]}
+          value={options.chapter_length}
+          onChange={(chapter_length) =>
+            onChange({ ...options, chapter_length })
+          }
+        />
+      )}
       {canDraw && (
         <label className="chip">
           <input

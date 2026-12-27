@@ -104,7 +104,6 @@ export function App() {
   }, [route.page]);
 
   const writer = useWriter({
-    options,
     waiting: !looked || !!tasks.length,
     onSaved: async (saved, chapter) => {
       if (saved === slug) await reload(chapter);
@@ -413,6 +412,7 @@ export function App() {
               writer.start({
                 kind: "next",
                 slug: created.slug,
+                options,
                 number: 1,
                 after: 0,
               });

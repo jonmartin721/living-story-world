@@ -507,10 +507,17 @@ a.pill:hover,
 }
 
 .toast,
-.writing,
+.failure,
+.writing__line,
 .narration {
   display: flex;
   align-items: center;
+}
+
+.toast,
+.failure,
+.writing,
+.narration {
   border-radius: 16px;
   background: var(--raised);
   color: var(--ink);
@@ -524,7 +531,7 @@ a.pill:hover,
 }
 
 .toast--error,
-.writing--failed {
+.failure {
   box-shadow:
     inset 0 0 0 2px var(--danger),
     var(--shade);
@@ -579,57 +586,76 @@ a.pill:hover,
   pointer-events: auto;
 }
 
-.writing {
-  flex-wrap: wrap;
+.failure,
+.writing__line {
   gap: 8px 14px;
   min-height: 60px;
   padding: 8px 8px 8px 20px;
 }
 
-.writing > .spinner,
-.writing > .lucide {
-  color: var(--glow);
-}
-
-.writing > .spinner:has(+ p:last-child) {
-  margin-right: 0;
-}
-
-.writing > p {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding-right: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.writing > p:last-child {
-  padding-right: 14px;
-}
-
-.writing--failed {
-  flex-wrap: nowrap;
+.failure {
   max-width: 720px;
 }
 
-.writing--failed > .lucide {
+.failure > .lucide {
   color: var(--danger);
 }
 
-.writing--failed > p {
+.failure > p {
+  flex: 1 1 auto;
+  padding-right: 6px;
   white-space: pre-line;
 }
 
+.writing__line {
+  flex-wrap: wrap;
+}
+
+.writing__line + .writing__line {
+  border-top: 1px solid var(--edge);
+}
+
+.writing__line > .spinner {
+  color: var(--glow);
+}
+
+.writing__line > p,
 .writing__open {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: 0 10px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
-.writing__open b {
+.writing__line > p {
+  padding-right: 6px;
+}
+
+.writing__line > p:last-child {
+  padding-right: 14px;
+}
+
+.writing__line b {
+  overflow: hidden;
+  max-width: 420px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.writing__line--waiting > .lucide,
+.writing__line--waiting span {
+  color: var(--soft);
+}
+
+.writing__open {
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.writing__open b {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -637,10 +663,6 @@ a.pill:hover,
 .writing__ask {
   display: flex;
   gap: 8px;
-}
-
-.writing__next {
-  color: var(--soft);
 }
 
 @media (max-width: 760px) {
@@ -657,25 +679,30 @@ a.pill:hover,
   }
 
   .writing {
+    width: 100%;
+  }
+
+  .failure,
+  .writing__line {
     padding-left: 16px;
   }
 
   /* A long status wraps, so that the button stays beside it. */
-  .writing:not(.writing--failed) > p,
+  .writing__line > p,
   .writing__open {
     flex: 1 1 100px;
   }
 
   /* The buttons go below the message. */
-  .writing--failed:has(.button) {
+  .failure:has(.button) {
     flex-wrap: wrap;
   }
 
-  .writing--failed > p {
+  .failure > p {
     flex: 1 1 calc(100% - 50px);
   }
 
-  .writing--failed > .icon-button {
+  .failure > .icon-button {
     margin-left: auto;
   }
 

@@ -381,6 +381,29 @@ describe("writing", () => {
     expect(api.startChapterGeneration).toHaveBeenCalledTimes(2);
   });
 
+  it("writes everything that waits, as it was asked for", async () => {
+    details.Forest.chapters = [chapter(1), chapter(2, { choices })];
+    await start();
+    act(() => go({ page: "read", slug: "Forest", chapter: 2 }));
+    await screen.findByText("Text 2 of Forest.");
+    click("radio", "Long");
+    click("button", "Stay");
+    expect(screen.getByText("Next chapter is waiting")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+    click("radio", "Short");
+    act(() => go({ page: "library" }));
+    const writing = await screen.findByRole("group", { name: "Writing" });
+    expect(within(writing).getByText("Forest")).toBeInTheDocument();
+    store("Harbor", chapter(3));
+    await finish(chapter(3));
+    await waitFor(() =>
+      expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+        "Forest",
+        expect.objectContaining({ choice_id: "stay", chapter_length: "long" }),
+      ),
+    );
+  });
+
   it("can take a waiting choice back", async () => {
     await start();
     store("Harbor", chapter(3, { choices }));
@@ -393,8 +416,12 @@ describe("writing", () => {
   });
 
   it("keeps a waiting choice when the page is loaded again", async () => {
+    const options = { no_images: true, chapter_length: "long" };
     const request = { kind: "next", slug: "Harbor", number: 3, after: 2 };
-    sessionStorage.setItem("storyworld.queue", JSON.stringify(request));
+    sessionStorage.setItem(
+      "storyworld.queue",
+      JSON.stringify([{ ...request, options }]),
+    );
     worlds = [summary("Harbor", { writing: true }), summary("Forest")];
     vi.mocked(api.getCurrentChapterJob).mockResolvedValue(running(2, "image"));
     go({ page: "read", slug: "Harbor", chapter: 2 });
@@ -408,15 +435,17 @@ describe("writing", () => {
     await waitFor(() =>
       expect(api.startChapterGeneration).toHaveBeenCalledWith(
         "Harbor",
-        expect.objectContaining({ after: 2 }),
+        expect.objectContaining({ after: 2, chapter_length: "long" }),
       ),
     );
-    expect(sessionStorage.getItem("storyworld.queue")).toBe("null");
+    expect(sessionStorage.getItem("storyworld.queue")).toBe("[]");
   });
 
   it("doesn't offer the choices of a chapter that has its answer", async () => {
     await start();
     write("# The Lantern\n\nBryn climbed.");
+    fireEvent.keyDown(document.body, { key: "ArrowRight" });
+    expect(window.location.hash).toBe("#/worlds/Harbor/3");
     fireEvent.keyDown(document.body, { key: "ArrowLeft" });
     await screen.findByText("Text 2 of Harbor.");
     expect(screen.queryByRole("button", { name: "Stay" })).toBeNull();
