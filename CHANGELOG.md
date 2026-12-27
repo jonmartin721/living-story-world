@@ -7,7 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The library lists worlds that can't be opened, with the reason and the folder they are in
+- Chapters for several worlds can wait at once. All of them are shown, and you can take each one back
+
 ### Fixed
+
+Your files:
+- Deleting a world that was copied in the file manager no longer deletes the original
+- The app, a second copy of it and the command line can't change the same world at the same time
+- Deleting a world in one tab while a chapter is written in another no longer leaves half of it behind
+- When a model stops in the middle of a chapter, the app keeps the text up to the last full sentence and tells you that it ends early
+- When a chapter can't be saved, for example because the disk is full, the message says where its text is
+- A damaged setting or bookmark no longer keeps the app or a world from opening
+- The desktop app asks before it closes while a chapter is being written
+
+Privacy:
+- A chapter stays with the services it began with. If you switched to a hosted service while a local model was writing, the finished chapter used to be sent there for its summary
+- Ollama's cloud models are no longer offered or picked as local ones
+
+Everyday use:
+- A server without models is no longer shown as in use, and the first start tells you to download one
+- Changing a server's address no longer keeps a model that the new server doesn't have
+- A random idea keeps what you type while it's being made, and always follows the audience you chose
+- Worlds can have titles in any script, and long titles and names fit on the page
+- A new character no longer gets the face of someone whose place they took in a rewritten chapter
+- Kokoro's American voices say the end of words like "written" and "button"
+- The app no longer shows another program's page when that program uses its port
+- A model that never stops writing is stopped
 - An exported web page no longer cuts off people's heads in the picture at the top
 
 ## [3.0.0] - 2026-12-26
