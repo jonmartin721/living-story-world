@@ -34,10 +34,8 @@ from living_storyworld.api.generate import (
 from living_storyworld.api.images import ImageGenerateRequest, generate_image
 from living_storyworld.api.settings import (
     SettingsUpdateRequest,
-    check_api_key_exists,
     clear_api_keys,
     get_settings,
-    set_api_key,
     update_settings,
     validate_api_key,
 )
@@ -147,49 +145,6 @@ class TestSettingsAPI:
         assert exc.value.status_code == 400
         assert "must start with" in exc.value.detail
 
-    def test_check_api_key_exists_in_settings(self):
-        """check_api_key_exists returns True if key in settings."""
-        settings = UserSettings(openai_api_key="sk-test123")
-        assert check_api_key_exists(settings, "openai_api_key", "OPENAI_API_KEY")
-
-    def test_check_api_key_exists_in_env(self):
-        """check_api_key_exists returns True if key in environment."""
-        settings = UserSettings()
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test123"}):
-            assert check_api_key_exists(settings, "openai_api_key", "OPENAI_API_KEY")
-
-    def test_check_api_key_exists_not_found(self):
-        """check_api_key_exists returns False if key not found."""
-        settings = UserSettings()
-        with patch.dict(os.environ, {}, clear=True):
-            assert not check_api_key_exists(settings, "openai_api_key", "OPENAI_API_KEY")
-
-    def test_set_api_key_success(self):
-        """set_api_key updates settings and environment."""
-        settings = UserSettings()
-        set_api_key(
-            settings,
-            "sk-1234567890abcdef12345",
-            "openai_api_key",
-            "OPENAI_API_KEY",
-            "OpenAI",
-            "sk-",
-        )
-        assert settings.openai_api_key == "sk-1234567890abcdef12345"
-        assert os.environ["OPENAI_API_KEY"] == "sk-1234567890abcdef12345"
-
-    def test_set_api_key_none_value(self):
-        """set_api_key with None does nothing."""
-        settings = UserSettings()
-        set_api_key(settings, None, "openai_api_key", "OPENAI_API_KEY", "OpenAI", "sk-")
-        assert settings.openai_api_key is None
-
-    def test_set_api_key_empty_string(self):
-        """set_api_key with empty string does nothing."""
-        settings = UserSettings()
-        set_api_key(settings, "", "openai_api_key", "OPENAI_API_KEY", "OpenAI", "sk-")
-        assert settings.openai_api_key is None
-
     @pytest.mark.asyncio
     async def test_get_settings(self):
         """get_settings returns masked settings."""
@@ -249,16 +204,12 @@ class TestSettingsAPI:
 
         with patch(
             "living_storyworld.api.settings.load_user_settings", return_value=mock_settings
-        ), patch("living_storyworld.api.settings.save_user_settings") as mock_save, patch.dict(
-            os.environ, {"OPENAI_API_KEY": "sk-test1", "GEMINI_API_KEY": "test2"}
-        ):
+        ), patch("living_storyworld.api.settings.save_user_settings") as mock_save:
             response = await clear_api_keys()
 
             assert response["message"] == "All API keys cleared"
             assert mock_settings.openai_api_key is None
             assert mock_settings.gemini_api_key is None
-            assert "OPENAI_API_KEY" not in os.environ
-            assert "GEMINI_API_KEY" not in os.environ
             mock_save.assert_called_once()
 
 

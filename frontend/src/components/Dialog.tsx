@@ -74,7 +74,7 @@ export function Confirmation({
   onClose,
 }: {
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
   action: string;
   keep?: string;
   onConfirm: () => void;
@@ -82,7 +82,7 @@ export function Confirmation({
 }) {
   return (
     <Dialog title={title} onClose={onClose}>
-      <p>{children}</p>
+      {children && <p>{children}</p>}
       <div className="dialog__actions">
         <button type="button" className="button button--quiet" onClick={onClose}>
           {keep}

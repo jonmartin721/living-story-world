@@ -19,17 +19,23 @@ from ..providers.discovery import SERVERS, find_servers, is_comfyui
 from ..providers.local import LocalServer, validate_local_url
 from ..providers.local_image import find_klein, missing_klein, validate_workflow
 from ..providers.speech import SpeechProvider, SpeechServer
-from ..settings import READER_FONTS, UserSettings, load_user_settings, save_user_settings
+from ..settings import (
+    API_KEYS,
+    READER_FONTS,
+    get_api_key_for_provider,
+    load_user_settings,
+    save_user_settings,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
-# Configuration for API keys: (settings_attr, env_var, display_name, prefix)
-API_KEY_CONFIG = {
-    "openai": ("openai_api_key", "OPENAI_API_KEY", "OpenAI", "sk-"),
-    "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY", "OpenRouter", "sk-or-"),
-    "gemini": ("gemini_api_key", "GEMINI_API_KEY", "Gemini", None),
-    "local": ("local_api_key", "LOCAL_API_KEY", "Local server", None),
-    "horde": ("horde_api_key", "HORDE_API_KEY", "AI Horde", None),
+# What each service is called in an error, and how its keys begin
+KEY_FORMATS = {
+    "openai": ("OpenAI", "sk-"),
+    "openrouter": ("OpenRouter", "sk-or-"),
+    "gemini": ("Gemini", None),
+    "local": ("Local server", None),
+    "horde": ("AI Horde", None),
 }
 
 
@@ -82,33 +88,6 @@ def validate_api_key(
     return key
 
 
-def check_api_key_exists(
-    settings: UserSettings, settings_attr: str, env_var: str
-) -> bool:
-    """Check if an API key exists in settings or environment."""
-    return bool(getattr(settings, settings_attr, None) or os.environ.get(env_var))
-
-
-def set_api_key(
-    settings: UserSettings,
-    request_value: Optional[str],
-    settings_attr: str,
-    env_var: str,
-    display_name: str,
-    prefix: Optional[str],
-) -> None:
-    """Update API key in settings and environment if value is provided."""
-    if request_value is not None and request_value.strip():
-        validated_key = validate_api_key(
-            request_value,
-            display_name,
-            prefix=prefix,
-            min_length=1 if display_name == "Local server" else 20,
-        )
-        setattr(settings, settings_attr, validated_key)
-        os.environ[env_var] = validated_key
-
-
 class SettingsResponse(BaseModel):
     # Provider selections
     text_provider: str
@@ -120,6 +99,7 @@ class SettingsResponse(BaseModel):
     has_gemini_key: bool
     has_local_key: bool
     has_horde_key: bool
+    key_variables: dict[str, str]  # The environment variable of each service whose key comes from one
     comfyui_base_url: str
     comfyui_workflow: str
     comfyui_prompt_node: str
@@ -189,10 +169,7 @@ async def get_settings():
     """Get current settings (API keys are masked)"""
     settings = load_user_settings()
 
-    # Check API key availability using configuration
-    key_status = {}
-    for key_id, (settings_attr, env_var, _, _) in API_KEY_CONFIG.items():
-        key_status[f"has_{key_id}_key"] = check_api_key_exists(settings, settings_attr, env_var)
+    key_status = {f"has_{service}_key": bool(get_api_key_for_provider(service, settings)) for service in API_KEYS}
 
     return SettingsResponse(
         text_provider=settings.text_provider,
@@ -207,6 +184,7 @@ async def get_settings():
         speech_base_url=settings.speech_base_url,
         speech_voice=settings.speech_voice,
         **key_status,
+        key_variables={service: variable for service, (_, variable) in API_KEYS.items() if os.environ.get(variable)},
         global_instructions=settings.global_instructions,
         default_style_pack=settings.default_style_pack,
         default_preset=settings.default_preset,
@@ -287,30 +265,18 @@ async def update_settings(request: SettingsUpdateRequest):
             )
         if value is not None:
             setattr(settings, field, value)
-    # Validate the entire key update before changing any environment variables.
-    for attr, _, name, prefix in API_KEY_CONFIG.values():
-        value = getattr(request, attr)
+    for service, (setting, _) in API_KEYS.items():
+        value = getattr(request, setting)
         if value and value.strip():
-            validate_api_key(
-                value, name, prefix, min_length=1 if name == "Local server" else 20
-            )
+            name, prefix = KEY_FORMATS[service]
+            key = validate_api_key(value, name, prefix, min_length=1 if service == "local" else 20)
+            setattr(settings, setting, key)
 
     if request.text_provider is not None:
         settings.text_provider = request.text_provider
 
     if request.image_provider is not None:
         settings.image_provider = request.image_provider
-
-    for key_id, (
-        settings_attr,
-        env_var,
-        display_name,
-        prefix,
-    ) in API_KEY_CONFIG.items():
-        request_value = getattr(request, settings_attr, None)
-        set_api_key(
-            settings, request_value, settings_attr, env_var, display_name, prefix
-        )
 
     if request.local_context_tokens is not None:
         settings.local_context_tokens = request.local_context_tokens
@@ -418,16 +384,10 @@ def get_local_servers() -> LocalServersResponse:
 
 @router.post("/clear-keys")
 async def clear_api_keys():
-    """Clear all API keys from settings and environment"""
+    """Delete the saved API keys. Those set in the environment stay."""
     settings = load_user_settings()
-
-    # Clear all API keys from settings
-    for key_id, (settings_attr, env_var, _, _) in API_KEY_CONFIG.items():
-        setattr(settings, settings_attr, None)
-        # Also clear from environment if set
-        if env_var in os.environ:
-            del os.environ[env_var]
-
+    for setting, _ in API_KEYS.values():
+        setattr(settings, setting, None)
     save_user_settings(settings)
 
     return {"message": "All API keys cleared"}

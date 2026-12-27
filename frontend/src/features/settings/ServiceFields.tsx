@@ -64,7 +64,7 @@ export function ServiceFields({
         <KeyField
           key={connection.id}
           connection={connection}
-          saved={!!settings[connection.status]}
+          settings={settings}
           onSave={onSave}
         />
       )}

@@ -124,6 +124,8 @@ export type SettingsResponse = {
   has_gemini_key: boolean;
   has_local_key?: boolean;
   has_horde_key?: boolean;
+  /** The environment variable of each service whose key comes from one. */
+  key_variables: Record<string, string>;
   speech_base_url: string;
   speech_voice: string;
   comfyui_base_url?: string;

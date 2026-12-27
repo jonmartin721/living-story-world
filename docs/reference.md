@@ -47,7 +47,7 @@ The app only uses the service you selected, even when a key for another one is s
 
 Local writing needs no cloud key. For optional hosted services, add a key in **Settings**, under **API keys**; the browser is only told whether a key is saved. Keys are stored in plain text in `~/.config/living_storyworld/config.json` (or `$XDG_CONFIG_HOME/living_storyworld/config.json`). The app tries to limit who can read that file, but the keys aren't encrypted.
 
-If your local OpenAI-compatible server requires a key, save it under **API keys** or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one.
+If your local OpenAI-compatible server requires a key, save it under **API keys** or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one, and Settings shows which variable it comes from.
 
 Worlds use the model chosen in Settings. To give one world its own model, open **Edit world** and then **More details**. That override is only used with providers that offer the model, so switching providers in Settings never sends a model name to the wrong service. If a Gemini model has been retired, the app says so and doesn't switch models for you.
 

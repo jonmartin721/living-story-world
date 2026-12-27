@@ -5,7 +5,7 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
-import type { SettingsUpdateRequest } from "../../api/types";
+import type { SettingsResponse, SettingsUpdateRequest } from "../../api/types";
 import type { Connection } from "./connections";
 
 export type SaveSettings = (change: SettingsUpdateRequest) => Promise<unknown>;
@@ -123,13 +123,15 @@ type SaveAddress = (address: string) => Promise<unknown>;
 
 export function KeyField({
   connection,
-  saved,
+  settings,
   onSave,
 }: {
   connection: Connection;
-  saved: boolean;
+  settings: SettingsResponse;
   onSave: SaveSettings;
 }) {
+  const variable = settings.key_variables[connection.id];
+  const saved = settings[connection.status];
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
   return (
@@ -154,7 +156,14 @@ export function KeyField({
             autoComplete="new-password"
             spellCheck={false}
             maxLength={200}
-            placeholder={saved ? "Saved. Paste another to replace it" : ""}
+            disabled={!!variable}
+            placeholder={
+              variable
+                ? `Set by ${variable}`
+                : saved
+                  ? "Saved. Paste another to replace it"
+                  : ""
+            }
             value={key}
             onChange={(event) => setKey(event.target.value)}
           />

@@ -29,6 +29,7 @@ export const settings: SettingsResponse = {
   has_openai_key: false,
   has_openrouter_key: false,
   has_gemini_key: false,
+  key_variables: {},
 };
 
 export const chapter = (

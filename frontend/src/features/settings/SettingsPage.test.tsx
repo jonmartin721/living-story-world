@@ -406,6 +406,22 @@ describe("API keys", () => {
     expect(field).toHaveValue("");
   });
 
+  it("shows which ones come from the environment", async () => {
+    await show("keys", {
+      has_openai_key: true,
+      has_gemini_key: true,
+      key_variables: { openai: "OPENAI_API_KEY" },
+    });
+    const openai = screen.getByLabelText("OpenAI API key");
+    expect(openai).toBeDisabled();
+    expect(openai).toHaveAttribute("placeholder", "Set by OPENAI_API_KEY");
+    expect(screen.getByLabelText("Google Gemini API key")).toBeEnabled();
+    await press("Delete all keys");
+    expect(
+      screen.getByText("Keys set in the environment stay."),
+    ).toBeInTheDocument();
+  });
+
   it("asks before it deletes them", async () => {
     const { onClearKeys } = await show("keys", { has_gemini_key: true });
     await press("Delete all keys");

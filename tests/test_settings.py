@@ -4,6 +4,7 @@ import os
 from unittest.mock import patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 from living_storyworld.settings import (
     UserSettings,
@@ -12,6 +13,7 @@ from living_storyworld.settings import (
     load_user_settings,
     save_user_settings,
 )
+from living_storyworld.webapp import app
 
 
 class TestUserSettings:
@@ -236,21 +238,15 @@ class TestGetAPIKeyForProvider:
         # Environment should take precedence
         assert key == "env-key"
 
-    def test_get_key_from_settings(self, monkeypatch):
+    def test_get_key_from_settings(self):
         """Test getting key from settings when not in env."""
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-
         settings = UserSettings(gemini_api_key="settings-key")
         key = get_api_key_for_provider("gemini", settings)
 
         assert key == "settings-key"
 
-    def test_get_key_for_all_providers(self, monkeypatch):
+    def test_get_key_for_all_providers(self):
         """Test getting keys for all supported providers."""
-        # Clear environment
-        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "HORDE_API_KEY", "LOCAL_API_KEY"]:
-            monkeypatch.delenv(var, raising=False)
-
         settings = UserSettings(
             openai_api_key="openai-key",
             gemini_api_key="gemini-key",
@@ -273,24 +269,45 @@ class TestGetAPIKeyForProvider:
         assert key is None
 
 
+@pytest.fixture
+def settings_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", tmp_path / "config.json")
+    return tmp_path / "config.json"
+
+
+def test_a_key_is_not_used_when_saving_it_failed(settings_file):
+    client = TestClient(app, raise_server_exceptions=False)
+    with patch("living_storyworld.settings.write_json", side_effect=OSError("No space left on device")):
+        assert client.put("/api/settings", json={"openai_api_key": "sk-" + "a" * 20}).status_code == 500
+    assert get_api_key_for_provider("openai") is None
+
+
+def test_a_key_from_the_environment_is_never_saved_or_deleted(settings_file, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "from-the-environment")
+    client = TestClient(app)
+    assert client.put("/api/settings", json={"openai_api_key": "sk-" + "a" * 20}).status_code == 200
+    settings = client.get("/api/settings").json()
+    assert settings["has_openai_key"] and settings["key_variables"] == {"openai": "OPENAI_API_KEY"}
+    assert get_api_key_for_provider("openai") == "from-the-environment"
+    assert "from-the-environment" not in settings_file.read_text(encoding="utf-8")
+
+    client.post("/api/settings/clear-keys")
+    assert load_user_settings().openai_api_key is None
+    assert get_api_key_for_provider("openai") == "from-the-environment"
+
+
 class TestGetAvailableTextProviders:
     """Test getting list of available text providers."""
 
-    def test_no_providers_configured(self, monkeypatch):
+    def test_no_providers_configured(self):
         """Test when no API keys are configured."""
-        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY"]:
-            monkeypatch.delenv(var, raising=False)
-
         settings = UserSettings(text_provider="gemini")
         providers = get_available_text_providers(settings)
 
         assert providers == []
 
-    def test_single_provider(self, monkeypatch):
+    def test_single_provider(self):
         """Test with single provider configured."""
-        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"]:
-            monkeypatch.delenv(var, raising=False)
-
         settings = UserSettings(
             text_provider="gemini",
             gemini_api_key="test-key",
@@ -299,11 +316,8 @@ class TestGetAvailableTextProviders:
 
         assert providers == ["gemini"]
 
-    def test_saved_keys_do_not_enable_other_providers(self, monkeypatch):
+    def test_saved_keys_do_not_enable_other_providers(self):
         """Only the chosen service may receive a generation request."""
-        for var in ["OPENAI_API_KEY", "GEMINI_API_KEY"]:
-            monkeypatch.delenv(var, raising=False)
-
         settings = UserSettings(
             text_provider="openai",
             openai_api_key="openai-key",

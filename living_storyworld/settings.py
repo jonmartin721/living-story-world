@@ -27,6 +27,15 @@ CONFIG_PATH = _config_dir() / "config.json"
 
 READER_FONTS = {"literata", "georgia", "figtree"}
 
+# Where a service's key is saved, and the environment variable that is used before it
+API_KEYS = {
+    "openai": ("openai_api_key", "OPENAI_API_KEY"),
+    "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY"),
+    "gemini": ("gemini_api_key", "GEMINI_API_KEY"),
+    "local": ("local_api_key", "LOCAL_API_KEY"),
+    "horde": ("horde_api_key", "HORDE_API_KEY"),
+}
+
 
 @dataclass
 class UserSettings:
@@ -128,19 +137,10 @@ def get_api_key_for_provider(
     Returns:
         API key string or None if not found
     """
-    s = settings or load_user_settings()
-
-    # Check environment first, then settings
-    key_map = {
-        "horde": (os.environ.get("HORDE_API_KEY"), s.horde_api_key),
-        "openai": (os.environ.get("OPENAI_API_KEY"), s.openai_api_key),
-        "openrouter": (os.environ.get("OPENROUTER_API_KEY"), s.openrouter_api_key),
-        "gemini": (os.environ.get("GEMINI_API_KEY"), s.gemini_api_key),
-        "local": (os.environ.get("LOCAL_API_KEY"), s.local_api_key),
-    }
-
-    env_key, settings_key = key_map.get(provider, (None, None))
-    return env_key or settings_key
+    if provider not in API_KEYS:
+        return None
+    setting, variable = API_KEYS[provider]
+    return os.environ.get(variable) or getattr(settings or load_user_settings(), setting)
 
 
 def get_available_text_providers(settings: Optional[UserSettings] = None) -> list[str]:

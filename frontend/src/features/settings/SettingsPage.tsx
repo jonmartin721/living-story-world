@@ -218,7 +218,7 @@ export function SettingsPage({
             <KeyField
               key={connection.id}
               connection={connection}
-              saved={!!settings[connection.status]}
+              settings={settings}
               onSave={save}
             />
           ))}
@@ -441,7 +441,8 @@ export function SettingsPage({
             )
           }
         >
-          Keys from an environment file come back after a restart.
+          {!!Object.keys(settings.key_variables).length &&
+            "Keys set in the environment stay."}
         </Confirmation>
       )}
     </Page>
