@@ -130,7 +130,7 @@ You can look around first. Skip to step 2 and click **Read a sample** for a stor
 ollama pull muse-glimmer-1.5
 ```
 
-**2. Start the app.** Download it for [Windows](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-windows-x64.exe), [macOS](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-macos-arm64) (Apple silicon) or [Linux](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-linux-x64), put it in its own folder and start it there. Your worlds are saved next to it.
+**2. Start the app.** Download it for [Windows](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-windows-x64.exe), [macOS](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-macos-arm64) (Apple silicon) or [Linux](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-linux-x64), and put it in a folder of its own. Your worlds are saved next to it.
 
 <details>
 <summary>If your computer blocks it</summary>

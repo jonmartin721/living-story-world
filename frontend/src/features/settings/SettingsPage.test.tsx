@@ -435,6 +435,9 @@ describe("API keys", () => {
 
 it("saves how new worlds start", async () => {
   const { onChange, open } = await show("worlds");
+  expect(
+    screen.getByText("Worlds are saved in C:\\Stories\\worlds"),
+  ).toBeInTheDocument();
   await choose("Story type", "gothic-horror");
   expect(onChange).toHaveBeenCalledWith({ default_preset: "gothic-horror" });
   await choose("Art style", "gouache");

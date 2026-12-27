@@ -26,6 +26,7 @@ from ..settings import (
     load_user_settings,
     save_user_settings,
 )
+from ..storage import WORLDS_DIR
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -122,6 +123,8 @@ class SettingsResponse(BaseModel):
     reader_font_size: str
     reader_colors: str
 
+    worlds_folder: str
+
 
 class SettingsUpdateRequest(BaseModel):
     # Provider selections
@@ -193,6 +196,7 @@ async def get_settings():
         reader_font_family=settings.reader_font_family,
         reader_font_size=settings.reader_font_size,
         reader_colors=settings.reader_colors,
+        worlds_folder=str(WORLDS_DIR),
     )
 
 

@@ -12,6 +12,7 @@ from living_storyworld.storage import (
     free_slug,
     read_json,
     read_text,
+    resolve_storage_root,
     slugify,
     validate_slug,
     world_dirs,
@@ -121,6 +122,34 @@ class TestValidateSlug:
     def test_hyphens_allowed_in_middle(self):
         assert validate_slug("my-long-world-name") == "my-long-world-name"
         assert validate_slug("test-123-abc") == "test-123-abc"
+
+
+class TestLibraryOfTheDownloadedApp:
+    @pytest.fixture
+    def folders(self, tmp_path, monkeypatch):
+        """Where the app is, where it is started from and the user's own folder."""
+        for name in ("app", "started", "home"):
+            (tmp_path / name).mkdir()
+        monkeypatch.delenv("LIVING_STORYWORLD_ROOT")
+        monkeypatch.setattr("sys.frozen", True, raising=False)
+        monkeypatch.setattr("sys.executable", str(tmp_path / "app" / "LivingStoryworld.exe"))
+        monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
+        monkeypatch.chdir(tmp_path / "started")
+        return tmp_path
+
+    def test_it_is_next_to_the_app(self, folders):
+        assert resolve_storage_root() == folders / "app"
+        (folders / "app" / "worlds").mkdir()
+        (folders / "started" / "worlds").mkdir()
+        assert resolve_storage_root() == folders / "app"
+
+    def test_one_from_an_earlier_version_is_still_found(self, folders):
+        (folders / "started" / "worlds").mkdir()
+        assert resolve_storage_root() == folders / "started"
+
+    def test_it_is_in_the_users_folder_if_the_app_is_in_a_protected_one(self, folders, monkeypatch):
+        monkeypatch.setattr("os.access", lambda folder, mode: folder != folders / "app")
+        assert resolve_storage_root() == folders / "home" / "Living Storyworld"
 
 
 def test_new_worlds_get_a_free_folder_name(tmp_path, monkeypatch):

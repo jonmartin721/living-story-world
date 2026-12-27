@@ -560,6 +560,10 @@ a.pill:hover,
   font-weight: 400;
 }
 
+.note--path {
+  overflow-wrap: anywhere;
+}
+
 .note--warning {
   padding: 12px 16px;
   border-radius: 12px;

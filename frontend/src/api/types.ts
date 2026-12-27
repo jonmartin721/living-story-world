@@ -143,6 +143,7 @@ export type SettingsResponse = {
   reader_font_family: string;
   reader_font_size: string;
   reader_colors: string;
+  worlds_folder: string;
 };
 
 export type SettingsUpdateRequest = {

@@ -29,9 +29,12 @@ def resolve_storage_root() -> Path:
     configured_root = os.environ.get("LIVING_STORYWORLD_ROOT")
     if configured_root:
         return Path(configured_root).expanduser().resolve()
-    if getattr(sys, "frozen", False):
-        return Path.cwd().resolve()
-    return Path(__file__).resolve().parent.parent
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parent.parent
+    # Next to the downloaded app. Up to 3.1 it was the folder the app was started from.
+    app = Path(sys.executable).resolve().parent
+    library = next((folder for folder in (app, Path.cwd().resolve()) if (folder / "worlds").is_dir()), None)
+    return library or (app if os.access(app, os.W_OK) else Path.home() / "Living Storyworld")
 
 
 ROOT = resolve_storage_root()

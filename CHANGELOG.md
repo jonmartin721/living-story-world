@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - The command line can choose the service that writes and the one that draws, pick what happens next, and set the story type of a new world
-- Settings shows which API keys come from the environment
+- Settings shows which API keys come from the environment, and where your worlds are saved
 - The interface includes the licenses of the packages and fonts it uses
 
 ### Changed
@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `setup` on the command line only asks for an API key when the service you choose needs one
 
 ### Fixed
+- The downloaded app keeps its worlds next to itself, wherever it's started from. A library it already has in the folder it's started from is still found
 - An API key that is set in the environment is no longer copied into the settings file or removed from use by **Delete all keys**. A new key that couldn't be saved is no longer used
 - Mistakes on the command line are explained in a sentence instead of a Python traceback, and `use` no longer accepts a world with the wrong capitals
 - A picture that is drawn again on the command line can be undone in the app. Asking for one for a chapter that doesn't exist no longer draws anything

@@ -30,6 +30,7 @@ export const settings: SettingsResponse = {
   has_openrouter_key: false,
   has_gemini_key: false,
   key_variables: {},
+  worlds_folder: "C:\\Stories\\worlds",
 };
 
 export const chapter = (

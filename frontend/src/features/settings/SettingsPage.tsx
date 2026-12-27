@@ -206,6 +206,9 @@ export function SettingsPage({
               ))}
             </select>
           </label>
+          <p className="note note--path">
+            Worlds are saved in {settings.worlds_folder}
+          </p>
         </>
       );
     if (section === "keys")
