@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Correct what the story remembers. In **People** you can change or delete a person or a place, join two entries for the same person, and rewrite the summary of a chapter. The next chapters are written with your corrections, and they stay when you rewrite a chapter or go back to a version
 - The command line can choose the service that writes and the one that draws, pick what happens next, and set the story type of a new world
 - Settings shows which API keys come from the environment, and where your worlds are saved
-- The interface includes the licenses of the packages and fonts it uses
+- The licenses of the packages and fonts in the app, with a link at the bottom of Settings
+- On a phone, the player has a menu to change the voice and speed and to skip paragraphs
 
 ### Changed
 - Worlds made on the command line end their chapters with a choice, as in the app, and take their art style from Settings. The next chapter waits until you choose, where it used to pick one at random. Add `--choice random` to keep that, or `--no-choices` when you make the world
 - `setup` on the command line only asks for an API key when the service you choose needs one
+- A chapter is recorded a little ahead of where you listen, and not while it's paused. Before, starting it recorded all of it
 
 ### Fixed
 - On Windows, the app no longer stops answering until you restart it when a page gives up on a connection too early
@@ -33,6 +35,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - If the file of a chapter is missing, the reader says where it should be
 - People are found in the description of a picture when their name is in capitals or in a language without spaces, so they are drawn with their own looks
 - One very long description no longer keeps everyone else out of what the model is told
+
+Local models:
+- Nothing is sent to an Ollama model when the app can't tell whether it runs on your computer or on Ollama's servers, and such models are no longer listed when Ollama is added as another local server
+- Everything the app sends now fits in the context size of the model, with long notes, many people or a long chapter. When your own notes and instructions take up too much of it, the app says so
+- When a server says that it stopped because of an error, the chapter counts as cut off instead of finished. A model that only reasons and never writes is stopped
+- When you switch to a server that isn't running yet, the app no longer asks it for the model of the server before
+- On the first start, the app no longer replaces an Ollama address you chose, and a server without models has no **Use** button
+- A random idea comes from the service you had when you asked for it
+
+Listening and exported books:
+- An error from the speech server is no longer saved as if it was a recording
+- A chapter is read in one voice when you didn't choose one, and long sentences in every language are split before they are too long for the server
+- An exported book says which language it's in, and Arabic and Hebrew are written from right to left
+- Covers show titles in more alphabets, and long words no longer run off them
+- A book has the same identity after you rewrite its first chapter, so a bookshelf replaces it instead of adding another
+
+Pictures:
+- The FLUX.2 klein files are found in every folder of ComfyUI
+- Small pictures are no longer enlarged and blurred in the library
+
+The interface:
+- Fields have an edge you can see, and small text is readable in the colors of every picture
+- **Join**, **Delete** and **Discard** are readable in the light colors
+- Very long titles no longer go behind the buttons at the top of the library
+- A message no longer covers the menu for text and colors
+- Search marks words such as "Straße" when you look for "strasse"
+- Screen readers read the fields in Settings without the text of the button beside them
+
+The desktop app and the command line:
+- The desktop app finishes what it's doing before it closes, and says at once when it can't start instead of after 30 seconds
+- A setting in the settings file that isn't one of the choices goes back to its default
+- The command line explains how to rename a world folder it can't open, and which ports exist
 
 ### Removed
 - The `tick` command, which only added to a number that nothing used
