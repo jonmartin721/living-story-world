@@ -122,6 +122,13 @@ class TestLoadUserSettings:
         assert (settings.image_provider, settings.default_image_model) == ("none", "")
         assert settings.default_preset == "noir-mystery"
 
+    def test_a_wrong_value_only_costs_that_setting(self, tmp_path, monkeypatch):
+        config_path = tmp_path / "config.json"
+        saved = {"local_context_tokens": "automatic", "default_preset": None, "text_provider": "gemini", "gemini_api_key": "key"}
+        config_path.write_text(json.dumps(saved))
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        assert load_user_settings() == UserSettings(text_provider="gemini", gemini_api_key="key")
+
     @pytest.mark.parametrize("saved, now", [("Georgia", "literata"), ("sans-serif", "figtree"), ("georgia", "georgia")])
     def test_fonts_from_before_the_new_look(self, tmp_path, monkeypatch, saved, now):
         config_path = tmp_path / "config.json"
@@ -164,6 +171,14 @@ class TestSaveUserSettings:
 
         loaded_data = json.loads(config_path.read_text())
         assert loaded_data["text_provider"] == "new"
+
+    def test_a_damaged_file_is_kept_when_settings_are_saved(self, tmp_path, monkeypatch):
+        config_path = tmp_path / "config.json"
+        config_path.write_text('{"openai_api_key": "key",')
+        monkeypatch.setattr("living_storyworld.settings.CONFIG_PATH", config_path)
+        save_user_settings(load_user_settings())
+        assert "key" in (tmp_path / "config.damaged.json").read_text()
+        assert load_user_settings() == UserSettings()
 
     def test_a_failed_save_keeps_the_settings_from_before(self, tmp_path, monkeypatch):
         config_path = tmp_path / "config.json"

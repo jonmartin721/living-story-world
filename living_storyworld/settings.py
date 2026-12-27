@@ -5,12 +5,12 @@ import logging
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Optional, get_type_hints
 
 from dotenv import load_dotenv
 
 from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS
-from .storage import read_text, write_json
+from .storage import read_json, read_text, write_json
 
 # Load environment variables from .env file if present
 load_dotenv()
@@ -73,16 +73,24 @@ def load_user_settings() -> UserSettings:
     try:
         if CONFIG_PATH.exists():
             data = json.loads(read_text(CONFIG_PATH))
-            # Filter out unknown fields to support forward compatibility
-            valid_fields = {f.name for f in UserSettings.__dataclass_fields__.values()}
-            filtered_data = {k: v for k, v in data.items() if k in valid_fields}
-            return _up_to_date(UserSettings(**filtered_data))
-    except json.JSONDecodeError as e:
-        logging.warning(f"Failed to parse settings file {CONFIG_PATH}: {e}")
+            return _up_to_date(UserSettings(**_usable(data)))
     except Exception as e:
         logging.error(f"Unexpected error loading settings: {e}")
 
     return UserSettings()
+
+
+def _usable(data: dict) -> dict:
+    """The settings this version knows. One with the wrong kind of value goes back to its default."""
+    usable = {}
+    for name, kind in get_type_hints(UserSettings).items():
+        if name not in data:
+            continue
+        if isinstance(data[name], kind):
+            usable[name] = data[name]
+        else:
+            logging.warning("Ignored the setting %s: %r is not valid", name, data[name])
+    return usable
 
 
 def _up_to_date(s: UserSettings) -> UserSettings:
@@ -101,6 +109,10 @@ def save_user_settings(s: UserSettings) -> None:
 
     API keys are stored in plain text. On macOS and Linux only the user can read the file.
     """
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if CONFIG_PATH.exists() and not isinstance(read_json(CONFIG_PATH), dict):
+        # It may still have the user's API keys.
+        CONFIG_PATH.replace(CONFIG_PATH.with_name("config.damaged.json"))
     write_json(CONFIG_PATH, asdict(s))
 
 
