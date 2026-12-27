@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
 from PIL import Image
 
 from living_storyworld.api import chapters
@@ -25,6 +24,7 @@ from living_storyworld.reading import save_reading
 from living_storyworld.storage import delete_leftovers, deleted_name
 from living_storyworld.webapp import app
 from living_storyworld.world import DamagedWorldError, load_world, save_world
+from tests.conftest import LoadedPage
 
 
 @pytest.fixture
@@ -45,7 +45,7 @@ def world(stored_world, monkeypatch):
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return LoadedPage(app)
 
 
 def test_a_chapters_people_have_their_full_names(client, world):
@@ -141,6 +141,7 @@ class TestFolders:
             ("world.json", "{", "Its world.json is damaged."),
             ("world.json", '{"chapters": [{"number": 1}]}', "Its world.json is damaged."),
             ("world.json", '{"characters": []}', "Its world.json is damaged."),
+            ("world.json", '"oops"', "Its world.json is damaged."),
             ("config.json", "[]", "Its config.json is damaged."),
             ("world.json", None, "Its world.json is missing."),
         ],

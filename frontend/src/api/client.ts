@@ -13,6 +13,7 @@ import type {
   RandomWorldResponse,
   Sample,
   SearchHit,
+  Services,
   SettingsResponse,
   SettingsUpdateRequest,
   SpeechServer,
@@ -23,6 +24,7 @@ import type {
   WorldSummary,
 } from "./types";
 import { latestOf } from "../shared/latest";
+import { ServicesChanged } from "./errors";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -42,18 +44,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     let detail = response.statusText;
+    let services: Services | undefined;
     try {
       const payload = (await response.json()) as {
-        detail?: string | { error?: string } | unknown[];
+        detail?: string | { error?: string; services?: Services } | unknown[];
       };
       if (typeof payload.detail === "string") detail = payload.detail;
-      else if (payload.detail && !Array.isArray(payload.detail))
+      else if (payload.detail && !Array.isArray(payload.detail)) {
         detail = payload.detail.error ?? detail;
-      else if (Array.isArray(payload.detail))
+        services = payload.detail.services;
+      } else if (Array.isArray(payload.detail))
         detail = "Please check the form values and try again.";
     } catch {
       // The response body has already been consumed by json(). Keep the status message.
     }
+    if (services) throw new ServicesChanged(detail, services);
     throw new Error(detail || "Request failed");
   }
 
@@ -69,18 +74,18 @@ const since = (latest = "") => `?latest=${encodeURIComponent(latest)}`;
 const ofPage = (world: WorldDetail, path: string) =>
   `/api/worlds/${world.config.slug}/${path}${since(latestOf(world))}`;
 
-/** A correction, with what the page has now, so that it can't undo one from another page. */
-function corrected(
+/** What the page has in some fields, so that it can't undo a change from another page. */
+function shown(
   world: WorldDetail,
   kind: EntryKind,
   id: string,
-  changes: Correction,
+  fields: string[] = ["name", "description", "looks", "status"],
 ) {
   const entry: { [field in keyof Correction]?: string | null } =
     world.state[kind][id];
-  const fields = Object.keys(changes) as (keyof Correction)[];
-  const shown = fields.map((field) => [field, entry[field] ?? null]);
-  return { ...changes, shown: Object.fromEntries(shown) };
+  return Object.fromEntries(
+    fields.map((field) => [field, entry[field as keyof Correction] ?? null]),
+  );
 }
 
 /** The address of a short recording in one voice. */
@@ -177,7 +182,11 @@ export const api = {
   startChapterGeneration: (
     slug: string,
     latest: string,
-    input: ChapterOptions & { choice_id?: string; own_choice?: string },
+    input: ChapterOptions & {
+      services?: Services;
+      choice_id?: string;
+      own_choice?: string;
+    },
   ) =>
     request<{ job_id: string }>(
       `/api/worlds/${slug}/chapters${since(latest)}`,
@@ -187,7 +196,7 @@ export const api = {
     slug: string,
     latest: string,
     chapterNumber: number,
-    input: ChapterOptions & { change?: string },
+    input: ChapterOptions & { services?: Services; change?: string },
   ) =>
     request<{ job_id: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/reroll${since(latest)}`,
@@ -227,7 +236,10 @@ export const api = {
   ) =>
     request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
       method: "PUT",
-      body: JSON.stringify(corrected(world, kind, id, changes)),
+      body: JSON.stringify({
+        ...changes,
+        shown: shown(world, kind, id, Object.keys(changes)),
+      }),
     }),
   joinEntries: (
     world: WorldDetail,
@@ -240,12 +252,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({
         into,
-        changes: corrected(world, kind, id, changes),
+        into_shown: shown(world, kind, into),
+        changes: { ...changes, shown: shown(world, kind, id) },
       }),
     }),
   forgetEntry: (world: WorldDetail, kind: EntryKind, id: string) =>
     request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
       method: "DELETE",
+      body: JSON.stringify(shown(world, kind, id)),
     }),
   correctSummary: (world: WorldDetail, chapterNumber: number, summary: string) =>
     request<void>(ofPage(world, `chapters/${chapterNumber}/summary`), {

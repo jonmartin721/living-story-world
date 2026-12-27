@@ -2,14 +2,14 @@ import asyncio
 import json
 import threading
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from living_storyworld.api import chapters
 from living_storyworld.api.chapter_progress import ChapterProgress
-from living_storyworld.api.chapters import ChapterGenerateRequest
+from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
 from living_storyworld.chapter_jobs import run_chapter_job
 from living_storyworld.exceptions import LivingStoryworldError
 from living_storyworld.models import (
@@ -323,6 +323,27 @@ async def test_the_services_are_those_of_when_the_chapter_was_started(stored_wor
     monkeypatch.setattr(chapters, "load_user_settings", lambda: UserSettings(text_provider="gemini"))
     await asyncio.sleep(0.01)
     assert used == ["local"]
+
+
+@pytest.mark.asyncio
+async def test_a_chapter_only_goes_to_the_services_it_was_asked_for_with(stored_world, monkeypatch):
+    run = AsyncMock()
+    monkeypatch.setattr(chapters, "run_chapter_job", run)
+    settings = UserSettings(text_provider="local", local_base_url="http://desk:8080/v1", image_provider="openai")
+    monkeypatch.setattr(chapters, "load_user_settings", lambda: settings)
+    now = {"text_provider": "local", "text_address": "http://desk:8080/v1", "image_provider": "openai", "image_address": ""}
+    slug = stored_world[0].slug
+    for other in ({"text_provider": "gemini"}, {"text_address": "http://attic:8080/v1"}, {"image_provider": "none"}):
+        with pytest.raises(HTTPException) as refused:
+            await chapters.start_chapter_generation(slug, ChapterGenerateRequest(services={**now, **other}))
+        assert refused.value.status_code == 409 and refused.value.detail["services"] == now
+    without_picture = {**now, "image_provider": "none"}
+    with pytest.raises(HTTPException) as refused:
+        await chapters.reroll_chapter(slug, 1, ChapterRewriteRequest(services=now, no_images=True))
+    assert refused.value.detail["services"] == without_picture
+    await chapters.reroll_chapter(slug, 1, ChapterRewriteRequest(services=without_picture, no_images=True))
+    await asyncio.sleep(0.01)
+    run.assert_awaited_once()
 
 
 @pytest.mark.asyncio

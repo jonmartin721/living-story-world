@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Generator
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 
 # Unit tests must not pick up the developer's real credentials from .env, or change their worlds and settings.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
@@ -24,7 +26,18 @@ from living_storyworld.models import (
 )
 from living_storyworld.settings import API_KEYS, UserSettings
 from living_storyworld.storage import world_dirs
-from living_storyworld.world import save_world
+from living_storyworld.world import load_world, save_world
+
+
+class LoadedPage(TestClient):
+    """Says which chapter is the latest one, like a page that was just loaded."""
+
+    def request(self, method, url, params=None, **options):
+        world = re.match(r"/api/worlds/([^/]+)/(chapters|characters|locations)", url)
+        if world and method != "GET" and params is None:
+            state = load_world(world[1])[1]
+            params = {"latest": state.chapters[-1].filename if state.chapters else ""}
+        return super().request(method, url, params=params, **options)
 
 
 def pytest_unconfigure():

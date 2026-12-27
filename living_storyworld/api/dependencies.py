@@ -7,17 +7,29 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated, Optional, Tuple
 
-from fastapi import HTTPException, Query
+from fastapi import Depends, HTTPException, Query
 from fastapi import Path as PathParam
 
 from ..models import WorldConfig, WorldState
 from ..storage import WORLDS_DIR, validate_slug
 from ..world import load_world
 
-Latest = Annotated[
-    Optional[str],
-    Query(description="The file of the latest chapter on the page, empty for none. If it is another one by now, nothing changes"),
-]
+
+def _latest(
+    latest: Optional[str] = Query(
+        None,
+        description="The file of the latest chapter on the page, empty for none. If it is another one by now, nothing changes",
+    ),
+) -> str:
+    if latest is None:
+        # Pages from before 3.2 don't say.
+        raise HTTPException(
+            status_code=409, detail="This page is from an older version of the app. Reload it, then try again."
+        )
+    return latest
+
+
+Latest = Annotated[Optional[str], Depends(_latest)]
 
 # Thread executor for blocking operations
 executor = ThreadPoolExecutor(max_workers=4)

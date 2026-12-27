@@ -16,6 +16,7 @@ export const settings: SettingsResponse = {
   image_provider: "none",
   ollama_base_url: "http://127.0.0.1:11434/v1",
   local_base_url: "http://127.0.0.1:1234/v1",
+  comfyui_base_url: "http://127.0.0.1:8188",
   local_context_tokens: 0,
   default_text_model: "",
   default_image_model: "",

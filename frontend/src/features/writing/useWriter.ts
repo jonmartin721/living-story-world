@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
+import { ServicesChanged } from "../../api/errors";
 import type {
   ChapterOptions,
   FinishedChapter,
+  Services,
   SettingsResponse,
 } from "../../api/types";
 import { useEventStream } from "../../hooks/useEventStream";
 import { readSaved, save } from "../../shared/storage";
-import { servicesAway } from "../settings/services";
+import { newlyAway, servicesOf } from "../settings/services";
 
 const queueKey = "storyworld.queue";
 
@@ -19,8 +21,8 @@ export type WritingRequest = {
   latest: string;
   /** The ones at the time. They can change while it waits. */
   options: ChapterOptions;
-  /** The services outside the network that the reader knew it would go to. */
-  services?: string[];
+  /** The only ones it may go to. Unless given, they are those in Settings at the time. */
+  services?: Services;
 } & (
   | { kind: "next"; choice_id?: string; own_choice?: string }
   | { kind: "rewrite"; change?: string }
@@ -44,6 +46,10 @@ export type Failure = {
   /** The text of a chapter that could not be saved. */
   unsaved?: string;
 };
+
+/** With the services in Settings by then. */
+const again = (request?: WritingRequest) =>
+  request && { ...request, services: undefined };
 
 /** Writes one chapter at a time. Requests made meanwhile wait for their turn. */
 export function useWriter({
@@ -87,7 +93,7 @@ export function useWriter({
       onError: async (message, unsaved) => {
         const { slug, request } = job!;
         await onFailed(slug);
-        fail({ slug, message, request, unsaved });
+        fail({ slug, message, request: again(request), unsaved });
         setJob(null);
       },
       onStopped: () => {
@@ -99,35 +105,45 @@ export function useWriter({
   const stage = job ? (stream.progress?.stage ?? "init") : "";
   const number = stream.progress?.number ?? job?.number;
 
-  const launch = async (request: WritingRequest, waited = false) => {
-    const { slug, latest, options, services } = request;
+  const send = (request: WritingRequest) => {
+    const { slug, latest, number, services } = request;
+    const options = { ...request.options, services };
+    return request.kind === "next"
+      ? api.startChapterGeneration(slug, latest, {
+          ...options,
+          choice_id: request.choice_id,
+          own_choice: request.own_choice,
+        })
+      : api.rerollChapter(slug, latest, number, {
+          ...options,
+          change: request.change,
+        });
+  };
+
+  const launch = async (request: WritingRequest) => {
+    const { slug, number } = request;
     setStarting(request);
     setSaved(false);
     setStoppedAt("");
     try {
-      if (waited && services) {
-        const now = servicesAway(await api.getSettings(), options);
-        const added = now.filter((service) => !services.includes(service));
-        if (added.length) {
-          const message = `Settings changed while this chapter was waiting. It would now go to ${added.join(" and ")}.`;
-          fail({ slug, message, request, action: "Write it" });
+      let started;
+      try {
+        started = await send(request);
+      } catch (reason) {
+        if (!(reason instanceof ServicesChanged)) throw reason;
+        const now = { ...request, services: reason.services };
+        const news = newlyAway(request.services!, now.services);
+        if (news) {
+          const message = `Settings changed since you asked for this chapter. It would now be ${news}.`;
+          fail({ slug, message, request: now, action: "Write it" });
           return;
         }
+        started = await send(now);
       }
-      const { job_id } =
-        request.kind === "next"
-          ? await api.startChapterGeneration(slug, latest, {
-              ...options,
-              choice_id: request.choice_id,
-              own_choice: request.own_choice,
-            })
-          : await api.rerollChapter(slug, latest, request.number, {
-              ...options,
-              change: request.change,
-            });
-      setJob({ slug, id: job_id, number: request.number, request });
+      setJob({ slug, id: started.job_id, number, request });
     } catch (reason) {
-      fail({ slug, message: (reason as Error).message, request });
+      const { message } = reason as Error;
+      fail({ slug, message, request: again(request) });
     } finally {
       setStarting(null);
     }
@@ -148,7 +164,7 @@ export function useWriter({
     if (!queued.length || job || starting || waiting || blocked) return;
     const [next, ...later] = queued;
     setQueued(later);
-    void launch(next, true);
+    void launch(next);
   }, [queued, job, starting, waiting, blocked]);
 
   const current = job
@@ -172,9 +188,12 @@ export function useWriter({
     queued,
     failures,
     start(wanted: WritingRequest) {
-      const request = settings
-        ? { ...wanted, services: servicesAway(settings, wanted.options) }
-        : wanted;
+      const request = {
+        ...wanted,
+        services:
+          wanted.services ??
+          (settings ? servicesOf(settings, wanted.options) : undefined),
+      };
       setFailures((all) =>
         all.flatMap((failure) => {
           if (failure.slug !== request.slug) return [failure];

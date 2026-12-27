@@ -150,13 +150,13 @@ export type SettingsResponse = {
   key_variables: Record<string, string>;
   speech_base_url: string;
   speech_voice: string;
-  comfyui_base_url?: string;
+  comfyui_base_url: string;
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
   local_reasoning_effort?: string;
   local_context_tokens?: number;
-  ollama_base_url?: string;
-  local_base_url?: string;
+  ollama_base_url: string;
+  local_base_url: string;
   global_instructions?: string | null;
   default_style_pack: string;
   default_preset: string;
@@ -252,6 +252,14 @@ export type RandomWorldResponse = {
 export type ChapterOptions = {
   no_images: boolean;
   chapter_length: "short" | "medium" | "long";
+};
+
+/** What writes and illustrates a chapter. The addresses are those of the reader's own servers. */
+export type Services = {
+  text_provider: string;
+  text_address: string;
+  image_provider: string;
+  image_address: string;
 };
 
 export type SearchHit = {

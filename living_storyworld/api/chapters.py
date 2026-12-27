@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
-from ..corrections import keep_corrections
+from ..corrections import drop_unused, keep_corrections
 from ..generator import find_chapter_scene_path, serialize_chapter_response
 from ..image import delete_unused_pictures
 from ..models import Chapter, WorldState
@@ -36,12 +36,24 @@ _JOB_TTL = 600
 _MAX_FINISHED_JOBS = 100
 
 
+class Services(BaseModel):
+    """What writes and illustrates a chapter. The addresses are those of your own servers."""
+
+    text_provider: str
+    text_address: str = ""
+    image_provider: str = "none"
+    image_address: str = ""
+
+
 class ChapterOptions(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     no_images: bool = False
     chapter_length: str = Field(
         default="medium", description="Chapter length: short, medium, or long"
+    )
+    services: Optional[Services] = Field(
+        default=None, description="The ones to use. If Settings has others by now, nothing is sent"
     )
 
 
@@ -63,6 +75,16 @@ class VersionRequest(BaseModel):
     version: int = Field(..., ge=1)
 
 
+def _services(settings: UserSettings, request: ChapterOptions) -> Services:
+    text, image = settings.text_provider, "none" if request.no_images else settings.image_provider
+    return Services(
+        text_provider=text,
+        text_address=getattr(settings, f"{text}_base_url", ""),
+        image_provider=image,
+        image_address=getattr(settings, f"{image}_base_url", ""),
+    )
+
+
 async def _start_job(
     slug: str, request: ChapterOptions, latest: Optional[str], chapter_num: Optional[int] = None
 ) -> dict:
@@ -76,6 +98,10 @@ async def _start_job(
 
     # The services are those of this moment, even if Settings change before the job gets going.
     settings = await run_in_threadpool(load_user_settings)
+    services = _services(settings, request)
+    if request.services and request.services != services:
+        error = "Settings changed since this chapter was asked for."
+        raise HTTPException(status_code=409, detail={"error": error, "services": services.model_dump()})
     job_id = str(uuid.uuid4())
     reserve_world(slug, job_id)
     _prune_jobs()
@@ -303,6 +329,8 @@ async def _delete_chapter(slug: str, chapter_num: int, latest: Optional[str]) ->
         state.characters = restored.characters
         state.locations = restored.locations
         state.items = restored.items
+        state.absent_characters, state.absent_locations = restored.absent_characters, restored.absent_locations
+        drop_unused(state)
     await loop.run_in_executor(executor, save_world, slug, cfg, state, dirs)
     await loop.run_in_executor(
         executor, _delete_chapter_assets, dirs["base"], chapter, state
@@ -324,9 +352,11 @@ def _files(*chapters: Chapter) -> set[str]:
 
 
 def _delete_chapter_assets(base_dir: Path, chapter: Chapter, state: WorldState) -> None:
-    # In a damaged world.json, another chapter can have the same file.
-    for filename in _files(chapter) - _files(*state.chapters):
-        delete_file(base_dir / "chapters" / filename)
+    # In a damaged world.json, another chapter can have the same file. Windows and macOS ignore capitals.
+    used = {filename.lower() for filename in _files(*state.chapters)}
+    for filename in _files(chapter):
+        if filename.lower() not in used:
+            delete_file(base_dir / "chapters" / filename)
 
     # Most images are in revisions/<id>/, one folder per generated image.
     delete_small_copies(base_dir, f"scene-{chapter.number:04d}-*")

@@ -1,8 +1,9 @@
 """Choosing what happens next, rewriting a chapter and going back to an earlier version."""
 
 import asyncio
+import json
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,9 +13,11 @@ from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
 from living_storyworld.corrections import keep_corrections
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, GeneratedChapterDraft, WorldState
 from living_storyworld.prompts import chapter_messages
+from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
+from tests.conftest import LoadedPage
 
 
 def notes(*names):
@@ -54,7 +57,7 @@ def client(stored_world, monkeypatch):
     cfg.enable_choices = True
     save_world(cfg.slug, cfg, state)
     monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
-    return TestClient(app)
+    return LoadedPage(app)
 
 
 class TestVersions:
@@ -256,8 +259,89 @@ class TestVersions:
         assert "## What the reader has corrected since\n- Brina: A smuggler Looks: Bryn's looks" in request
         assert "- Brina, no longer Bryn\n" in request
 
+    @pytest.mark.asyncio
+    async def test_the_real_writer_can_rewrite_a_corrected_chapter(self, client, stored_world, monkeypatch):
+        slug = stored_world[0].slug
+        await write(slug, "Bryn waits.", notes("Bryn"))
+        client.put(f"/api/worlds/{slug}/characters/bryn", json={"name": "Brina"})
+        asked = []
+
+        def generate(messages, *, schema=None, **options):
+            asked.append(messages[-1]["content"])
+            found = json.dumps({"summary": "It rains.", "choices": [{"text": "Stay"}, {"text": "Leave"}]})
+            return TextGenerationResult(found if schema else "# Rain\n\nBrina waits in the rain.", "local", "mine", None)
+
+        writer = MagicMock()
+        writer.generate.side_effect = generate
+        writer.context_for.return_value = 8192
+        monkeypatch.setattr("living_storyworld.generator.get_text_provider", lambda *args, **options: writer)
+        queue = asyncio.Queue()
+        request = ChapterRewriteRequest(no_images=True, change="Make it rain.")
+        await run_chapter_job(slug, request, queue, "job", None, settings=UserSettings(text_provider="local"), chapter_num=1)
+        updates = [queue.get_nowait() for _ in range(queue.qsize())]
+        assert updates[-1]["chapter"]["title"] == "Rain", updates[-1]
+        assert "Make it rain." in asked[0] and "- Brina, no longer Bryn\n" in asked[0]
+
+
+    @pytest.mark.asyncio
+    async def test_a_rewrite_starts_with_the_corrections_to_who_was_there_before(self, client, stored_world):
+        slug = stored_world[0].slug
+        await write(slug, "Bryn waits.", notes("Bryn"))
+        await write(slug, "Bryn leaves.", notes("Bryn"), own_choice="Leave")
+        client.put(f"/api/worlds/{slug}/characters/bryn", json={"description": "A smuggler"})
+        told = []
+
+        def look(base, cfg, state, **options):
+            told.append(state.characters["bryn"].description)
+            return DEFAULT
+
+        with writing("Bryn stays.", notes("Bryn")) as writer:
+            writer.side_effect = look
+            request = ChapterRewriteRequest(no_images=True)
+            await run_chapter_job(slug, request, asyncio.Queue(), "job", None, settings=UserSettings(), chapter_num=2)
+        assert told == ["A smuggler"]
+
+    @pytest.mark.asyncio
+    async def test_corrections_are_gone_with_the_last_chapter_they_were_about(self, client, stored_world):
+        slug = stored_world[0].slug
+        chapters = f"/api/worlds/{slug}/chapters"
+        await write(slug, "Tomas waits.", notes("Tomas"))
+        await write(slug, "Lea arrives.", notes("Lea"), own_choice="Wait")
+        client.put(f"/api/worlds/{slug}/characters/lea", json={"name": "Nora", "description": "A thief"})
+        await write(slug, "Nobody comes.", notes("Tomas"), rewrite=2)
+        assert list(load_world(slug)[1].absent_characters) == ["lea"]
+        client.delete(f"{chapters}/2")
+        assert load_world(slug)[1].absent_characters == {}
+        await write(slug, "Lea rules.", notes("Lea"), rewrite=1)
+        (lea,) = load_world(slug)[1].characters.values()
+        assert (lea.name, lea.description) == ("Lea", None)
+        # In a version that is left, they are needed.
+        client.put(f"/api/worlds/{slug}/characters/lea", json={"name": "Queen Lea"})
+        await write(slug, "Tomas rules.", notes("Tomas"), rewrite=1)
+        await write(slug, "Olin arrives.", notes("Olin"), own_choice="Wait")
+        client.delete(f"{chapters}/2")
+        assert client.put(f"{chapters}/1/version", json={"version": 2}).status_code == 200
+        assert [person.name for person in load_world(slug)[1].characters.values()] == ["Queen Lea"]
+
 
 class TestWhatHappensNext:
+    @pytest.mark.asyncio
+    async def test_a_page_from_an_older_version_changes_nothing(self, client, stored_world):
+        """Up to 3.1 it sent the number of chapters, or nothing."""
+        slug = stored_world[0].slug
+        await write(slug, "First try.")
+        await write(slug, "Second try.", rewrite=1)
+        before = load_world(slug)[1].to_dict()
+        old_page, chapters = TestClient(app), f"/api/worlds/{slug}/chapters"
+        for answer in (
+            old_page.post(chapters, json={"after": 1, "choice_id": "choice-1"}),
+            old_page.put(f"{chapters}/1/reroll", json={}),
+            old_page.put(f"{chapters}/1/version", json={"version": 1}),
+            old_page.delete(f"{chapters}/1"),
+        ):
+            assert answer.status_code == 409 and "Reload it" in answer.json()["detail"]
+        assert load_world(slug)[1].to_dict() == before
+
     @pytest.mark.asyncio
     async def test_the_story_continues_with_the_choice_or_the_readers_own_words(self, client, stored_world):
         slug = stored_world[0].slug

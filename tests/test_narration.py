@@ -17,6 +17,7 @@ from living_storyworld.providers.speech import SpeechProvider
 from living_storyworld.settings import UserSettings
 from living_storyworld.webapp import app
 from living_storyworld.world import save_world
+from tests.conftest import LoadedPage
 
 
 @pytest.mark.parametrize(
@@ -63,7 +64,8 @@ def test_long_paragraphs_are_read_in_parts():
     parts = split_chapter("\n\n".join([paragraph, "Short one.", *endless]))
     for number, text in ((0, paragraph), (2, endless[0]), (3, endless[1])):
         assert " ".join(part.text for part in parts if part.paragraph == number) == text
-    assert all(len(part.text) <= PART_LENGTH + 1 for part in parts)
+    assert all(len(part.text) <= PART_LENGTH for part in parts)
+    assert len(split_chapter(f"{'a' * 149}. {'B' * 149}.")) == 2
     assert [part.sentences for part in parts if part.paragraph == 1] == [["Short one."]]
     assert all(part.text.endswith(("time,", "end.")) for part in parts if part.paragraph == 3)
 
@@ -291,6 +293,6 @@ class TestNarrationApi:
 
     def test_deleting_the_chapter_while_it_is_read_leaves_no_recordings(self, chapter, speech_server):
         self.speak(0)
-        speech_server.on_request = lambda: TestClient(app).delete("/api/worlds/harbor/chapters/1")
+        speech_server.on_request = lambda: LoadedPage(app).delete("/api/worlds/harbor/chapters/1")
         assert "This chapter was deleted" in self.speak(1).json()["detail"]
         assert not chapter.exists() and not list((chapter.parent.parent / "media/narration").iterdir())

@@ -8,7 +8,9 @@ import {
 } from "@testing-library/react";
 import { App } from "./App";
 import { api } from "./api/client";
+import { ServicesChanged } from "./api/errors";
 import type { ChapterSummary, WorldDetail, WorldSummary } from "./api/types";
+import { servicesOf } from "./features/settings/services";
 import { go } from "./hooks/useRoute";
 import { FakeAudio } from "./testing/fakeAudio";
 import { FakeStream } from "./testing/fakeStream";
@@ -65,7 +67,14 @@ beforeEach(() => {
   });
   vi.mocked(api.saveReading).mockResolvedValue(undefined);
   vi.mocked(api.getCurrentChapterJob).mockResolvedValue(null);
-  vi.mocked(api.startChapterGeneration).mockResolvedValue({ job_id: "job" });
+  vi.mocked(api.startChapterGeneration).mockImplementation(
+    async (_slug, _latest, { services, ...options }) => {
+      const now = servicesOf(saved, options);
+      if (services && JSON.stringify(services) !== JSON.stringify(now))
+        throw new ServicesChanged("Settings changed.", now);
+      return { job_id: "job" };
+    },
+  );
   vi.mocked(api.stopChapterJob).mockResolvedValue({ message: "Stopping" });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -406,6 +415,12 @@ describe("writing", () => {
     expect(api.startChapterGeneration).toHaveBeenCalledWith("Harbor", "chapter-0002.md", {
       no_images: false,
       chapter_length: "medium",
+      services: {
+        text_provider: "ollama",
+        text_address: "http://127.0.0.1:11434/v1",
+        image_provider: "none",
+        image_address: "",
+      },
       choice_id: "run",
       own_choice: undefined,
     });
@@ -478,18 +493,41 @@ describe("writing", () => {
     store("Harbor", chapter(3));
     await finish(chapter(3));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "It would now go to Google Gemini and OpenAI.",
+      "It would now be written by Google Gemini and illustrated by OpenAI.",
     );
-    expect(api.startChapterGeneration).toHaveBeenCalledTimes(1);
+    expect(FakeStream.all).toHaveLength(1);
+    // Only what the reader has seen
+    saved = { ...saved, text_provider: "openai" };
     click("button", "Write it");
     await waitFor(() =>
-      expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
-        "Forest",
-        "chapter-0002.md",
-        expect.objectContaining({ choice_id: "stay" }),
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "It would now be written by OpenAI.",
       ),
     );
+    expect(FakeStream.all).toHaveLength(1);
+    click("button", "Write it");
     await waitFor(() => expect(FakeStream.all).toHaveLength(2));
+    expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+      "Forest",
+      "chapter-0002.md",
+      expect.objectContaining({ choice_id: "stay" }),
+    );
+  });
+
+  it("does not ask about another server at home", async () => {
+    saved = { ...saved, text_provider: "local" };
+    details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
+    await open("Harbor", 2);
+    // In another window
+    saved = { ...saved, local_base_url: "http://media-server:8080/v1" };
+    click("button", "Run");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.startChapterGeneration).toHaveBeenLastCalledWith(
+      "Harbor",
+      "chapter-0002.md",
+      expect.objectContaining({ services: servicesOf(saved, { no_images: false, chapter_length: "medium" }) }),
+    );
   });
 
   it("keeps the text of a chapter that could not be saved until it is dismissed", async () => {
@@ -854,11 +892,11 @@ describe("writing", () => {
     vi.mocked(window.scrollTo).mockClear();
     fireEvent.click(screen.getAllByRole("button", { name: "Rewrite" })[1]);
     await waitFor(() =>
-      expect(api.rerollChapter).toHaveBeenCalledWith("Harbor", "chapter-0002.md", 2, {
+      expect(api.rerollChapter).toHaveBeenCalledWith("Harbor", "chapter-0002.md", 2, expect.objectContaining({
         no_images: false,
         chapter_length: "medium",
         change: "More rain",
-      }),
+      })),
     );
     expect(window.scrollTo).toHaveBeenCalledWith(
       expect.objectContaining({ top: 0 }),
@@ -1317,6 +1355,25 @@ describe("listening", () => {
     await screen.findByText("Text 2 of Harbor.");
     expect(screen.queryByRole("region", { name: "Narration" })).toBeNull();
     await waitFor(() => expect(audio.src).toBe(""));
+  });
+
+  it("is out of reach while the people are on top of it", async () => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: query.includes("max-width: 1100px"),
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown as MediaQueryList,
+    );
+    await listen();
+    const dock = (await player()).closest(".dock");
+    expect(dock).not.toHaveAttribute("inert");
+    click("button", "People");
+    expect(dock).toHaveAttribute("inert");
+    expect(screen.getByRole("main", { hidden: true })).toHaveAttribute("inert");
+    click("button", "Close people");
+    expect(dock).not.toHaveAttribute("inert");
   });
 
   it("can be paused from the top of the page", async () => {
