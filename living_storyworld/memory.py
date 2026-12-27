@@ -6,7 +6,7 @@ import math
 import re
 import unicodedata
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence, Union
 
 from .chapter_text import without_comments
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
@@ -37,7 +37,7 @@ def _is_part_of(short: str, full: str) -> bool:
     return set(_words(short)) < set(_words(full)) and set(_words(short)) <= set(_words(own))
 
 
-def _known(entries: dict, name: str, *, partial: bool):
+def find_entry(entries: dict, name: str, *, partial: bool = False):
     """The entry already kept under a name. partial also accepts a missing surname or title."""
     words = set(_words(name))
     exact = [entry for entry in entries.values() if set(_words(entry.name)) == words]
@@ -57,14 +57,14 @@ def _new_id(entries: dict, name: str) -> str:
 
 def people_of(chapter: Chapter, state: WorldState) -> list[Character]:
     """Who is in a chapter. Its notes may leave out a title or a surname."""
-    people = (_known(state.characters, name, partial=True) for name in chapter.characters_in_scene)
+    people = (find_entry(state.characters, name, partial=True) for name in chapter.characters_in_scene)
     return [person for person in people if person]
 
 
 def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> None:
     """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on."""
     for entry in notes.characters:
-        person = _known(state.characters, entry["name"], partial=True)
+        person = find_entry(state.characters, entry["name"], partial=True)
         if person is None:
             person = Character(id=_new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person
@@ -73,7 +73,7 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
         person.status = entry.get("status") or person.status
         person.last_seen = chapter_number
     for entry in notes.locations:
-        place = _known(state.locations, entry["name"], partial=False)
+        place = find_entry(state.locations, entry["name"])
         if place is None:
             place = Location(id=_new_id(state.locations, entry["name"]), name=entry["name"])
             state.locations[place.id] = place
@@ -115,7 +115,36 @@ def _short_names(person: Character, everyone: list[Character]) -> list[str]:
     """The first and last word of a name, unless someone else shares it or it is only a title."""
     words = person.name.split()
     taken = {word.lower() for other in everyone if other is not person for word in other.name.split()}
-    return [word for word in {words[0], words[-1]} if word.lower().rstrip(".") not in TITLES and word.lower() not in taken]
+    return [word for word in {words[0], words[-1]} if not _is_title(word) and word.lower() not in taken]
+
+
+def _is_title(word: str) -> bool:
+    return word.lower().rstrip(".") in TITLES
+
+
+def renaming(entry: Union[Character, Location], name: str, everyone: list[Character]) -> Callable[[str], str]:
+    """A function that puts a new name for a person or place into a text.
+
+    When Bryn Vale becomes Mara Vale, "Bryn" becomes "Mara". When the Keeper does, "the Keeper"
+    becomes "Mara Vale".
+    """
+    old, new = entry.name.split(), name.split()
+    old_words, new_words = entry.name.removeprefix("The "), name.removeprefix("The ")
+    in_sentence = f"the {new_words}" if name.startswith("The ") else name
+    names = {
+        # A text can have the new name already, as when Bryn becomes Bryn Vale.
+        **{known: known for known in (name, in_sentence, new_words)},
+        f"The {old_words}": name,
+        f"the {old_words}": in_sentence,
+        entry.name: name,
+    }
+    if isinstance(entry, Character) and old:
+        for word in _short_names(entry, everyone):
+            part = word if word in new else new[0] if word == old[0] else new[-1]
+            names.setdefault(word, part if _is_title(old[0]) == _is_title(new[0]) else name)
+    longest_first = sorted(filter(None, names), key=len, reverse=True)
+    pattern = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, longest_first))})(?!\w)")
+    return lambda text: pattern.sub(lambda match: names[match.group()], text)
 
 
 def _mentions(scene: str, state: WorldState) -> list[tuple[int, Character]]:
@@ -159,7 +188,7 @@ def keep_appearances(earlier: WorldState, now: WorldState) -> None:
     """
     for person_id, person in earlier.characters.items():
         same = {person_id: now.characters[person_id]} if person_id in now.characters else {}
-        latest = _known(same, person.name, partial=True) or _known(now.characters, person.name, partial=True)
+        latest = find_entry(same, person.name, partial=True) or find_entry(now.characters, person.name, partial=True)
         if latest:
             person.looks = latest.looks or person.looks
             if latest.portrait:
@@ -204,7 +233,7 @@ def _places(state: WorldState) -> list[str]:
 
 
 def _recap(chapter: Chapter) -> str:
-    lines = [f"Chapter {chapter.number}: {chapter.title}", chapter.ai_summary or chapter.summary or ""]
+    lines = [f"Chapter {chapter.number}: {chapter.title}", chapter.summary or ""]
     if chapter.chosen:
         lines.append(f"The reader then chose: {chapter.chosen.text}")
     return "\n".join(line for line in lines if line)

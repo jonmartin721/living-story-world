@@ -994,6 +994,37 @@ it("goes back to the portrait before", async () => {
   ).toContain("1.png");
 });
 
+it("shows a correction everywhere once it is saved", async () => {
+  details.Harbor.state.characters = { bryn: { id: "bryn", name: "Bryn" } };
+  details.Harbor.chapters[1].characters_in_scene = ["Bryn"];
+  const change = vi
+    .mocked(api.correctEntry)
+    .mockRejectedValueOnce(new Error("A chapter is being written"))
+    .mockImplementation(async () => {
+      details.Harbor = {
+        ...details.Harbor,
+        state: {
+          ...details.Harbor.state,
+          characters: { bryn: { id: "bryn", name: "Brina" } },
+        },
+      };
+    });
+  await open("Harbor", 2);
+  click("button", "People");
+  click("button", "Edit Bryn");
+  fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
+    target: { value: "Brina" },
+  });
+  await act(async () => click("button", "Save"));
+  expect(screen.getByRole("alert")).toHaveTextContent("being written");
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Brina");
+  await act(async () => click("button", "Save"));
+  expect(change).toHaveBeenLastCalledWith("Harbor", "characters", "bryn", {
+    name: "Brina",
+  });
+  expect(screen.getByRole("heading", { name: "Brina" })).toBeInTheDocument();
+});
+
 it("gives the focus back to the menu a dialog was opened from", async () => {
   vi.mocked(api.checkExport).mockResolvedValue(undefined);
   await open("Harbor", 2);

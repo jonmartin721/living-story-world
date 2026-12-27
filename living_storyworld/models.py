@@ -87,7 +87,6 @@ class Chapter:
     title: str
     filename: str
     summary: Optional[str] = None
-    ai_summary: Optional[str] = None  # Only in chapters from before summary held it
     scene_prompt: Optional[str] = None
     image_prompt: Optional[str] = None  # Concise prompt optimized for image generation
     characters_in_scene: List[str] = field(default_factory=list)
@@ -113,7 +112,9 @@ class Chapter:
         if isinstance(data, Chapter):
             return data
         payload = dict(data)
-        payload.pop("choice_reasoning", None)  # In worlds from before 2.0
+        # In worlds from before 2.0
+        payload.pop("choice_reasoning", None)
+        payload["summary"] = payload.pop("ai_summary", None) or payload.get("summary")
         return cls(**payload)
 
     @property

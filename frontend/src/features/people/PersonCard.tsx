@@ -1,0 +1,136 @@
+import { ImagePlus, Undo2 } from "lucide-react";
+import type { Character, Correction } from "../../api/types";
+import { IconButton } from "../../components/IconButton";
+import { portraitOf, smallPicture } from "../../shared/pictures";
+import type { Picture } from "../reader/PictureViewer";
+import {
+  CorrectionForm,
+  EditableHeading,
+  TextForm,
+  useForms,
+} from "./CorrectionForm";
+
+export function PersonCard({
+  person,
+  others,
+  slug,
+  status,
+  busy,
+  drawing,
+  canDraw,
+  onDraw,
+  onPrevious,
+  onPicture,
+  onSave,
+  onForget,
+}: {
+  person: Character;
+  others: Character[];
+  slug: string;
+  /** Whether to say what became of them. */
+  status: boolean;
+  busy: boolean;
+  drawing: boolean;
+  canDraw: boolean;
+  /** Resolves to whether it worked. */
+  onDraw: (looks: string) => Promise<boolean>;
+  onPrevious: () => void;
+  onPicture: (picture: Picture) => void;
+  onSave: (changes: Correction) => Promise<boolean>;
+  onForget: () => void;
+}) {
+  const form = useForms<"details" | "portrait">();
+  const portrait = person.portrait && portraitOf(slug, person.portrait);
+  const editing = form.open === "details";
+
+  return (
+    <article className="person" aria-busy={drawing}>
+      {portrait && (
+        <button
+          type="button"
+          className="person__portrait"
+          aria-label={`Portrait of ${person.name}`}
+          onClick={() =>
+            onPicture({
+              address: portrait,
+              label: `Portrait of ${person.name}`,
+            })
+          }
+        >
+          <img src={smallPicture(portrait)} alt="" />
+          {drawing && <i className="spinner" />}
+        </button>
+      )}
+      <div>
+        <EditableHeading
+          label={`Edit ${person.name}`}
+          busy={busy}
+          {...form.opens("details")}
+        >
+          <h3>{person.name}</h3>
+        </EditableHeading>
+        {!editing && (
+          <>
+            {person.description && <p>{person.description}</p>}
+            {status && person.status && <p>{person.status}</p>}
+            {canDraw && (
+              <div className="person__actions">
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  aria-label={`${portrait ? "New portrait" : "Draw portrait"} of ${person.name}`}
+                  {...form.opens("portrait")}
+                >
+                  <ImagePlus />
+                  {portrait ? "New portrait" : "Draw portrait"}
+                </button>
+                {person.previous_portrait && (
+                  <IconButton
+                    icon={Undo2}
+                    label={`Previous portrait of ${person.name}`}
+                    disabled={busy}
+                    onClick={onPrevious}
+                  />
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {editing && (
+        <CorrectionForm
+          what="person"
+          labels={{
+            description: "Who they are",
+            looks: "Looks",
+            ...(status && {
+              status: person.last_seen
+                ? `After chapter ${person.last_seen}`
+                : "Now",
+            }),
+          }}
+          entry={person}
+          others={others}
+          loses={person.portrait ? "Their portrait is deleted too." : undefined}
+          busy={busy}
+          onSave={onSave}
+          onForget={onForget}
+          onClose={form.close}
+        />
+      )}
+      {form.open === "portrait" && (
+        <TextForm
+          label="Looks"
+          saved={person.looks ?? ""}
+          maxLength={2000}
+          action={drawing ? "Drawing" : "Draw"}
+          busy={busy}
+          working={drawing}
+          onSubmit={onDraw}
+          onClose={form.close}
+        />
+      )}
+    </article>
+  );
+}

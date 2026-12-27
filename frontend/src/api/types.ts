@@ -84,6 +84,22 @@ export type Character = {
   portrait?: string | null;
   previous_portrait?: string | null;
   status?: string | null;
+  /** The number of the last chapter they were in. */
+  last_seen?: number | null;
+};
+
+export type Place = { id: string; name: string; description?: string | null };
+
+/** What the story keeps notes on. */
+export type EntryKind = "characters" | "locations";
+
+export type Correction = {
+  name?: string;
+  description?: string;
+  looks?: string;
+  status?: string;
+  /** Makes it one with whoever has the new name already. */
+  join?: boolean;
 };
 
 export type WorldDetail = {
@@ -91,10 +107,7 @@ export type WorldDetail = {
   state: {
     next_chapter: number;
     characters: Record<string, Character>;
-    locations: Record<
-      string,
-      { id: string; name: string; description?: string | null }
-    >;
+    locations: Record<string, Place>;
   };
   chapters: ChapterSummary[];
   colors: Palette;

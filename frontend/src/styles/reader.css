@@ -370,9 +370,9 @@
   font-weight: 600;
 }
 
-.people > h2 {
+.people section {
   margin-top: 14px;
-  padding-top: 18px;
+  padding-top: 14px;
   border-top: 1px solid var(--edge);
 }
 
@@ -389,20 +389,11 @@
   color: var(--soft);
 }
 
-.people dl {
-  display: grid;
-  gap: 12px;
-  margin-top: 12px;
-  padding-right: 8px;
-}
-
-.people dt,
 .person h3 {
   font-size: 16px;
   font-weight: 600;
 }
 
-.people dd,
 .person p {
   margin: 4px 0 0;
   color: var(--soft);
@@ -451,6 +442,23 @@
   opacity: 0.35;
 }
 
+.person__name {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* The button is taller than the line it belongs to. */
+.person__name .icon-button {
+  margin: -11px -8px -11px 0;
+}
+
+.person__name .lucide {
+  width: 17px;
+  height: 17px;
+}
+
 .person__actions {
   display: flex;
   align-items: center;
@@ -469,13 +477,28 @@
   padding: 12px 0 8px;
 }
 
+/* An empty note takes no room, but is there to be read out once it has something to say. */
+.person .note {
+  margin: 0;
+}
+
+.person .note:empty {
+  margin-top: -10px;
+}
+
+.person textarea {
+  min-height: calc(2lh + 27px);
+  resize: vertical;
+  field-sizing: content;
+}
+
 .person form label {
   display: grid;
   gap: 6px;
   color: var(--soft);
 }
 
-.person textarea {
+.person :is(input, textarea) {
   width: 100%;
   padding: 12px 14px;
   border: 1.5px solid var(--edge);

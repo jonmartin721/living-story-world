@@ -14,7 +14,19 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from .api import chapters, characters, export, generate, images, narration, sample, search, settings, worlds
+from .api import (
+    chapters,
+    characters,
+    corrections,
+    export,
+    generate,
+    images,
+    narration,
+    sample,
+    search,
+    settings,
+    worlds,
+)
 from .exceptions import describe_error
 from .providers.local import is_home_host
 from .world import DamagedWorldError
@@ -165,6 +177,8 @@ app.include_router(sample.router)
 app.include_router(chapters.router)
 app.include_router(images.router)
 app.include_router(characters.router)
+# After the characters, since an id can have slashes in it.
+app.include_router(corrections.router)
 app.include_router(narration.router)
 app.include_router(export.router)
 app.include_router(search.router)

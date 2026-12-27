@@ -327,6 +327,11 @@ export function App() {
       await run();
       await reload(chapterNumber);
     });
+  const changeNotes = (run: () => Promise<unknown>) =>
+    perform({ slug: slug!, label: "" }, async () => {
+      await run();
+      await reload();
+    });
   const actions: WorldActions = {
     chooseVersion: (n, version) =>
       changeChapter("", n, () => api.chooseVersion(slug!, n, version)),
@@ -346,6 +351,11 @@ export function App() {
       ),
     previousPortrait: (id) =>
       void changePerson("", id, () => api.usePreviousPortrait(slug!, id)),
+    correct: (kind, id, changes) =>
+      changeNotes(() => api.correctEntry(slug!, kind, id, changes)),
+    forget: (kind, id) => changeNotes(() => api.forgetEntry(slug!, kind, id)),
+    correctSummary: (n, summary) =>
+      changeNotes(() => api.correctSummary(slug!, n, summary)),
   };
 
   const openHit = (hit: SearchHit, wanted: string) => {

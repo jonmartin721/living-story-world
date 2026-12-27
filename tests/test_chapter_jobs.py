@@ -72,7 +72,6 @@ async def test_reroll_restores_context_and_persists_matching_content(stored_worl
         title="Old",
         filename="chapter-0002.md",
         summary="Must not leak",
-        ai_summary="Stale summary",
         selected_choice_id="old",
         entity_context={"characters": {}, "locations": {}, "items": {}},
     )
@@ -94,7 +93,7 @@ async def test_reroll_restores_context_and_persists_matching_content(stored_worl
     assert (base / "chapters" / chapter.filename).read_text(encoding="utf-8") == "# New\nNew story"
     assert original.read_text(encoding="utf-8") == "# Old\nOld story"
     assert chapter.selected_choice_id is None
-    assert (chapter.summary, chapter.ai_summary) == ("New summary", None)
+    assert chapter.summary == "New summary"
     assert set(saved.characters) == {"newcomer"}
 
 

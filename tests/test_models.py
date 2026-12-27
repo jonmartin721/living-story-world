@@ -57,7 +57,6 @@ class TestDataclassSerialization:
             title="The Beginning",
             filename="chapter-0001.md",
             summary="First chapter",
-            ai_summary="Hero meets mentor",
             scene_prompt="A hero in a tavern",
             characters_in_scene=["hero", "mentor"],
             choices=[

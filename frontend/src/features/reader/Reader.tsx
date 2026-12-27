@@ -12,6 +12,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   ChapterOptions,
   ChapterSummary,
+  Correction,
+  EntryKind,
   SettingsResponse,
   SettingsUpdateRequest,
   WorldDetail,
@@ -40,6 +42,13 @@ export type WorldActions = {
   previousPicture: (number: number) => void;
   drawPortrait: (id: string, looks: string) => Promise<boolean>;
   previousPortrait: (id: string) => void;
+  correct: (
+    kind: EntryKind,
+    id: string,
+    changes: Correction,
+  ) => Promise<boolean>;
+  forget: (kind: EntryKind, id: string) => Promise<boolean>;
+  correctSummary: (number: number, summary: string) => Promise<boolean>;
   deleteChapter: (number: number) => void;
 };
 
@@ -370,6 +379,9 @@ export function Reader({
           onDraw={actions.drawPortrait}
           onPrevious={actions.previousPortrait}
           onPicture={setPicture}
+          onCorrect={actions.correct}
+          onForget={actions.forget}
+          onSummary={actions.correctSummary}
           onClose={closePeople}
         />
       )}

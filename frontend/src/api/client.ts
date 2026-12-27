@@ -3,7 +3,9 @@ import type {
   ChapterOptions,
   ChapterSummary,
   Character,
+  Correction,
   DamagedWorld,
+  EntryKind,
   LocalServer,
   LocalServers,
   NarrationPart,
@@ -196,6 +198,25 @@ export const api = {
       `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait/previous`,
       { method: "PUT" },
     ),
+  correctEntry: (
+    slug: string,
+    kind: EntryKind,
+    id: string,
+    changes: Correction,
+  ) =>
+    request<void>(`/api/worlds/${slug}/${kind}/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(changes),
+    }),
+  forgetEntry: (slug: string, kind: EntryKind, id: string) =>
+    request<void>(`/api/worlds/${slug}/${kind}/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  correctSummary: (slug: string, chapterNumber: number, summary: string) =>
+    request<void>(`/api/worlds/${slug}/chapters/${chapterNumber}/summary`, {
+      method: "PUT",
+      body: JSON.stringify({ summary }),
+    }),
   deleteChapter: (slug: string, chapterNumber: number) =>
     request<{ success: boolean; message: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}`,

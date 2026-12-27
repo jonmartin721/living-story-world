@@ -30,6 +30,17 @@ The app adds as much of the story as fits the model's context size, in this orde
 
 The search for related chapters and passages runs on your computer and doesn't need an embedding model.
 
+Models get things wrong when they take these notes, so you can correct them in **People**:
+
+| Request | What it does |
+| --- | --- |
+| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person. With a name that someone else has, it's refused unless `"join":true` makes the two one |
+| `PUT /api/worlds/{slug}/locations/{id}` with `{"name":"...","description":"..."}` | The same for a place |
+| `DELETE /api/worlds/{slug}/characters/{id}` or `/locations/{id}` | Removes a person with their portrait, or a place |
+| `PUT /api/worlds/{slug}/chapters/{number}/summary` with `{"summary":"..."}` | Replaces the summary of a chapter |
+
+Each chapter is saved with the people and places as they were before it and after its other versions. A correction changes the same mistake there too, so it doesn't come back when you rewrite or delete a chapter. A new name also goes into the summaries and the notes about other people, but not into the text of the chapters.
+
 ## Writing a chapter
 
 Every chapter takes three requests:
@@ -54,7 +65,7 @@ The server is asked to enforce that shape where it supports JSON schemas. If the
 
 Only the latest chapter can be rewritten, because later ones build on it. The model gets the chapter as it is now and your note on what should change. Without a note, it starts over from the same choice.
 
-The replaced version stays in `world.json`, together with the people and places as they were after it. Going back to a version puts those back too, so the next chapter continues from the version you chose. Portraits and edited looks are the exception: they always stay as they are now.
+The replaced version stays in `world.json`, together with the people and places as they were after it. Going back to a version puts those back too, so the next chapter continues from the version you chose. Portraits, edited looks and your other corrections are the exception: they always stay as they are now.
 
 ## Progress streaming
 

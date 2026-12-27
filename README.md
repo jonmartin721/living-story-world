@@ -50,6 +50,8 @@ New characters get a portrait, and later pictures are drawn from it. If you don'
 
 Each chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now. The app fits as much of that as your model can read, and warns you when it isn't enough.
 
+Small models get some of it wrong. In **People** you can correct what the app noted about a person, a place or a chapter, and turn two entries for the same person into one.
+
 ### You choose what happens next
 
 Chapters end with three choices. Click one, or write what happens next in your own words, and the next chapter starts. You can read along while it's written and stop it at any point.

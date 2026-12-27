@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Correct what the story remembers. In **People** you can change or delete a person or a place, join two entries for the same person, and rewrite the summary of a chapter. The next chapters are written with your corrections, and they stay when you rewrite a chapter or go back to a version
 - The command line can choose the service that writes and the one that draws, pick what happens next, and set the story type of a new world
 - Settings shows which API keys come from the environment, and where your worlds are saved
 - The interface includes the licenses of the packages and fonts it uses
