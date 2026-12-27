@@ -3,10 +3,15 @@
 import socket
 import struct
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 
 import pytest
 import requests
+from starlette.applications import Starlette
+from starlette.responses import FileResponse
+from starlette.routing import Route
 
 from living_storyworld import desktop
 from living_storyworld.api import chapters
@@ -41,6 +46,33 @@ def test_a_page_that_hangs_up_early_does_not_stop_the_server():
                 page.connect_ex(("127.0.0.1", port))
                 page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
         assert requests.get(f"{url}/api/health", timeout=5).status_code == 200
+    finally:
+        server.should_exit = True
+
+
+def test_slow_pages_get_all_of_a_picture(monkeypatch, tmp_path):
+    """One of the event loops on Windows drops what doesn't fit in a connection at once."""
+    size = 2_000_000
+    (tmp_path / "picture.png").write_bytes(bytes(size))
+    route = Route("/", lambda request: FileResponse(tmp_path / "picture.png"))
+    monkeypatch.setattr("living_storyworld.webapp.app", Starlette(routes=[route]))
+    server, url = desktop.start_server(0)
+
+    def load(_):
+        with socket.socket() as page:
+            page.settimeout(5)
+            page.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+            page.connect(("127.0.0.1", int(url.rpartition(":")[2])))
+            page.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            answer = b""
+            while part := page.recv(65536):
+                answer += part
+                time.sleep(0.0005)
+            return len(answer.partition(b"\r\n\r\n")[2])
+
+    try:
+        with ThreadPoolExecutor(8) as pages:
+            assert set(pages.map(load, range(16))) == {size}
     finally:
         server.should_exit = True
 
