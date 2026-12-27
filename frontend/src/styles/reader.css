@@ -30,6 +30,7 @@
 }
 
 .pill--title small {
+  flex: none;
   color: var(--soft);
   font-size: 15px;
 }

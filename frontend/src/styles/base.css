@@ -35,6 +35,19 @@ body {
   transition: background-color 0.4s;
 }
 
+/* Titles and names can be one long word. */
+h1,
+h2,
+h3,
+b,
+strong,
+dt,
+.choice,
+.picked,
+.pager {
+  overflow-wrap: anywhere;
+}
+
 button,
 input,
 select,

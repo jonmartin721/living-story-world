@@ -92,7 +92,9 @@ export function Library({
             </Link>
           </header>
           <div className="hero__text">
-            <h1>{first.title}</h1>
+            <h1 className={first.title.length > 50 ? "small" : undefined}>
+              {first.title}
+            </h1>
             <div className="hero__row">
               <Link className="cta" to={{ page: "read", slug: first.slug }}>
                 <BookOpen />

@@ -51,6 +51,12 @@ h1 {
   padding: 150px 24px 34px 48px;
 }
 
+/* A long title stays on the part of the picture that has faded. */
+.hero__text .small {
+  font-size: clamp(30px, 3.2vw, 46px);
+  line-height: 1.12;
+}
+
 .hero__row {
   display: flex;
   flex-wrap: wrap;
