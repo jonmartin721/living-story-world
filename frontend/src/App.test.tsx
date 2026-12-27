@@ -12,7 +12,7 @@ import type { ChapterSummary, WorldDetail, WorldSummary } from "./api/types";
 import { go } from "./hooks/useRoute";
 import { FakeAudio } from "./testing/fakeAudio";
 import { FakeStream } from "./testing/fakeStream";
-import { chapter, detail, settings, summary } from "./testing/samples";
+import { chapter, colors, detail, settings, summary } from "./testing/samples";
 
 vi.mock("./api/client");
 
@@ -78,6 +78,48 @@ it("can try again when the app does not answer at first", async () => {
   expect(
     await screen.findByRole("heading", { name: "Harbor", level: 1 }),
   ).toBeInTheDocument();
+});
+
+describe("the library without worlds", () => {
+  beforeEach(() => {
+    details.Harbor = detail("Harbor");
+    worlds = [];
+    vi.mocked(api.getSample).mockResolvedValue({
+      picture: "/api/sample/picture",
+      colors: { ...colors, dark: ["#321", ...colors.dark.slice(1)] },
+    });
+  });
+
+  it("opens the sample at its first chapter", async () => {
+    vi.mocked(api.openSample).mockImplementation(async () => {
+      worlds = [summary("Harbor")];
+      return { slug: "Harbor" };
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Read a sample" }));
+    expect(document.documentElement.style.getPropertyValue("--ground")).toBe("#321");
+    expect(screen.getByRole("button", { name: "Read a sample" })).toBeDisabled();
+    expect(await screen.findByText("Text 1 of Harbor.")).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/worlds/Harbor/1");
+    expect(api.openSample).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why the sample could not be opened", async () => {
+    vi.mocked(api.openSample).mockRejectedValue(new Error("The disk is full."));
+    render(<App />);
+    const read = await screen.findByRole("button", { name: "Read a sample" });
+    fireEvent.click(read);
+    expect(await screen.findByText("The disk is full.")).toBeInTheDocument();
+    expect(read).toBeEnabled();
+  });
+
+  it("still leads to a new world when the sample is missing", async () => {
+    vi.mocked(api.getSample).mockRejectedValue(new Error("Not found"));
+    render(<App />);
+    expect(await screen.findByRole("link", { name: "New world" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Read a sample" })).toBeNull();
+    expect(screen.queryByText("Not found")).toBeNull();
+  });
 });
 
 describe("opening a world", () => {

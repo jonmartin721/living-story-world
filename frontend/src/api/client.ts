@@ -9,6 +9,7 @@ import type {
   NarrationPart,
   ProviderCatalog,
   RandomWorldResponse,
+  Sample,
   SearchHit,
   SettingsResponse,
   SettingsUpdateRequest,
@@ -66,6 +67,9 @@ export const voiceSample = (voice: string) =>
 export const api = {
   listWorlds: () => request<(WorldSummary | DamagedWorld)[]>("/api/worlds"),
   getWorld: (slug: string) => request<WorldDetail>(`/api/worlds/${slug}`),
+  getSample: () => request<Sample>("/api/sample"),
+  /** Adds the sample to the library. */
+  openSample: () => request<{ slug: string }>("/api/sample", { method: "POST" }),
   createWorld: (input: WorldInput) =>
     request<WorldSummary>("/api/worlds", {
       method: "POST",

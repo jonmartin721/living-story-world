@@ -122,6 +122,8 @@ The app never switches to a hosted service by itself. If you choose one, your st
 
 ## Quick start
 
+You can look around first. Skip to step 2 and click **Read a sample** for a finished story with four chapters.
+
 **1. Start a model server.** If you don't have one, install [Ollama](https://ollama.com/download) and download a model that fits your graphics card. The model matters more for the writing than anything else here. With 24 GB of video memory, try [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5:30b), which wrote the best chapters in testing and has an Apache 2.0 license:
 
 ```bash

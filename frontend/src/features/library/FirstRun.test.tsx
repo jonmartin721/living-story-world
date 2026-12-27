@@ -5,7 +5,7 @@ import type {
   LocalServers,
   SettingsResponse,
 } from "../../api/types";
-import { settings } from "../../testing/samples";
+import { colors, settings } from "../../testing/samples";
 import { FirstRun } from "./FirstRun";
 
 vi.mock("../../api/client");
@@ -33,15 +33,21 @@ const running = (...text: LocalServer[]) =>
   vi
     .mocked(api.getLocalServers)
     .mockResolvedValue({ text, comfyui: [], speech: [] });
+const page = (
+  onSettings: () => void,
+  changes: Partial<SettingsResponse> = {},
+) => (
+  <FirstRun
+    settings={{ ...settings, ...changes }}
+    sample={{ picture: "/api/sample/picture", colors }}
+    damaged={[]}
+    onRead={vi.fn()}
+    onSettings={onSettings}
+  />
+);
 const show = (changes: Partial<SettingsResponse> = {}) => {
   const onSettings = vi.fn();
-  render(
-    <FirstRun
-      settings={{ ...settings, ...changes }}
-      damaged={[]}
-      onSettings={onSettings}
-    />,
-  );
+  render(page(onSettings, changes));
   return onSettings;
 };
 
@@ -108,16 +114,8 @@ it.each([
     new Promise((resolve) => (answer = resolve)),
   );
   const onSettings = vi.fn();
-  const { rerender } = render(
-    <FirstRun settings={settings} damaged={[]} onSettings={onSettings} />,
-  );
-  rerender(
-    <FirstRun
-      settings={{ ...settings, ...changes }}
-      damaged={[]}
-      onSettings={onSettings}
-    />,
-  );
+  const { rerender } = render(page(onSettings));
+  rerender(page(onSettings, changes));
   await act(async () => answer({ text: [llamaCpp], comfyui: [], speech: [] }));
   expect(screen.getByText("llama.cpp")).toBeInTheDocument();
   expect(onSettings).not.toHaveBeenCalled();

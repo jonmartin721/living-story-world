@@ -257,6 +257,9 @@ export type JobProgress = {
 /** A saved chapter, with a warning when a later step such as its illustration failed. */
 export type FinishedChapter = ChapterSummary & { warning?: string };
 
+/** A finished story that comes with the app. */
+export type Sample = { picture: string; colors: Palette };
+
 export type ChapterJobStatus = {
   job_id: string;
   status: "running" | "complete" | "error" | "stopped";

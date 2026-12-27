@@ -5,6 +5,7 @@ import type {
   ChapterSummary,
   DamagedWorld,
   FinishedChapter,
+  Sample,
   SearchHit,
   SettingsResponse,
   SettingsUpdateRequest,
@@ -56,6 +57,7 @@ export function App() {
   const { toasts, pushToast, dismissToast } = useToastQueue();
   const [worlds, setWorlds] = useState<WorldSummary[] | null>(null);
   const [damaged, setDamaged] = useState<DamagedWorld[]>([]);
+  const [sample, setSample] = useState<Sample | null>(null);
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const lastChange = useRef(0);
   const [loadError, setLoadError] = useState("");
@@ -89,7 +91,9 @@ export function App() {
   const loadWorlds = async () => {
     await placeSaved();
     const all = await api.listWorlds();
-    setWorlds(all.filter((item): item is WorldSummary => "slug" in item));
+    const found = all.filter((item): item is WorldSummary => "slug" in item);
+    if (!found.length) setSample(await api.getSample().catch(() => null));
+    setWorlds(found);
     setDamaged(all.filter((item): item is DamagedWorld => "problem" in item));
   };
   const load = () => {
@@ -235,7 +239,8 @@ export function App() {
   const palette =
     world?.colors ??
     worlds?.find((item) => item.slug === slug)?.colors ??
-    worlds?.[0]?.colors;
+    worlds?.[0]?.colors ??
+    sample?.colors;
   const colors = settings?.reader_colors ?? "pictures";
   useEffect(() => {
     if (palette && settings) applyColors(palette, colors);
@@ -434,7 +439,17 @@ export function App() {
       ) : (
         <FirstRun
           settings={settings}
+          sample={sample}
           damaged={damaged}
+          onRead={async () => {
+            try {
+              const opened = await api.openSample();
+              await loadWorlds();
+              go({ page: "read", slug: opened.slug, chapter: 1 });
+            } catch (error) {
+              fail(error);
+            }
+          }}
           onSettings={(change) => void changeSettings(change).catch(fail)}
         />
       );

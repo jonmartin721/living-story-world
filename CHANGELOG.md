@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Read a sample story on the first start, before you have a model. Once you have one, you can go on with it
+
 ## [3.0.1] - 2026-12-27
 
 ### Added
