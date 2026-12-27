@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import stat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ from living_storyworld.palette import mood_palette
 from living_storyworld.pictures import small_copy, trim_paper
 from living_storyworld.providers.image import ImageGenerationResult
 from living_storyworld.reading import save_reading
+from living_storyworld.storage import delete_leftovers
 from living_storyworld.webapp import app
 from living_storyworld.world import DamagedWorldError, load_world, save_world
 
@@ -70,9 +72,21 @@ def test_a_late_bookmark_does_not_bring_a_deleted_world_back(client, world):
 def test_a_world_that_could_not_be_deleted_stays_whole(client, world, monkeypatch):
     monkeypatch.setattr("living_storyworld.storage.time.sleep", lambda seconds: None)
     before = sorted(world.rglob("*"))
-    with patch.object(Path, "rename", side_effect=PermissionError("in use")), pytest.raises(PermissionError):
-        client.delete("/api/worlds/harbor")
+    with patch.object(Path, "rename", side_effect=PermissionError("in use")):
+        answer = client.delete("/api/worlds/harbor")
+    assert answer.status_code == 409 and "Another program has a file of this world open" in answer.json()["detail"]
     assert sorted(world.rglob("*")) == before
+
+
+def test_nothing_of_a_deleted_world_stays(client, world, monkeypatch):
+    (world / "chapters/1.md").chmod(stat.S_IREAD)
+    assert client.delete("/api/worlds/harbor").status_code == 200
+    assert not list(world.parent.glob(".deleted-*"))
+    left = world.parent / ".deleted-1"
+    left.mkdir()
+    (left / "1.md").write_text("The app was closed while it deleted this")
+    delete_leftovers()
+    assert not left.exists()
 
 
 def test_nothing_can_change_a_world_while_it_is_deleted(client, world, monkeypatch):
@@ -113,6 +127,12 @@ class TestFolders:
         assert client.get("/api/worlds").json() == [{"title": title, "folder": str(world), "problem": problem}]
         answer = client.get("/api/worlds/harbor")
         assert (answer.status_code, answer.json()["detail"]) == (409, f"This world can't be opened. {problem}")
+
+    def test_the_library_says_which_value_is_wrong(self, client, world):
+        config = json.loads((world / "config.json").read_text(encoding="utf-8"))
+        (world / "config.json").write_text(json.dumps({**config, "title": 1984, "theme": None}))
+        (damaged,) = client.get("/api/worlds").json()
+        assert damaged["problem"] == "Its config.json has a wrong value for title and theme."
 
     def test_the_library_explains_a_name_it_cannot_use(self, client, world):
         copy = world.with_name("harbor - Copy")

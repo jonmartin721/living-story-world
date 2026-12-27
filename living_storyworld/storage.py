@@ -5,9 +5,12 @@ import json
 import logging
 import os
 import re
+import shutil
+import stat
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, TypeVar
@@ -34,6 +37,7 @@ def resolve_storage_root() -> Path:
 ROOT = resolve_storage_root()
 WORLDS_DIR = ROOT / "worlds"
 CURRENT_FILE = ROOT / ".lsw_current"
+DELETED = ".deleted-"
 
 
 def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
@@ -114,6 +118,20 @@ def delete_file(path: Path) -> None:
         path.unlink(missing_ok=True)
     except OSError:
         logging.debug("%s is in use, so it stays", path)
+
+
+def delete_folder(folder: Path) -> None:
+    """Delete a folder that nothing needs any more. What is still open stays until the app starts again."""
+    if sys.platform == "win32":
+        for path in folder.rglob("*"):
+            with suppress(OSError):
+                path.chmod(stat.S_IWRITE)  # Windows does not delete read-only files.
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def delete_leftovers() -> None:
+    for folder in WORLDS_DIR.glob(f"{DELETED}*/"):
+        delete_folder(folder)
 
 
 def write_json(path: Path, data: Any) -> None:

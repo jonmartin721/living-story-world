@@ -7,7 +7,7 @@ from typing import List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ..exceptions import describe_error
@@ -16,7 +16,16 @@ from ..memory import people_of
 from ..pictures import world_palette
 from ..reading import load_reading, minutes, resume, save_reading, words_in
 from ..settings import load_user_settings
-from ..storage import WORLDS_DIR, forget_current_world, read_json, when_free, world_folders
+from ..storage import (
+    DELETED,
+    WORLDS_DIR,
+    delete_folder,
+    forget_current_world,
+    read_json,
+    validate_slug,
+    when_free,
+    world_folders,
+)
 from ..world import init_world, load_world, save_config
 from .chapters import active_jobs
 from .dependencies import get_validated_world_slug
@@ -124,10 +133,15 @@ def _summarize(slug: str) -> WorldResponse:
 def _explain(folder: Path, reason: Exception) -> DamagedWorldResponse:
     config = read_json(folder / "config.json")
     title = config.get("title") if isinstance(config, dict) else None
-    if isinstance(reason, ValueError):  # From validate_slug
+    try:
+        validate_slug(folder.name)
+        if isinstance(reason, ValidationError):
+            wrong = " and ".join(str(error["loc"][0]) for error in reason.errors())
+            problem = f"Its config.json has a wrong value for {wrong}."
+        else:
+            problem = describe_error(reason, "Something went wrong. The log has the details.")
+    except ValueError:
         problem = "Its folder's name can only have lowercase letters, numbers and hyphens."
-    else:
-        problem = describe_error(reason, "Something went wrong. The log has the details.")
     return DamagedWorldResponse(
         title=title if isinstance(title, str) and title else folder.name, folder=str(folder), problem=problem
     )
@@ -156,7 +170,6 @@ async def list_worlds():
 async def create_world(request: WorldCreateRequest):
     """Create a new world"""
     import os
-    import shutil
 
     existing_worlds = len(world_folders())
     max_worlds = int(os.environ.get("MAX_WORLDS_PER_INSTANCE", "100"))
@@ -339,8 +352,12 @@ async def delete_world(
     slug, world_path = world_info
     with world_operation(slug):
         # Moved away first, so that a file in use can't leave half a world behind.
-        deleted = world_path.with_name(f".deleted-{uuid4().hex}")
-        await run_in_threadpool(when_free, lambda: world_path.rename(deleted))
-        await run_in_threadpool(shutil.rmtree, deleted, ignore_errors=True)
+        deleted = world_path.with_name(f"{DELETED}{uuid4().hex}")
+        try:
+            await run_in_threadpool(when_free, lambda: world_path.rename(deleted))
+        except PermissionError as exc:
+            detail = "Another program has a file of this world open. Close it there, then try again."
+            raise HTTPException(status_code=409, detail=detail) from exc
+        await run_in_threadpool(delete_folder, deleted)
         forget_current_world(slug)
     return {"message": f"World {slug} deleted"}

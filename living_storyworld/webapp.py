@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
     """Lifespan context manager for startup and shutdown events."""
     # Startup
     from .settings import get_available_text_providers, load_user_settings
-    from .storage import WORLDS_DIR
+    from .storage import WORLDS_DIR, delete_leftovers
 
     logging.basicConfig(
         level=logging.INFO,
@@ -110,6 +110,7 @@ async def lifespan(app: FastAPI):
         logging.error(f"WORLDS_DIR not writable: {e}")
         raise RuntimeError(f"Cannot write to worlds directory: {e}")
 
+    delete_leftovers()
     logging.info("Configuration validation complete")
 
     allowed_origins_str = os.environ.get(
