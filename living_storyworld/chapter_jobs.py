@@ -11,6 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
+from .corrections import keep_corrections
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error
 from .generator import (
     cut_short,
@@ -22,7 +23,6 @@ from .generator import (
     write_chapter,
 )
 from .image import delete_unused_portraits, illustrate
-from .memory import keep_appearances
 from .models import ChapterNotes, WorldState
 from .narration import delete_unused_narration
 from .prompts import Revision, expected_words
@@ -99,7 +99,7 @@ async def run_chapter_job(
                     "chapters": [chapter.to_dict() for chapter in latest.chapters[:-1]],
                 }
             )
-            keep_appearances(state, latest)
+            keep_corrections(state, latest, chapter_num)
             if request.change:
                 current = await in_thread(read_text, dirs["base"] / "chapters" / replaced.filename)
                 revision = Revision(current, request.change)
@@ -180,7 +180,7 @@ async def run_chapter_job(
         chapter.generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         if replaced:
             # Also for people who first appeared in the chapter that is replaced
-            keep_appearances(state, latest)
+            keep_corrections(state, latest, number)
             add_version(chapter, latest)
             chapter.image_model_used = replaced.image_model_used
             prior_scene = find_chapter_scene_path(dirs["base"], slug, replaced)

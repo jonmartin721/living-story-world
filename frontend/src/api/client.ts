@@ -62,6 +62,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** With the latest chapter on the page, so that an old page can't undo what a newer one has brought. */
+function ofPage({ config, chapters }: WorldDetail, path: string) {
+  const { number = 0, version = 1 } = chapters[chapters.length - 1] ?? {};
+  return `/api/worlds/${config.slug}/${path}?latest=${number}&version=${version}`;
+}
+
 /** The address of a short recording in one voice. */
 export const voiceSample = (voice: string) =>
   `/api/settings/speech/sample?voice=${encodeURIComponent(voice)}`;
@@ -199,21 +205,26 @@ export const api = {
       { method: "PUT" },
     ),
   correctEntry: (
-    slug: string,
+    world: WorldDetail,
     kind: EntryKind,
     id: string,
     changes: Correction,
   ) =>
-    request<void>(`/api/worlds/${slug}/${kind}/${encodeURIComponent(id)}`, {
+    request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
       method: "PUT",
       body: JSON.stringify(changes),
     }),
-  forgetEntry: (slug: string, kind: EntryKind, id: string) =>
-    request<void>(`/api/worlds/${slug}/${kind}/${encodeURIComponent(id)}`, {
+  joinEntries: (world: WorldDetail, kind: EntryKind, id: string, into: string) =>
+    request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}/join`), {
+      method: "POST",
+      body: JSON.stringify({ into }),
+    }),
+  forgetEntry: (world: WorldDetail, kind: EntryKind, id: string) =>
+    request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
       method: "DELETE",
     }),
-  correctSummary: (slug: string, chapterNumber: number, summary: string) =>
-    request<void>(`/api/worlds/${slug}/chapters/${chapterNumber}/summary`, {
+  correctSummary: (world: WorldDetail, chapterNumber: number, summary: string) =>
+    request<void>(ofPage(world, `chapters/${chapterNumber}/summary`), {
       method: "PUT",
       body: JSON.stringify({ summary }),
     }),

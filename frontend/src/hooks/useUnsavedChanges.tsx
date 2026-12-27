@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Confirmation } from "../components/Dialog";
-import { holdPage } from "./useRoute";
+import { holdPage, letGoOfPage } from "./useRoute";
 
 /** Asks before a form with changes is left. */
 export function useUnsavedChanges(dirty: boolean, onClose: () => void) {
@@ -11,10 +11,10 @@ export function useUnsavedChanges(dirty: boolean, onClose: () => void) {
       event.preventDefault();
       event.returnValue = "";
     };
-    holdPage((run) => setLeave(() => run));
+    const letGo = holdPage((run) => setLeave(() => run));
     window.addEventListener("beforeunload", warn);
     return () => {
-      holdPage(null);
+      letGo();
       window.removeEventListener("beforeunload", warn);
     };
   }, [dirty]);
@@ -25,7 +25,7 @@ export function useUnsavedChanges(dirty: boolean, onClose: () => void) {
       keep="Keep editing"
       onClose={() => setLeave(null)}
       onConfirm={() => {
-        holdPage(null);
+        letGoOfPage();
         leave();
       }}
     >

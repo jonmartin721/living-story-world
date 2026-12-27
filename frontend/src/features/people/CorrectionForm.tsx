@@ -9,6 +9,7 @@ import {
 import type { Correction } from "../../api/types";
 import { Confirmation } from "../../components/Dialog";
 import { IconButton } from "../../components/IconButton";
+import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 
 /** Which form of a card is open. Its button gets the focus back when it closes. */
 export function useForms<Form extends string>() {
@@ -49,6 +50,34 @@ export function EditableHeading({
   );
 }
 
+/** Lets a form save once at a time, and asks before it is left with changes. */
+function useSaving(dirty: boolean, onClose: () => void) {
+  const [saving, setSaving] = useState(false);
+  const { confirmation } = useUnsavedChanges(dirty && !saving, onClose);
+  return {
+    saving,
+    confirmation,
+    /** Closes the form if it worked. */
+    save: async (run: () => Promise<boolean>) => {
+      if (saving) return;
+      setSaving(true);
+      const saved = await run();
+      setSaving(false);
+      if (saved) onClose();
+    },
+  };
+}
+
+/** The names of someone in what was written before their name was changed. */
+export function OtherNames({
+  entry,
+}: {
+  entry: { name: string; other_names?: string[] };
+}) {
+  const others = entry.other_names?.filter((name) => name !== entry.name);
+  return !!others?.length && <p>Also called {others.join(", ")}</p>;
+}
+
 /** Changes a single text. */
 export function TextForm({
   label,
@@ -72,6 +101,10 @@ export function TextForm({
   onClose: () => void;
 }) {
   const [text, setText] = useState(saved);
+  const { saving, save, confirmation } = useSaving(
+    text !== saved && !working,
+    onClose,
+  );
   return (
     <form
       onKeyDown={(event) => {
@@ -79,9 +112,9 @@ export function TextForm({
         event.stopPropagation();
         if (!working) onClose();
       }}
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        if (await onSubmit(text)) onClose();
+        void save(() => onSubmit(text));
       }}
     >
       <label>
@@ -97,7 +130,7 @@ export function TextForm({
         />
       </label>
       <div className="person__actions">
-        <button type="submit" className="button" disabled={busy}>
+        <button type="submit" className="button" disabled={busy && !saving}>
           {action}
         </button>
         <button
@@ -109,6 +142,7 @@ export function TextForm({
           Cancel
         </button>
       </div>
+      {confirmation}
     </form>
   );
 }
@@ -119,13 +153,14 @@ function plain(name: string) {
     .normalize("NFC")
     .toLowerCase()
     .match(/[\p{L}\p{N}_]+/gu);
-  return [...new Set(words)]
+  const shown = [...new Set(words)]
     .filter((word) => !["a", "an", "the"].includes(word))
     .sort()
     .join(" ");
+  return shown || name.trim().toLowerCase();
 }
 
-type Field = Exclude<keyof Correction, "join">;
+type Field = keyof Correction;
 
 /** Corrects what the story remembers about a person or place. */
 export function CorrectionForm({
@@ -136,6 +171,7 @@ export function CorrectionForm({
   loses,
   busy,
   onSave,
+  onJoin,
   onForget,
   onClose,
 }: {
@@ -144,25 +180,34 @@ export function CorrectionForm({
   labels: Partial<Record<Field, string>>;
   entry: { name: string } & Partial<Record<Field, string | null>>;
   /** Everyone or every place else. */
-  others: { name: string }[];
+  others: { id: string; name: string }[];
   /** What else is deleted along with it. */
   loses?: string;
   busy: boolean;
   /** Gets what has changed. Resolves to whether it worked. */
   onSave: (changes: Correction) => Promise<boolean>;
+  /** Makes it one with another, which keeps its details. Resolves to whether it worked. */
+  onJoin: (into: string) => Promise<boolean>;
   onForget: () => void;
   onClose: () => void;
 }) {
-  const [changes, setChanges] = useState<Correction>({});
-  const [deleting, setDeleting] = useState(false);
+  const [typed, setTyped] = useState<Correction>({});
+  const [asking, setAsking] = useState<"join" | "delete" | null>(null);
+  const changes: Correction = Object.fromEntries(
+    Object.entries(typed).filter(
+      ([key, value]) => value !== (entry[key as Field] ?? ""),
+    ),
+  );
+  const changed = !!Object.keys(changes).length;
+  const { saving, save, confirmation } = useSaving(changed, onClose);
   const name = (changes.name ?? entry.name).trim();
   const renamed = !!name && name !== entry.name;
   const taken =
     renamed && others.find((other) => plain(other.name) === plain(name));
   const field = (key: Field) => ({
-    value: changes[key] ?? entry[key] ?? "",
+    value: typed[key] ?? entry[key] ?? "",
     onChange: (event: { target: { value: string } }) =>
-      setChanges({ ...changes, [key]: event.target.value }),
+      setTyped({ ...typed, [key]: event.target.value }),
   });
   return (
     <form
@@ -171,12 +216,11 @@ export function CorrectionForm({
         event.stopPropagation();
         onClose();
       }}
-      onSubmit={async (event) => {
+      onSubmit={(event) => {
         event.preventDefault();
-        const saved =
-          !Object.keys(changes).length ||
-          (await onSave(taken ? { ...changes, join: true } : changes));
-        if (saved) onClose();
+        if (taken) setAsking("join");
+        else if (changed) void save(() => onSave(changes));
+        else onClose();
       }}
     >
       <label>
@@ -192,10 +236,10 @@ export function CorrectionForm({
       <p className="note" role="status">
         {taken
           ? `${taken.name} already exists. Join them into one ${what}?`
-          : renamed && "The text of the chapters keeps the old name."}
+          : renamed && "Everything written so far keeps the old name."}
       </p>
       <div className="person__actions">
-        <button type="submit" className="button" disabled={busy}>
+        <button type="submit" className="button" disabled={busy && !saving}>
           {taken ? "Join" : "Save"}
         </button>
         <button
@@ -210,14 +254,33 @@ export function CorrectionForm({
           icon={Trash2}
           label={`Delete ${entry.name}`}
           disabled={busy}
-          onClick={() => setDeleting(true)}
+          onClick={() => setAsking("delete")}
         />
       </div>
-      {deleting && (
+      {confirmation}
+      {asking === "join" && taken && (
+        <Confirmation
+          title={`Join ${entry.name} and ${taken.name}?`}
+          action="Join"
+          onClose={() => setAsking(null)}
+          onConfirm={() =>
+            void save(async () => {
+              const { name: _, ...details } = changes;
+              const ready =
+                !Object.keys(details).length || (await onSave(details));
+              return ready && (await onJoin(taken.id));
+            })
+          }
+        >
+          What {taken.name} has is kept, and what is missing comes from{" "}
+          {entry.name}. This can't be undone.
+        </Confirmation>
+      )}
+      {asking === "delete" && (
         <Confirmation
           title={`Delete ${entry.name}?`}
           action="Delete"
-          onClose={() => setDeleting(false)}
+          onClose={() => setAsking(null)}
           onConfirm={onForget}
         >
           {loses} The text of the chapters stays the same.

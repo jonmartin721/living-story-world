@@ -13,9 +13,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..chapter_jobs import ProgressSink, run_chapter_job
+from ..corrections import keep_corrections
 from ..generator import find_chapter_scene_path, serialize_chapter_response
 from ..image import delete_unused_portraits
-from ..memory import keep_appearances
 from ..models import Chapter, WorldState
 from ..narration import delete_unused_narration
 from ..pictures import delete_small_copies
@@ -274,7 +274,7 @@ async def _delete_chapter(slug: str, chapter_num: int) -> dict:
     state.next_chapter = chapter_num
     if chapter.entity_context is not None:
         restored = WorldState.from_dict(chapter.entity_context)
-        keep_appearances(restored, state)
+        keep_corrections(restored, state, chapter_num)
         state.characters = restored.characters
         state.locations = restored.locations
         state.items = restored.items

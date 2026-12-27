@@ -13,6 +13,7 @@ import type { Picture } from "../reader/PictureViewer";
 import {
   CorrectionForm,
   EditableHeading,
+  OtherNames,
   TextForm,
   useForms,
 } from "./CorrectionForm";
@@ -50,6 +51,7 @@ export function PeoplePanel({
   onPrevious,
   onPicture,
   onCorrect,
+  onJoin,
   onForget,
   onSummary,
   onClose,
@@ -71,6 +73,7 @@ export function PeoplePanel({
     id: string,
     changes: Correction,
   ) => Promise<boolean>;
+  onJoin: (kind: EntryKind, id: string, into: string) => Promise<boolean>;
   onForget: (kind: EntryKind, id: string) => Promise<boolean>;
   onSummary: (chapter: number, summary: string) => Promise<boolean>;
   onPrevious: (id: string) => void;
@@ -93,32 +96,32 @@ export function PeoplePanel({
   }, [wanted]);
   /** For the card of a person or place, which is gone once it's joined or deleted. */
   const corrections = (kind: EntryKind, id: string) => ({
-    onSave: async (changes: Correction) => {
-      const saved = await onCorrect(kind, id, changes);
-      if (saved && changes.join) focusHeading();
-      return saved;
+    onSave: (changes: Correction) => onCorrect(kind, id, changes),
+    onJoin: async (into: string) => {
+      const joined = await onJoin(kind, id, into);
+      if (joined) focusHeading();
+      return joined;
     },
     onForget: async () => {
       if (await onForget(kind, id)) focusHeading();
     },
   });
-  const cards = (people: Character[]) =>
-    people.map((item) => (
-      <PersonCard
-        key={item.id}
-        person={item}
-        others={everyone.filter((other) => other !== item)}
-        slug={world.config.slug}
-        status={latest}
-        busy={busy}
-        drawing={item.id === drawing}
-        canDraw={canDraw}
-        onDraw={(looks) => onDraw(item.id, looks)}
-        onPrevious={() => onPrevious(item.id)}
-        onPicture={onPicture}
-        {...corrections("characters", item.id)}
-      />
-    ));
+  const card = (item: Character) => (
+    <PersonCard
+      key={item.id}
+      person={item}
+      others={everyone.filter((other) => other !== item)}
+      slug={world.config.slug}
+      status={latest}
+      busy={busy}
+      drawing={item.id === drawing}
+      canDraw={canDraw}
+      onDraw={(looks) => onDraw(item.id, looks)}
+      onPrevious={() => onPrevious(item.id)}
+      onPicture={onPicture}
+      {...corrections("characters", item.id)}
+    />
+  );
   return (
     <aside ref={root} className="people" aria-label="People">
       <header>
@@ -127,9 +130,12 @@ export function PeoplePanel({
         </h2>
         <IconButton icon={X} label="Close people" onClick={onClose} />
       </header>
-      {cards(here)}
-      {!!here.length && !!others.length && <h3>Not in this chapter</h3>}
-      {cards(others)}
+      {/* One list, so that a form stays open when its person moves to the other part. */}
+      {[
+        ...here.map(card),
+        !!here.length && !!others.length && <h3 key="">Not in this chapter</h3>,
+        ...others.map(card),
+      ]}
       {!here.length && !others.length && <p>Nobody has appeared yet.</p>}
       {!!places.length && (
         <section>
@@ -162,12 +168,14 @@ function PlaceCard({
   others,
   busy,
   onSave,
+  onJoin,
   onForget,
 }: {
   place: Place;
   others: Place[];
   busy: boolean;
   onSave: (changes: Correction) => Promise<boolean>;
+  onJoin: (into: string) => Promise<boolean>;
   onForget: () => void;
 }) {
   const form = useForms<"details">();
@@ -181,7 +189,12 @@ function PlaceCard({
         >
           <h3>{place.name}</h3>
         </EditableHeading>
-        {!form.open && place.description && <p>{place.description}</p>}
+        {!form.open && (
+          <>
+            <OtherNames entry={place} />
+            {place.description && <p>{place.description}</p>}
+          </>
+        )}
       </div>
       {form.open && (
         <CorrectionForm
@@ -191,6 +204,7 @@ function PlaceCard({
           others={others}
           busy={busy}
           onSave={onSave}
+          onJoin={onJoin}
           onForget={onForget}
           onClose={form.close}
         />

@@ -1,14 +1,16 @@
 """Correcting what the story remembers, now and wherever it is stored."""
 
+from functools import partial
 from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
 
 from living_storyworld.api.world_operations import world_operation
-from living_storyworld.corrections import NameTakenError, correct, forget
-from living_storyworld.memory import people_of, renaming, story_so_far
-from living_storyworld.models import Chapter, ChapterVersion, Character, Location, WorldState
+from living_storyworld.corrections import NameTakenError, correct, forget, join, keep_corrections
+from living_storyworld.memory import people_in, people_of, remember, story_so_far
+from living_storyworld.models import Chapter, ChapterNotes, ChapterVersion, Character, Location, WorldConfig, WorldState
+from living_storyworld.prompts import Revision, chapter_messages, plan_messages
 from living_storyworld.versions import use_version
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
@@ -40,178 +42,294 @@ def chapter(number, *cast, before=None, versions=(), **details):
     )
 
 
-def stored(state, field, person_id="tomas", kind="characters"):
-    """What each copy says: before every chapter, then after its other versions."""
-    copies = [copy for item in state.chapters for copy in (item.entity_context, *(v.after for v in item.other_versions))]
-    return [copy[kind][person_id][field] if person_id in copy[kind] else None for copy in copies if copy]
+def after(number, *people, cast=None, places=()):
+    """A version of a chapter that is not in use, and who was there after it."""
+    names = [item.name for item in people] if cast is None else cast
+    return ChapterVersion(chapter(number, *names), entities(*people, places=places))
+
+
+def names(state):
+    return [item.name for item in state.characters.values()]
 
 
 class TestCorrect:
-    def test_a_mistake_is_gone_from_every_copy_that_has_it(self):
-        wrong, right = "Ines's son", "Ines's brother"
-        state = story(
-            person("Tomas", description=wrong),
-            chapters=[
-                chapter(1, "Tomas", before=entities()),
-                chapter(
-                    2,
-                    "Tomas",
-                    before=entities(person("Tomas", description=wrong)),
-                    versions=[
-                        ChapterVersion(chapter(2, "Tomas"), entities(person("Tomas", description=wrong))),
-                        ChapterVersion(chapter(2, "Tomas"), entities(person("Tomas", description="A stranger"))),
-                    ],
-                ),
-            ],
-        )
-        correct(state, "characters", "tomas", {"name": "Tomas", "description": right})
-        assert state.characters["tomas"].description == right
-        assert stored(state, "description") == [None, right, right, "A stranger"]
-
-    def test_a_status_is_only_corrected_for_its_chapter(self):
-        hurt = person("Tomas", status="hurt", last_seen=2)
-        earlier = person("Tomas", status="hurt", last_seen=1)
-        state = story(hurt, chapters=[chapter(2, "Tomas", before=entities(earlier)), chapter(3, before=entities(hurt))])
-        correct(state, "characters", "tomas", {"status": "well again"})
-        assert stored(state, "status") == ["hurt", "well again"]
-
-    def test_details_can_be_cleared(self):
+    def test_changes_only_what_is_given(self):
         state = story(person("Tomas", description="A ghost", looks="see-through"))
-        correct(state, "characters", "tomas", {"description": None})
-        assert (state.characters["tomas"].description, state.characters["tomas"].looks) == (None, "see-through")
+        correct(state, "characters", "tomas", {"name": "Tomas", "description": None})
+        tomas = state.characters["tomas"]
+        assert (tomas.description, tomas.looks, tomas.corrected, tomas.other_names) == (None, "see-through", ["description"], [])
+        correct(state, "characters", "tomas", {"name": "The tomas"})
+        assert (tomas.name, tomas.other_names) == ("The tomas", [])
 
-    def test_someone_else_with_the_id_in_another_version_is_left_alone(self):
-        other = Character(id="tomas", name="Tomas Reed", description="A sailor")
+    def test_a_new_name_leaves_what_is_written_alone(self):
         state = story(
-            person("Tomas", description="A baker"),
-            chapters=[chapter(1, "Tomas", versions=[ChapterVersion(chapter(1, "Tomas Reed"), entities(other))])],
+            person("Tomas Vale", looks="tall"),
+            person("Ines", description="Tomas's sister"),
+            chapters=[chapter(1, "Tomas", "Ines", summary="Tomas meets Ines.", image_prompt="Tomas waves.")],
         )
-        forget(state, "characters", "tomas")
-        assert not state.characters and state.chapters[0].other_versions[0].after == entities(other)
+        correct(state, "characters", "tomas-vale", {"name": "Anton"})
+        anton, first = state.characters["tomas-vale"], state.chapters[0]
+        assert (anton.name, anton.other_names) == ("Anton", ["Tomas Vale"])
+        assert (first.summary, state.characters["ines"].description) == ("Tomas meets Ines.", "Tomas's sister")
+        assert people_of(first, state) == [anton, state.characters["ines"]]
+        # A picture of what is already written still gets their looks.
+        assert people_in(first.image_prompt, state) == people_in("Anton waves.", state) == [anton]
 
-    def test_going_back_to_a_version_keeps_the_correction(self):
-        tomas = person("Tomas", description="Ines's son", looks="a boy", last_seen=1)
-        state = story(
-            tomas, chapters=[chapter(1, "Tomas", versions=[ChapterVersion(chapter(1, "Tomas"), entities(tomas))])]
-        )
-        state.chapters[0].version = 2
-        correct(state, "characters", "tomas", {"name": "Tomás", "description": "Ines's brother", "looks": "a man"})
-        use_version(state, 1)
-        again = state.characters["tomas"]
-        assert (again.name, again.description, again.looks) == ("Tomás", "Ines's brother", "a man")
-        assert people_of(state.chapters[0], state) == [again]
+    def test_the_next_chapter_is_told_both_names(self, tmp_path):
+        mill = Location(id="mill", name="The Mill")
+        state = story(person("Tomas"), places=[mill], chapters=[chapter(1, "Tomas")])
+        correct(state, "characters", "tomas", {"name": "Anton"})
+        correct(state, "locations", "mill", {"name": "The Forge"})
+        told = story_so_far(state, tmp_path, "", 10_000)
+        assert "- Anton (called Tomas in earlier chapters): " in told
+        assert "- The Forge (called The Mill in earlier chapters): " in told
+        for ask in (plan_messages, chapter_messages, partial(chapter_messages, revision=Revision("Tomas waits.", "Rain."))):
+            request = ask(WorldConfig(title="Harbor", slug="harbor", theme="Ships"), state, told)[-1]["content"]
+            assert "- Anton, no longer Tomas\n- The Forge, no longer The Mill\n" in request
+        remember(state, ChapterNotes(characters=[{"name": "Tomas"}], locations=[{"name": "Mill"}]), 2)
+        assert names(state) == ["Anton"] and list(state.locations) == ["mill"]
 
-
-class TestRename:
-    def test_the_chapters_and_the_notes_get_the_new_name(self):
-        state = story(
-            person("Tomas Vale", status="At the mill"),
-            person("Ines", description="Tomas's sister", status="With Tomas Vale"),
-            places=[Location(id="mill", name="The Mill", description="Where Tomas works")],
-            chapters=[
-                chapter(1, "Tomas", "Ines", summary="Tomas meets Ines.", image_prompt="Tomas Vale waves."),
-                chapter(2, "Ines", before=entities(person("Tomas Vale"), person("Ines", description="Tomas's sister"))),
-            ],
-        )
-        correct(state, "characters", "tomas-vale", {"name": "Anton Vale"})
-        first = state.chapters[0]
-        assert [item.name for item in people_of(first, state)] == ["Anton Vale", "Ines"]
-        assert (first.summary, first.image_prompt) == ("Anton meets Ines.", "Anton Vale waves.")
-        ines = state.characters["ines"]
-        assert (ines.description, ines.status) == ("Anton's sister", "With Anton Vale")
-        assert state.locations["mill"].description == "Where Anton works"
-        assert stored(state, "name", "tomas-vale") == ["Anton Vale"]
-        assert stored(state, "description", "ines") == ["Anton's sister"]
+    def test_only_names_that_were_used_are_remembered(self):
+        state = story(person("Tomas"), chapters=[chapter(1, "Tomas", before=entities())])
+        for name, others in (("Antno", ["Tomas"]), ("Anton", ["Tomas"]), ("Tomas", []), ("Anton", ["Tomas"])):
+            correct(state, "characters", "tomas", {"name": name})
+            assert (state.characters["tomas"].name, state.characters["tomas"].other_names) == (name, others)
+        state.chapters.append(chapter(2, before=state.entities()))
+        correct(state, "characters", "tomas", {"name": "Milo"})
+        assert state.characters["tomas"].other_names == ["Tomas", "Anton"]
+        state.characters["ines"] = person("Ines")
+        join(state, "characters", "tomas", "ines")
+        assert state.characters["ines"].other_names == ["Tomas", "Anton"]
 
     def test_nobody_else_drops_out_of_a_chapter(self):
-        state = story(person("Tom Hale"), person("The Boy"), chapters=[chapter(1, "Tom", "The Boy")])
+        tom, boy = person("Tom Hale"), person("The Boy")
+        state = story(tom, boy, chapters=[chapter(1, "Tom", "The Boy", versions=[after(1, tom, boy, cast=["Tom"])])])
         correct(state, "characters", "the-boy", {"name": "Tom Reed"})
         assert [item.name for item in people_of(state.chapters[0], state)] == ["Tom Hale", "Tom Reed"]
+        use_version(state, 1)
+        assert [item.name for item in people_of(state.chapters[0], state)] == ["Tom Hale"]
 
-    @pytest.mark.parametrize(
-        "old, new, text, expected",
-        [
-            ("Bryn", "Bryn Vale", "Bryn waits. Bryn Vale waits. Brynhild sleeps.", "Bryn Vale waits. Bryn Vale waits. Brynhild sleeps."),
-            ("The Keeper", "Mara Vale", "The Keeper waits. Tomas sees the Keeper.", "Mara Vale waits. Tomas sees Mara Vale."),
-            ("The Keeper", "The Watcher", "Tomas sees the Keeper.", "Tomas sees the Watcher."),
-            ("Keeper", "The Keeper", "Tomas sees the Keeper.", "Tomas sees the Keeper."),
-            ("Captain Bryn", "Captain Bren", "Captain Bryn waits for Bryn.", "Captain Bren waits for Bren."),
-            ("Captain Bryn", "Mara Vale", "Bryn's hat", "Mara Vale's hat"),
-            ("Zoë (the cook)", "Zoë", "Zoë (the cook) sings.", "Zoë sings."),
-            ("", "Mara", "The end.", "The end."),
-        ],
-    )
-    def test_puts_a_name_into_a_text(self, old, new, text, expected):
-        entry = Character(id="x", name=old)
-        assert renaming(entry, new, [entry])(text) == expected
-
-    def test_a_surname_that_two_people_have_stays(self):
-        bryn, tomas = person("Bryn Vale"), person("Tomas Vale")
-        assert renaming(bryn, "Mara Stone", [bryn, tomas])("Bryn and Vale") == "Mara and Vale"
-
-    def test_a_place_changes_only_as_a_whole(self):
-        mill = Location(id="mill", name="Old Mill")
-        assert renaming(mill, "The Forge", [])("The Old Mill, the Old Mill, a Mill") == "The Forge, the Forge, a Mill"
-
-
-class TestJoin:
     def test_a_taken_name_is_refused(self):
         state = story(person("Ines"), person("The Baker"))
         before = state.to_dict()
-        with pytest.raises(NameTakenError, match="The name Ines is already taken"):
+        with pytest.raises(NameTakenError, match="Ines already exists"):
             correct(state, "characters", "the-baker", {"name": "ines"})
         assert state.to_dict() == before
 
-    def test_two_people_become_one(self):
+    def test_someone_without_a_name_can_get_one(self):
+        state = story(Character(id="x", name=""), chapters=[chapter(1)])
+        correct(state, "characters", "x", {"name": "Mara"})
+        assert (state.characters["x"].name, state.characters["x"].other_names) == ("Mara", [])
+
+    def test_the_next_chapter_does_not_bring_a_mistake_back(self):
+        state = story(person("Tomas", description="A ghost", looks="see-through", status="hurt", last_seen=1))
+        correct(state, "characters", "tomas", {"description": None, "looks": None, "status": "well"})
+        noted = {"name": "Tomas", "description": "A ghost", "looks": "pale", "status": ""}
+        remember(state, ChapterNotes(characters=[noted]), 2)
+        tomas = state.characters["tomas"]
+        assert (tomas.description, tomas.looks, tomas.status) == (None, None, "well")
+        remember(state, ChapterNotes(characters=[{**noted, "status": "at sea"}]), 3)
+        assert (tomas.status, tomas.corrected) == ("at sea", ["description", "looks"])
+
+
+class TestJoin:
+    def test_the_second_keeps_its_details_and_gets_what_it_has_none_of(self):
         baker = person("The Baker", description="Sells bread", looks="floury", portrait="b.png", status="asleep", last_seen=3)
-        ines = person("Ines", description="Tomas's sister", last_seen=2)
-        state = story(
-            ines,
-            baker,
-            chapters=[
-                chapter(1, "The Baker", before=entities(), summary="The Baker opens."),
-                chapter(2, "Ines", "The Baker", before=entities(person("The Baker", description="Sells bread"))),
-                chapter(3, "The Baker", before=entities(ines, baker)),
-            ],
-        )
-        correct(state, "characters", "the-baker", {"name": "ines"}, join=True)
+        ines = person("Ines", description="Tomas's sister", status="awake", last_seen=2)
+        state = story(ines, baker, chapters=[chapter(1, "The Baker", "Ines", summary="The Baker opens.")])
+        join(state, "characters", "the-baker", "ines")
         assert list(state.characters) == ["ines"]
         one = state.characters["ines"]
-        assert (one.name, one.description, one.looks) == ("Ines", "Tomas's sister", "floury")
-        assert (one.portrait, one.status, one.last_seen) == ("b.png", "asleep", 3)
-        assert [item.characters_in_scene for item in state.chapters] == [["Ines"]] * 3
-        assert state.chapters[0].summary == "Ines opens."
-        # Before the second chapter, only the baker was there.
-        assert [entry["name"] for entry in state.chapters[1].entity_context["characters"].values()] == ["Ines"]
-        assert list(state.chapters[2].entity_context["characters"]) == ["ines"]
+        assert (one.name, one.other_names, one.description) == ("Ines", ["The Baker"], "Tomas's sister")
+        assert (one.looks, one.portrait, one.status, one.last_seen) == ("floury", "b.png", "asleep", 3)
+        assert people_of(state.chapters[0], state) == [one]
 
-    def test_a_detail_changed_at_the_same_time_wins(self):
-        state = story(person("Ines", description="A sister", looks="tall"), person("Baker", description="Sells bread"))
-        correct(state, "characters", "baker", {"name": "Ines", "description": "Tomas's sister, a baker"}, join=True)
-        assert state.characters["ines"].description == "Tomas's sister, a baker"
-        assert state.characters["ines"].looks == "tall"
+    def test_a_portrait_has_to_match_the_looks(self):
+        state = story(person("Ines", looks="tall"), person("Baker", looks="floury", portrait="b.png"))
+        join(state, "characters", "baker", "ines")
+        assert (state.characters["ines"].looks, state.characters["ines"].portrait) == ("tall", None)
+
+    @pytest.mark.parametrize(
+        "last_seen, status, expected",
+        [(2, "asleep", ("awake", 3)), (4, "asleep", ("asleep", 4)), (4, None, ("awake", 4)), (None, "asleep", ("awake", 3))],
+    )
+    def test_the_latest_status_stays(self, last_seen, status, expected):
+        state = story(person("Ines", status="awake", last_seen=3), person("Baker", status=status, last_seen=last_seen))
+        correct(state, "characters", "ines", {"status": "awake at last"})
+        join(state, "characters", "baker", "ines")
+        ines = state.characters["ines"]
+        assert (ines.status.removesuffix(" at last"), ines.last_seen) == expected
+        assert ("status" in ines.corrected) == (expected[0] == "awake")
 
     def test_places_can_be_joined(self):
         state = story(places=[Location(id="mill", name="The Mill"), Location(id="old", name="Ruin", description="Burnt")])
-        correct(state, "locations", "old", {"name": "Mill"}, join=True)
-        assert state.locations == {"mill": Location(id="mill", name="The Mill", description="Burnt")}
+        join(state, "locations", "old", "mill")
+        assert list(state.locations) == ["mill"]
+        assert (state.locations["mill"].description, state.locations["mill"].other_names) == ("Burnt", ["Ruin"])
 
 
-def test_someone_forgotten_is_gone_from_the_chapters_and_every_copy():
-    ghost, ines = person("The Ghost"), person("Ines")
-    version = ChapterVersion(chapter(2, "Ghost", "Ines"), entities(ghost, ines))
-    state = story(
-        ghost,
-        ines,
-        chapters=[chapter(1, "The Ghost", "Ines", "A crowd"), chapter(2, before=entities(ghost), versions=[version])],
-    )
-    forget(state, "characters", "the-ghost")
-    assert list(state.characters) == ["ines"]
-    assert state.chapters[0].characters_in_scene == ["Ines", "A crowd"]
-    second = state.chapters[1]
-    assert second.entity_context["characters"] == {}
-    assert list(second.other_versions[0].after["characters"]) == ["ines"]
-    assert second.other_versions[0].chapter.characters_in_scene == ["Ines"]
+class TestForget:
+    def test_someone_is_gone_from_the_chapters_and_every_copy(self):
+        ghost, ines = person("The Ghost"), person("Ines")
+        state = story(
+            ghost,
+            ines,
+            person("Ghost Hunter"),
+            chapters=[
+                chapter(1, "The Ghost", "Ines", "A crowd"),
+                chapter(2, before=entities(ghost), versions=[after(2, ghost, ines, cast=["Ghost", "Ines"])]),
+            ],
+        )
+        forget(state, "characters", "the-ghost")
+        assert names(state) == ["Ines", "Ghost Hunter"]
+        first, second = state.chapters
+        assert first.characters_in_scene == ["Ines", "A crowd"]
+        assert second.entity_context["characters"] == {}
+        assert list(second.other_versions[0].after["characters"]) == ["ines"]
+        assert second.other_versions[0].chapter.characters_in_scene == ["Ines"]
+
+    def test_the_copies_have_someone_under_every_name(self):
+        baker, ines = person("The Baker"), person("Ines")
+        state = story(ines, baker, chapters=[chapter(1, before=entities()), chapter(2, before=entities(ines, baker))])
+        join(state, "characters", "the-baker", "ines")
+        correct(state, "characters", "ines", {"name": "Mara"})
+        forget(state, "characters", "ines")
+        assert state.chapters[1].entity_context["characters"] == {}
+
+    def test_a_short_name_does_not_become_somebody_new(self):
+        state = story(person("Tom Hale"), chapters=[chapter(1, "Tom")])
+        forget(state, "characters", "tom-hale")
+        assert state.chapters[0].characters_in_scene == []
+
+    def test_an_entry_without_a_name_can_be_forgotten(self):
+        nobody = Character(id="x", name="")
+        state = story(nobody, chapters=[chapter(1, before=entities(nobody))])
+        forget(state, "characters", "x")
+        assert not state.characters and not state.chapters[0].entity_context["characters"]
+
+    def test_someone_else_with_the_id_in_another_version_is_left_alone(self):
+        other = Character(id="tomas", name="Tomas Reed", description="A sailor")
+        state = story(person("Tomas", description="A baker"), chapters=[chapter(1, "Tomas", versions=[after(1, other)])])
+        forget(state, "characters", "tomas")
+        assert not state.characters and state.chapters[0].other_versions[0].after == entities(other)
+
+    def test_one_of_two_people_with_the_same_name_stays(self):
+        """Models used to choose the ids, so older worlds can have both."""
+        guards = [Character(id="guard", name="Guard"), Character(id="gate-guard", name="The Guard")]
+        state = story(*guards, chapters=[chapter(1, before=entities(*guards))])
+        forget(state, "characters", "guard")
+        assert list(state.characters) == list(state.chapters[0].entity_context["characters"]) == ["gate-guard"]
+
+
+class TestKeep:
+    """What is left of the corrections in people and places as they were at another time."""
+
+    def test_they_reach_someone_who_was_described_differently(self):
+        state = story(
+            person("Tomas", description="Ines's son", looks="a boy", last_seen=1),
+            places=[Location(id="mill", name="The Mill")],
+            chapters=[
+                chapter(1, "Tomas", versions=[after(1, person("Tomas", description="A child"), places=[Location("mill", "Mill")])])
+            ],
+        )
+        correct(state, "characters", "tomas", {"name": "Anton", "description": "Ines's brother", "looks": "a man"})
+        correct(state, "locations", "mill", {"description": "Burnt down"})
+        use_version(state, 1)
+        anton = state.characters["tomas"]
+        assert (anton.name, anton.description, anton.looks) == ("Anton", "Ines's brother", "a man")
+        assert people_of(state.chapters[0], state) == [anton]
+        assert state.locations["mill"].description == "Burnt down"
+        # They count as corrections there too.
+        assert set(anton.corrected) == {"name", "description", "looks"}
+
+    def test_they_reach_someone_new_with_an_old_name(self):
+        """As after a rewrite of the chapter they first appeared in."""
+        now = story(person("Tomas", description="Ines's son"), chapters=[chapter(1, "Tomas")])
+        correct(now, "characters", "tomas", {"name": "Anton", "description": None})
+        for name in ("Tomas", "Captain Tomas", "Anton"):
+            rewritten = story(person(name, description="Ines's nephew"))
+            keep_corrections(rewritten, now, 1)
+            (anton,) = rewritten.characters.values()
+            assert (anton.name, anton.description, anton.other_names) == ("Anton", None, ["Tomas"])
+            assert set(anton.corrected) == {"name", "description"}
+
+    def test_two_people_whose_names_changed_places(self):
+        now = story(person("Tomas"), person("Olin"), chapters=[chapter(1, "Tomas", "Olin")])
+        for key, name in (("tomas", "Anton"), ("olin", "Tomas"), ("tomas", "Olin")):
+            correct(now, "characters", key, {"name": name})
+        earlier = story(person("Tomas", description="A smith"), person("Olin", description="A sailor"))
+        keep_corrections(earlier, now, 2)
+        assert [(item.name, item.description) for item in earlier.characters.values()] == [
+            ("Olin", "A smith"),
+            ("Tomas", "A sailor"),
+        ]
+
+    def test_a_place_with_a_similar_name_is_another_one(self):
+        now = story(places=[Location(id="mill", name="Mill")])
+        correct(now, "locations", "mill", {"description": "Burnt"})
+        earlier = story(places=[Location(id="old-mill", name="Old Mill")])
+        keep_corrections(earlier, now, 1)
+        assert earlier.locations["old-mill"].description is None
+
+    def test_a_portrait_is_the_latest_one_there_is(self):
+        def faces(looks, portrait, previous):
+            return story(person("Tomas", looks=looks, portrait=portrait, previous_portrait=previous, previous_looks=previous))
+
+        def face(state):
+            tomas = state.characters["tomas"]
+            return tomas.looks, tomas.portrait, tomas.previous_portrait, tomas.previous_looks
+
+        earlier = faces("old", "1.png", None)
+        keep_corrections(earlier, faces(None, None, None), 1)
+        assert face(earlier) == ("old", "1.png", None, None)
+        keep_corrections(earlier, faces("new", "2.png", "1.png"), 1)
+        assert face(earlier) == ("new", "2.png", "1.png", "1.png")
+
+    def test_what_was_joined_stays_one(self):
+        baker = person("The Baker", description="Sells bread", portrait="b.png", status="asleep", last_seen=1)
+        ines = person("Ines", looks="tall")
+        now = story(baker, ines, chapters=[chapter(1, "The Baker", "Ines")])
+        join(now, "characters", "the-baker", "ines")
+        earlier = story(baker, person("Old Baker"), person("Ines", description="A stranger"))
+        for _ in range(2):
+            keep_corrections(earlier, now, 2)
+            assert list(earlier.characters) == ["old-baker", "ines"]
+            one = earlier.characters["ines"]
+            assert (one.description, one.looks, one.status, one.portrait) == ("Sells bread", "tall", "asleep", None)
+            # It is as good as the one it is from.
+            assert (one.other_names, one.joined) == (["The Baker"], True)
+            now = earlier
+            earlier = story(baker, person("Old Baker"), person("Ines"))
+
+    def test_a_status_belongs_to_the_chapter_it_is_from(self):
+        def tomas(last_seen, status="hurt"):
+            return story(person("Tomas", status=status, last_seen=last_seen))
+
+        now = tomas(2)
+        correct(now, "characters", "tomas", {"status": "well"})
+        for last_seen, chapter_number, expected in ((2, 3, "well"), (1, 3, "hurt"), (2, 2, "hurt")):
+            earlier = tomas(last_seen)
+            keep_corrections(earlier, now, chapter_number)
+            person_then = earlier.characters["tomas"]
+            assert person_then.status == expected
+            assert person_then.corrected == (["status"] if expected == "well" else [])
+
+    def test_two_people_do_not_become_one_or_get_the_same_name(self):
+        now = story(person("Tomas"), chapters=[chapter(1, "Tomas")])
+        correct(now, "characters", "tomas", {"name": "Anton", "description": "A baker"})
+        earlier = story(person("Anton", description="A sailor"), person("Tomas", description="A smith"))
+        keep_corrections(earlier, now, 1)
+        assert [(item.name, item.description, item.other_names) for item in earlier.characters.values()] == [
+            ("Anton", "A sailor", []),
+            ("Tomas", "A baker", []),
+        ]
+
+    def test_someone_with_a_similar_name_is_not_taken_for_them(self):
+        now = story(person("Bryn", description="A pilot"))
+        correct(now, "characters", "bryn", {"description": "A smuggler"})
+        earlier = story(person("Captain Bryn", description="Her uncle"), person("Bryn", description="A pilot"))
+        keep_corrections(earlier, now, 1)
+        assert [item.description for item in earlier.characters.values()] == ["Her uncle", "A smuggler"]
 
 
 class TestApi:
@@ -230,9 +348,13 @@ class TestApi:
         portraits.mkdir(parents=True)
         (portraits / "ines.png").write_bytes(b"")
         client = TestClient(app)
-        return lambda method, path, **body: client.request(
-            method, f"/api/worlds/{cfg.slug}/{path}", **({"json": body} if body else {})
-        )
+
+        def send(method, path, page=(1, 1), **body):
+            params = dict(zip(("latest", "version"), page))
+            address = f"/api/worlds/{cfg.slug}/{path}"
+            return client.request(method, address, params=params, **({"json": body} if body else {}))
+
+        return send
 
     def test_the_next_chapter_is_told_the_corrections(self, send, stored_world):
         assert send("PUT", "characters/tomas", name="Tomas", description=" Ines's\nbrother ").status_code == 204
@@ -242,7 +364,7 @@ class TestApi:
         state = load_world("harbor")[1]
         told = story_so_far(state, stored_world[2] / "chapters", "", 10_000)
         assert "- Tomas: Ines's brother After chapter 1: at sea\n" in told
-        assert "- The Forge: Cold" in told and "Tomas is Ines's brother." in told and "son" not in told
+        assert "- The Forge (called The Mill in earlier chapters): Cold" in told and "Tomas is Ines's brother." in told and "son" not in told
 
     def test_forgetting_someone_deletes_their_portrait(self, send, stored_world):
         assert send("DELETE", "characters/ines").status_code == 204
@@ -251,11 +373,32 @@ class TestApi:
         assert list(state.characters) == ["tomas"] and not state.locations
         assert not list((stored_world[2] / "media" / "portraits").iterdir())
 
-    def test_a_taken_name_needs_a_yes(self, send):
+    def test_two_entries_are_only_joined_on_request(self, send):
         refused = send("PUT", "characters/tomas", name="Ines")
-        assert refused.status_code == 409 and "already taken" in refused.json()["detail"]
-        assert send("PUT", "characters/tomas", name="Ines", join=True).status_code == 204
+        assert refused.status_code == 409 and "Ines already exists" in refused.json()["detail"]
+        assert send("POST", "characters/tomas/join", into="ines").status_code == 204
         assert list(load_world("harbor")[1].characters) == ["ines"]
+        assert send("POST", "characters/ines/join", into="ines").status_code == 400
+        assert send("POST", "locations/mill/join", into="ines").status_code == 404
+        assert send("POST", "characters/tomas/join", into="ines").status_code == 404
+
+    def test_a_page_from_before_another_chapter_changes_nothing(self, send, stored_world):
+        """Its status would replace the one from the new chapter."""
+        before = load_world("harbor")[1].to_dict()
+        for page in ((0, 1), (2, 1), (1, 2)):
+            for answer in (
+                send("PUT", "characters/tomas", page, status="at home"),
+                send("POST", "characters/tomas/join", page, into="ines"),
+                send("DELETE", "locations/mill", page),
+                send("PUT", "chapters/1/summary", page, summary="Nothing"),
+            ):
+                assert answer.status_code == 409 and "has changed since" in answer.json()["detail"]
+        assert load_world("harbor")[1].to_dict() == before
+        cfg, state, _ = stored_world
+        state.chapters.clear()
+        state.characters["mara"] = person("Mara")
+        save_world(cfg.slug, cfg, state)
+        assert send("DELETE", "characters/mara", (0, 1)).status_code == 204
 
     @pytest.mark.parametrize(
         "path, body, status",
@@ -266,6 +409,7 @@ class TestApi:
             ("characters/tomas", {"name": " "}, 400),
             ("chapters/1/summary", {"summary": " "}, 400),
             ("characters/tomas", {"looks": "x" * 2001}, 422),
+            ("characters/tomas", {"name": "x" * 201}, 422),
         ],
     )
     def test_says_what_is_wrong(self, send, path, body, status):
@@ -283,12 +427,13 @@ class TestApi:
         cfg, state, _ = stored_world
         for number, entry_id in enumerate(("npc:mara", "mara/vell", "mara#1/portrait")):
             state.characters[entry_id] = Character(id=entry_id, name=f"Mara {number}", previous_portrait="old.png")
+        state.chapters.clear()
         save_world(cfg.slug, cfg, state)
         for entry_id in list(state.characters):
             path = f"characters/{quote(entry_id, safe='')}"
-            assert send("PUT", path, description="A pilot").status_code == 204
+            assert send("PUT", path, (0, 1), description="A pilot").status_code == 204
             assert load_world(cfg.slug)[1].characters[entry_id].description == "A pilot"
-            assert send("DELETE", path).status_code == 204
+            assert send("DELETE", path, (0, 1)).status_code == 204
         assert not load_world(cfg.slug)[1].characters
 
 

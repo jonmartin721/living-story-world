@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .memory import keep_appearances
+from .corrections import keep_corrections
 from .models import Chapter, ChapterVersion, WorldState
 
 
@@ -36,7 +36,7 @@ def use_version(state: WorldState, number: int) -> Chapter:
         other_versions=_in_order([*others, _version_of(current, state)]),
     )
     after = WorldState.from_dict(version.after)
-    keep_appearances(after, state)
+    keep_corrections(after, state, current.number)
     state.characters, state.locations, state.items = after.characters, after.locations, after.items
     state.chapters[-1] = chapter
     return chapter

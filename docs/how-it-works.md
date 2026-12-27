@@ -34,12 +34,17 @@ Models get things wrong when they take these notes, so you can correct them in *
 
 | Request | What it does |
 | --- | --- |
-| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person. With a name that someone else has, it's refused unless `"join":true` makes the two one |
-| `PUT /api/worlds/{slug}/locations/{id}` with `{"name":"...","description":"..."}` | The same for a place |
+| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person. A name that someone else has is refused |
+| `PUT /api/worlds/{slug}/locations/{id}` with `{"name":"...","description":"..."}` | Changes a place |
+| `POST /api/worlds/{slug}/characters/{id}/join` or `/locations/{id}/join` with `{"into":"..."}` | Makes two entries one. The second keeps its details and gets the ones it has none of |
 | `DELETE /api/worlds/{slug}/characters/{id}` or `/locations/{id}` | Removes a person with their portrait, or a place |
 | `PUT /api/worlds/{slug}/chapters/{number}/summary` with `{"summary":"..."}` | Replaces the summary of a chapter |
 
-Each chapter is saved with the people and places as they were before it and after its other versions. A correction changes the same mistake there too, so it doesn't come back when you rewrite or delete a chapter. A new name also goes into the summaries and the notes about other people, but not into the text of the chapters.
+All of them need the number and version of the latest chapter on the page, as in `?latest=3&version=1`. If there is a newer one, the app refuses the correction, because it could replace what that chapter brought.
+
+What you've corrected is marked, so later chapters don't change it. Only a person's status moves on when they appear again. A new name isn't put into the chapters and notes that are already written. The app remembers the old one instead, so "Tomas" in a chapter still leads to Anton, and tells the model to write Anton from now on. Without that instruction, models go on with the name they find in the latest chapters.
+
+Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again.
 
 ## Writing a chapter
 

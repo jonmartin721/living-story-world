@@ -20,6 +20,9 @@ class Character:
     )  # style tokens, palette hints
     status: Optional[str] = None  # Where they are and what is true for them now
     last_seen: Optional[int] = None  # Chapter number
+    other_names: List[str] = field(default_factory=list)  # In what was written before a correction
+    corrected: List[str] = field(default_factory=list)  # The fields the reader has changed
+    joined: bool = False  # Whether the reader made two entries one
 
     @classmethod
     def from_dict(cls, data: "Character | dict") -> "Character":
@@ -37,6 +40,9 @@ class Location:
     name: str
     description: Optional[str] = None
     tags: List[str] = field(default_factory=list)
+    other_names: List[str] = field(default_factory=list)
+    corrected: List[str] = field(default_factory=list)
+    joined: bool = False
 
     @classmethod
     def from_dict(cls, data: "Location | dict") -> "Location":

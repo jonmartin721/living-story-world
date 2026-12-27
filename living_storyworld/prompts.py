@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import random
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, Union
 
-from .models import WorldConfig, WorldState
+from .models import Character, Location, WorldConfig, WorldState
 from .presets import DEFAULT_PRESET, PRESETS, Preset
 
 CHAPTER_WORDS = {"short": 500, "medium": 1000, "long": 2000}
@@ -95,6 +95,25 @@ def section(heading: str, body: Optional[str]) -> str:
     return f"## {heading}\n{body.strip()}\n\n" if body and body.strip() else ""
 
 
+def _old_names(entry: Union[Character, Location]) -> str:
+    return " or ".join(name for name in entry.other_names if name != entry.name)
+
+
+def with_other_names(entry: Union[Character, Location]) -> str:
+    """A name, with the ones it has in what was written before the reader changed it."""
+    old = _old_names(entry)
+    return f"{entry.name} (called {old} in earlier chapters)" if old else entry.name
+
+
+def _changed_names(state: WorldState) -> str:
+    """Without this, a model goes on with the name it finds in the latest chapters."""
+    entries: list[Union[Character, Location]] = [*state.characters.values(), *state.locations.values()]
+    changed = [f"{entry.name}, no longer {_old_names(entry)}" for entry in entries if _old_names(entry)]
+    if not changed:
+        return ""
+    return "Some names are different from this chapter on. The narrator and everyone else now say:\n- " + "\n- ".join(changed)
+
+
 class Revision(NamedTuple):
     """A chapter to write again with a change, instead of from scratch."""
 
@@ -156,7 +175,7 @@ def plan_messages(
     focus: Optional[str] = None,
     global_instructions: Optional[str] = None,
 ) -> list[dict[str, str]]:
-    task = f"{PLAN}\n\n{_new_names(cfg, state)}"
+    task = "\n\n".join(filter(None, [PLAN, _changed_names(state), _new_names(cfg, state)]))
     if state.chapters:
         task += " It starts where the previous chapter ended, and does not repeat a place or an event from recent ones."
     return [
@@ -208,8 +227,8 @@ def chapter_messages(
             f"{target_words(chapter_length):,} words. Keep to this length even if earlier chapters were longer.",
         ]
         more = [("Plan for this chapter", plan)]
-    task.append(_new_names(cfg, state))
-    more.append((f"Write chapter {state.next_chapter}", "\n\n".join(task)))
+    task += [_changed_names(state), _new_names(cfg, state)]
+    more.append((f"Write chapter {state.next_chapter}", "\n\n".join(filter(None, task))))
     return [
         {"role": "system", "content": _instructions(WRITER, cfg, global_instructions)},
         {"role": "user", "content": _chapter_request(cfg, state, story_so_far, focus, *more)},
@@ -279,9 +298,12 @@ def notes_messages(cfg: WorldConfig, state: WorldState, markdown: str) -> list[d
         [
             section(
                 "Characters already in the notes",
-                "\n".join(f"- {item.name}" + (f". Looks: {item.looks}" if item.looks else "") for item in state.characters.values()),
+                "\n".join(
+                    f"- {with_other_names(item)}" + (f". Looks: {item.looks}" if item.looks else "")
+                    for item in state.characters.values()
+                ),
             ),
-            section("Places already in the notes", ", ".join(item.name for item in state.locations.values())),
+            section("Places already in the notes", ", ".join(map(with_other_names, state.locations.values()))),
             section("Chapter", markdown),
             section("Fill in this JSON object", f"{shape}\n\n" + "\n".join(f"- {field}" for field in fields)),
         ]

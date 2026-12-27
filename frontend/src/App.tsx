@@ -329,8 +329,12 @@ export function App() {
     });
   const changeNotes = (run: () => Promise<unknown>) =>
     perform({ slug: slug!, label: "" }, async () => {
-      await run();
-      await reload();
+      try {
+        await run();
+      } finally {
+        // When it failed, something else may have changed the world.
+        await reload();
+      }
     });
   const actions: WorldActions = {
     chooseVersion: (n, version) =>
@@ -352,10 +356,12 @@ export function App() {
     previousPortrait: (id) =>
       void changePerson("", id, () => api.usePreviousPortrait(slug!, id)),
     correct: (kind, id, changes) =>
-      changeNotes(() => api.correctEntry(slug!, kind, id, changes)),
-    forget: (kind, id) => changeNotes(() => api.forgetEntry(slug!, kind, id)),
+      changeNotes(() => api.correctEntry(world!, kind, id, changes)),
+    join: (kind, id, into) =>
+      changeNotes(() => api.joinEntries(world!, kind, id, into)),
+    forget: (kind, id) => changeNotes(() => api.forgetEntry(world!, kind, id)),
     correctSummary: (n, summary) =>
-      changeNotes(() => api.correctSummary(slug!, n, summary)),
+      changeNotes(() => api.correctSummary(world!, n, summary)),
   };
 
   const openHit = (hit: SearchHit, wanted: string) => {

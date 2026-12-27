@@ -86,9 +86,16 @@ export type Character = {
   status?: string | null;
   /** The number of the last chapter they were in. */
   last_seen?: number | null;
+  /** What they are called in what was written before the name was changed. */
+  other_names?: string[];
 };
 
-export type Place = { id: string; name: string; description?: string | null };
+export type Place = {
+  id: string;
+  name: string;
+  description?: string | null;
+  other_names?: string[];
+};
 
 /** What the story keeps notes on. */
 export type EntryKind = "characters" | "locations";
@@ -98,8 +105,6 @@ export type Correction = {
   description?: string;
   looks?: string;
   status?: string;
-  /** Makes it one with whoever has the new name already. */
-  join?: boolean;
 };
 
 export type WorldDetail = {

@@ -6,6 +6,7 @@ import type { Picture } from "../reader/PictureViewer";
 import {
   CorrectionForm,
   EditableHeading,
+  OtherNames,
   TextForm,
   useForms,
 } from "./CorrectionForm";
@@ -22,6 +23,7 @@ export function PersonCard({
   onPrevious,
   onPicture,
   onSave,
+  onJoin,
   onForget,
 }: {
   person: Character;
@@ -37,6 +39,7 @@ export function PersonCard({
   onPrevious: () => void;
   onPicture: (picture: Picture) => void;
   onSave: (changes: Correction) => Promise<boolean>;
+  onJoin: (into: string) => Promise<boolean>;
   onForget: () => void;
 }) {
   const form = useForms<"details" | "portrait">();
@@ -71,6 +74,7 @@ export function PersonCard({
         </EditableHeading>
         {!editing && (
           <>
+            <OtherNames entry={person} />
             {person.description && <p>{person.description}</p>}
             {status && person.status && <p>{person.status}</p>}
             {canDraw && (
@@ -115,6 +119,7 @@ export function PersonCard({
           loses={person.portrait ? "Their portrait is deleted too." : undefined}
           busy={busy}
           onSave={onSave}
+          onJoin={onJoin}
           onForget={onForget}
           onClose={form.close}
         />

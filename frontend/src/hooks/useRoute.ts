@@ -32,7 +32,8 @@ export function routeAt(address: string): Route {
 }
 
 let current = window.location.hash;
-let askBeforeLeaving: ((leave: () => void) => void) | null = null;
+type Ask = (leave: () => void) => void;
+const asking = new Set<Ask>();
 const listeners = new Set<() => void>();
 
 const publish = () => listeners.forEach((listener) => listener());
@@ -47,16 +48,29 @@ const depth = () => entry().depth ?? 0;
 /** Where to show the page: at the top, or where it was before going back to it. */
 export const topOfPage = () => entry().top ?? 0;
 
-/** ask is called instead of leaving the page. It gets what leaving would have done. */
-export function holdPage(ask: ((leave: () => void) => void) | null) {
-  askBeforeLeaving = ask;
+/**
+ * ask is called instead of leaving the page, with what leaving would have done.
+ * Returns what lets go of the page again.
+ */
+export function holdPage(ask: Ask) {
+  asking.add(ask);
+  return () => void asking.delete(ask);
+}
+/** For when the answer was yes. */
+export const letGoOfPage = () => asking.clear();
+
+/** Leaves a page, or a part of it that can have unsaved changes. */
+export function leave(run: () => void) {
+  const [ask] = asking;
+  if (ask) ask(run);
+  else run();
 }
 
 window.addEventListener("popstate", () => {
   if (window.location.hash === current) return;
-  if (askBeforeLeaving) {
+  if (asking.size) {
     window.history.pushState({ depth: depth() + 1 }, "", current || "#/");
-    askBeforeLeaving(goBack);
+    leave(goBack);
     return;
   }
   current = window.location.hash;
@@ -66,8 +80,8 @@ window.addEventListener("popstate", () => {
 export function go(route: Route, { replace = false } = {}) {
   const address = addressOf(route);
   if (address === current) return;
-  if (askBeforeLeaving) {
-    askBeforeLeaving(() => go(route, { replace }));
+  if (asking.size) {
+    leave(() => go(route, { replace }));
     return;
   }
   current = address;

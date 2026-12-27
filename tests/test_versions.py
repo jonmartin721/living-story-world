@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
 from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
-from living_storyworld.memory import keep_appearances
+from living_storyworld.corrections import keep_corrections
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, GeneratedChapterDraft, WorldState
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
@@ -97,7 +97,7 @@ class TestVersions:
             return WorldState(characters={id: Character(id=id, name=name, looks=look) for id, name, look in people})
 
         earlier = guards("Old", "Old")
-        keep_appearances(earlier, guards("Tall", "Short"))
+        keep_corrections(earlier, guards("Tall", "Short"), 1)
         assert [person.looks for person in earlier.characters.values()] == ["Tall", "Short"]
 
     @pytest.mark.asyncio
@@ -110,6 +110,41 @@ class TestVersions:
         save_world(slug, cfg, state, dirs)
         client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1})
         assert load_world(slug)[1].characters["bryn"].looks == "a red coat"
+
+    @pytest.mark.asyncio
+    async def test_corrections_stay_whatever_happens_to_the_chapter(self, client, stored_world):
+        slug = stored_world[0].slug
+
+        def fix(chapter, version, **changes):
+            page = {"latest": chapter, "version": version}
+            answer = client.put(f"/api/worlds/{slug}/characters/bryn", params=page, json=changes)
+            assert answer.status_code == 204
+
+        def bryn():
+            (person,) = load_world(slug)[1].characters.values()
+            return person.name, person.description, person.status
+
+        def there(status):
+            found = notes("Bryn")
+            found.characters[0].update(description="A pilot", status=status)
+            return found
+
+        await write(slug, "First.", there("at the pier"))
+        fix(1, 1, name="Brina", description="A smuggler", status="in the harbor")
+        # The chapter she first appears in is written again, so everything else about her is new.
+        await write(slug, "Second.", there("on a boat"), rewrite=1)
+        assert bryn() == ("Brina", "A smuggler", "on a boat")
+        client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 1})
+        assert bryn() == ("Brina", "A smuggler", "in the harbor")
+        fix(1, 1, description="A captain")
+        client.put(f"/api/worlds/{slug}/chapters/1/version", json={"version": 2})
+        assert bryn() == ("Brina", "A captain", "on a boat")
+
+        await write(slug, "Third.", there("ashore"), choice_id="choice-1")
+        fix(2, 1, name="Brenna", status="asleep")
+        assert bryn() == ("Brenna", "A captain", "asleep")
+        assert client.delete(f"/api/worlds/{slug}/chapters/2").status_code == 200
+        assert bryn() == ("Brenna", "A captain", "on a boat")
 
     @pytest.mark.asyncio
     async def test_deleting_the_chapter_after_going_back_undoes_all_of_it(self, client, stored_world):

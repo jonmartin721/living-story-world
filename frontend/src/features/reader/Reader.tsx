@@ -21,7 +21,7 @@ import type {
 import { Confirmation } from "../../components/Dialog";
 import { IconButton } from "../../components/IconButton";
 import { Link } from "../../components/Link";
-import { go } from "../../hooks/useRoute";
+import { go, leave } from "../../hooks/useRoute";
 import { isForPage } from "../../shared/keys";
 import { PeoplePanel } from "../people/PeoplePanel";
 import { hasProviderKey } from "../settings/connections";
@@ -47,6 +47,7 @@ export type WorldActions = {
     id: string,
     changes: Correction,
   ) => Promise<boolean>;
+  join: (kind: EntryKind, id: string, into: string) => Promise<boolean>;
   forget: (kind: EntryKind, id: string) => Promise<boolean>;
   correctSummary: (number: number, summary: string) => Promise<boolean>;
   deleteChapter: (number: number) => void;
@@ -149,10 +150,11 @@ export function Reader({
   const working = busy || !!waiting || writer.current?.slug === slug;
   const canDraw = settings.image_provider !== "none";
 
-  const closePeople = () => {
-    onPeople(null);
-    peopleButton.current!.focus();
-  };
+  const closePeople = () =>
+    leave(() => {
+      onPeople(null);
+      peopleButton.current!.focus();
+    });
   const open = (item?: ChapterSummary) =>
     item && go({ page: "read", slug, chapter: item.number });
   const write = (
@@ -348,7 +350,7 @@ export function Reader({
           label="People"
           className={people ? "pill pill--on" : "pill"}
           aria-pressed={!!people}
-          onClick={() => onPeople(people ? null : {})}
+          onClick={() => (people ? closePeople() : onPeople({}))}
         />
         <DisplayMenu settings={settings} onChange={onDisplay} />
         <IconButton
@@ -380,6 +382,7 @@ export function Reader({
           onPrevious={actions.previousPortrait}
           onPicture={setPicture}
           onCorrect={actions.correct}
+          onJoin={actions.join}
           onForget={actions.forget}
           onSummary={actions.correctSummary}
           onClose={closePeople}

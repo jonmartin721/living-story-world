@@ -6,11 +6,11 @@ import math
 import re
 import unicodedata
 from pathlib import Path
-from typing import Callable, Sequence, Union
+from typing import Sequence
 
 from .chapter_text import without_comments
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
-from .prompts import section
+from .prompts import section, with_other_names
 from .storage import slugify
 
 FULL_CHAPTERS = 3
@@ -34,16 +34,33 @@ def _is_part_of(short: str, full: str) -> bool:
     of Bryn" are somebody else.
     """
     own = re.split(r"\sof\s", re.sub(r".*(?:['\u2019]s|s['\u2019])\s", "", full))[0]
-    return set(_words(short)) < set(_words(full)) and set(_words(short)) <= set(_words(own))
+    words = set(_words(short))
+    return bool(words) and words < set(_words(full)) and words <= set(_words(own))
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether two names are the same apart from capitals, articles and the order of the words."""
+    words = set(_words(one)), set(_words(other))
+    if any(words):
+        return words[0] == words[1]
+    return one.strip().casefold() == other.strip().casefold() != ""
 
 
 def find_entry(entries: dict, name: str, *, partial: bool = False):
-    """The entry already kept under a name. partial also accepts a missing surname or title."""
-    words = set(_words(name))
-    exact = [entry for entry in entries.values() if set(_words(entry.name)) == words]
+    """The entry already kept under a name, or else under an earlier one.
+
+    partial also accepts a missing surname or title.
+    """
+    exact = [entry for entry in entries.values() if same_name(entry.name, name)] or [
+        entry for entry in entries.values() if any(same_name(other, name) for other in entry.other_names)
+    ]
     if exact or not partial:
         return exact[0] if exact else None
-    similar = [entry for entry in entries.values() if _is_part_of(name, entry.name) or _is_part_of(entry.name, name)]
+    similar = [
+        entry
+        for entry in entries.values()
+        if any(_is_part_of(name, known) or _is_part_of(known, name) for known in (entry.name, *entry.other_names))
+    ]
     return similar[0] if len(similar) == 1 else None
 
 
@@ -56,28 +73,38 @@ def _new_id(entries: dict, name: str) -> str:
 
 
 def people_of(chapter: Chapter, state: WorldState) -> list[Character]:
-    """Who is in a chapter. Its notes may leave out a title or a surname."""
+    """Who is in a chapter. Its notes may leave out a title or a surname, or have two names for one person."""
     people = (find_entry(state.characters, name, partial=True) for name in chapter.characters_in_scene)
-    return [person for person in people if person]
+    return list({person.id: person for person in people if person}.values())
 
 
 def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> None:
-    """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on."""
+    """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on.
+
+    What the reader has corrected stays, even if it is empty now.
+    """
     for entry in notes.characters:
         person = find_entry(state.characters, entry["name"], partial=True)
         if person is None:
             person = Character(id=_new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person
-        person.description = person.description or entry.get("description") or None
-        person.looks = person.looks or entry.get("looks") or None
-        person.status = entry.get("status") or person.status
+        _fill(person, entry, "description", "looks")
+        if entry.get("status"):
+            person.status = entry["status"]
+            person.corrected = [field for field in person.corrected if field != "status"]
         person.last_seen = chapter_number
     for entry in notes.locations:
         place = find_entry(state.locations, entry["name"])
         if place is None:
             place = Location(id=_new_id(state.locations, entry["name"]), name=entry["name"])
             state.locations[place.id] = place
-        place.description = place.description or entry.get("description") or None
+        _fill(place, entry, "description")
+
+
+def _fill(known: Character | Location, noted: dict[str, str], *fields: str) -> None:
+    for field in fields:
+        if field not in known.corrected:
+            setattr(known, field, getattr(known, field) or noted.get(field) or None)
 
 
 def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int) -> str:
@@ -111,40 +138,25 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
     )
 
 
-def _short_names(person: Character, everyone: list[Character]) -> list[str]:
-    """The first and last word of a name, unless someone else shares it or it is only a title."""
-    words = person.name.split()
-    taken = {word.lower() for other in everyone if other is not person for word in other.name.split()}
-    return [word for word in {words[0], words[-1]} if not _is_title(word) and word.lower() not in taken]
+def _names_in_text(person: Character, everyone: list[Character]) -> set[str]:
+    """What a text can call someone: their name, an earlier one, or the first or last word of those.
+
+    A single word does not count if someone else shares it or it is only a title.
+    """
+    names = [name for name in (person.name, *person.other_names) if name.strip()]
+    taken = {
+        word.lower()
+        for other in everyone
+        if other is not person
+        for name in (other.name, *other.other_names)
+        for word in name.split()
+    }
+    ends = {word for name in names for word in (name.split()[0], name.split()[-1])}
+    return {*names, *(word for word in ends if not _is_title(word) and word.lower() not in taken)}
 
 
 def _is_title(word: str) -> bool:
     return word.lower().rstrip(".") in TITLES
-
-
-def renaming(entry: Union[Character, Location], name: str, everyone: list[Character]) -> Callable[[str], str]:
-    """A function that puts a new name for a person or place into a text.
-
-    When Bryn Vale becomes Mara Vale, "Bryn" becomes "Mara". When the Keeper does, "the Keeper"
-    becomes "Mara Vale".
-    """
-    old, new = entry.name.split(), name.split()
-    old_words, new_words = entry.name.removeprefix("The "), name.removeprefix("The ")
-    in_sentence = f"the {new_words}" if name.startswith("The ") else name
-    names = {
-        # A text can have the new name already, as when Bryn becomes Bryn Vale.
-        **{known: known for known in (name, in_sentence, new_words)},
-        f"The {old_words}": name,
-        f"the {old_words}": in_sentence,
-        entry.name: name,
-    }
-    if isinstance(entry, Character) and old:
-        for word in _short_names(entry, everyone):
-            part = word if word in new else new[0] if word == old[0] else new[-1]
-            names.setdefault(word, part if _is_title(old[0]) == _is_title(new[0]) else name)
-    longest_first = sorted(filter(None, names), key=len, reverse=True)
-    pattern = re.compile(rf"(?<!\w)(?:{'|'.join(map(re.escape, longest_first))})(?!\w)")
-    return lambda text: pattern.sub(lambda match: names[match.group()], text)
 
 
 def _mentions(scene: str, state: WorldState) -> list[tuple[int, Character]]:
@@ -155,7 +167,8 @@ def _mentions(scene: str, state: WorldState) -> list[tuple[int, Character]]:
     everyone = [person for person in state.characters.values() if person.name.strip()]
     found = []
     for person in everyone:
-        names = "|".join(re.escape(name) for name in [person.name, *_short_names(person, everyone)])
+        longest_first = sorted(_names_in_text(person, everyone), key=len, reverse=True)
+        names = "|".join(map(re.escape, longest_first))
         mention = re.search(rf"(?<!\w)(?:{names})(?!\w|['\u2019]s\b)", scene)
         if person.looks and mention:
             found.append((mention.end(), person))
@@ -181,21 +194,6 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
     return scene
 
 
-def keep_appearances(earlier: WorldState, now: WorldState) -> None:
-    """Give the people of an earlier or rewritten state the looks and portraits they have now.
-
-    In another version of a chapter their id can be someone else's, so the name has to match.
-    """
-    for person_id, person in earlier.characters.items():
-        same = {person_id: now.characters[person_id]} if person_id in now.characters else {}
-        latest = find_entry(same, person.name, partial=True) or find_entry(now.characters, person.name, partial=True)
-        if latest:
-            person.looks = latest.looks or person.looks
-            if latest.portrait:
-                person.portrait, person.previous_portrait = latest.portrait, latest.previous_portrait
-                person.previous_looks = latest.previous_looks
-
-
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:
     """Whether story, made by story_so_far, leaves out some or all of the previous chapter."""
     return bool(state.chapters) and _prose(chapters_dir, state.chapters[-1]) not in story
@@ -219,7 +217,7 @@ def _people(state: WorldState) -> list[str]:
     """One line per person, the most recently seen first."""
     lines = []
     for person in sorted(state.characters.values(), key=lambda person: person.last_seen or 0, reverse=True):
-        line = f"- {person.name}: {person.description or 'no description'}"
+        line = f"- {with_other_names(person)}: {person.description or 'no description'}"
         if person.looks:
             line += f" Looks: {person.looks}"
         if person.status:
@@ -229,7 +227,10 @@ def _people(state: WorldState) -> list[str]:
 
 
 def _places(state: WorldState) -> list[str]:
-    return [f"- {place.name}: {place.description or 'no description'}" for place in reversed(state.locations.values())]
+    return [
+        f"- {with_other_names(place)}: {place.description or 'no description'}"
+        for place in reversed(state.locations.values())
+    ]
 
 
 def _recap(chapter: Chapter) -> str:

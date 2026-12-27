@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { IconButton } from "./IconButton";
 
 type Props = {
@@ -9,7 +10,7 @@ type Props = {
   className?: string;
 };
 
-/** A native dialog that gives the focus back when it is gone. */
+/** A native dialog that gives the focus back when it is gone. It doesn't get the styles of what opens it. */
 export function Modal({
   className = "",
   onClose,
@@ -30,7 +31,7 @@ export function Modal({
         previousFocus.focus({ preventScroll: true });
     };
   }, []);
-  return (
+  return createPortal(
     <dialog
       ref={ref}
       className={`dialog ${className}`}
@@ -46,7 +47,8 @@ export function Modal({
       }}
     >
       {children}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 

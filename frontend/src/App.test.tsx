@@ -999,7 +999,16 @@ it("shows a correction everywhere once it is saved", async () => {
   details.Harbor.chapters[1].characters_in_scene = ["Bryn"];
   const change = vi
     .mocked(api.correctEntry)
-    .mockRejectedValueOnce(new Error("A chapter is being written"))
+    .mockImplementationOnce(async () => {
+      details.Harbor = {
+        ...details.Harbor,
+        state: {
+          ...details.Harbor.state,
+          characters: { bryn: { id: "bryn", name: "Bryn", looks: "tall" } },
+        },
+      };
+      throw new Error("The story has changed");
+    })
     .mockImplementation(async () => {
       details.Harbor = {
         ...details.Harbor,
@@ -1016,12 +1025,17 @@ it("shows a correction everywhere once it is saved", async () => {
     target: { value: "Brina" },
   });
   await act(async () => click("button", "Save"));
-  expect(screen.getByRole("alert")).toHaveTextContent("being written");
+  expect(screen.getByRole("alert")).toHaveTextContent("has changed");
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Brina");
+  // What it says now can be checked before it is saved again.
+  expect(screen.getByRole("textbox", { name: "Looks" })).toHaveValue("tall");
   await act(async () => click("button", "Save"));
-  expect(change).toHaveBeenLastCalledWith("Harbor", "characters", "bryn", {
-    name: "Brina",
-  });
+  expect(change).toHaveBeenLastCalledWith(
+    expect.objectContaining({ chapters: details.Harbor.chapters }),
+    "characters",
+    "bryn",
+    { name: "Brina" },
+  );
   expect(screen.getByRole("heading", { name: "Brina" })).toBeInTheDocument();
 });
 

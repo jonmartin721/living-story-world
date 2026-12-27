@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { Character, WorldDetail } from "../../api/types";
+import { leave } from "../../hooks/useRoute";
 import { chapter, detail } from "../../testing/samples";
 import { PeoplePanel } from "./PeoplePanel";
 
@@ -41,7 +42,7 @@ const cast = [
     portrait: "mara.png",
   }),
   person("Bryn", { looks: "a tall person", previous_portrait: "old.png" }),
-  person("Tomas"),
+  person("Tomas", { other_names: ["Tomas", "The Boy", "Tom"] }),
   person("The Keeper"),
 ];
 
@@ -50,12 +51,13 @@ const show = (number: number, canDraw = true) => {
     onDraw: vi.fn().mockResolvedValue(true),
     onPrevious: vi.fn(),
     onPicture: vi.fn(),
-    onCorrect: vi.fn(),
+    onCorrect: vi.fn().mockResolvedValue(true),
+    onJoin: vi.fn(),
     onForget: vi.fn(),
     onSummary: vi.fn().mockResolvedValue(true),
     onClose: vi.fn(),
   };
-  const panel = (people: Character[]) => {
+  const panel = (people: Character[], number: number) => {
     const shown = world(people);
     return (
       <PeoplePanel
@@ -68,16 +70,19 @@ const show = (number: number, canDraw = true) => {
       />
     );
   };
-  const { rerender } = render(panel(cast));
-  const remove = async (id: string) => {
-    rerender(panel(cast.filter((item) => item.id !== id)));
+  const { rerender } = render(panel(cast, number));
+  const remove = async (_: string, id: string) => {
+    rerender(
+      panel(
+        cast.filter((item) => item.id !== id),
+        number,
+      ),
+    );
     return true;
   };
-  actions.onForget.mockImplementation((_, id) => remove(id));
-  actions.onCorrect.mockImplementation((_, id, changes) =>
-    changes.join ? remove(id) : Promise.resolve(true),
-  );
-  return actions;
+  actions.onForget.mockImplementation(remove);
+  actions.onJoin.mockImplementation(remove);
+  return { ...actions, turnTo: (to: number) => rerender(panel(cast, to)) };
 };
 const names = () =>
   screen
@@ -112,6 +117,8 @@ it("knows everyone and what became of them in the latest chapter", () => {
     "The Mill",
   ]);
   expect(screen.getByText("gone from the harbor")).toBeInTheDocument();
+  expect(screen.getByText("Also called The Boy, Tom")).toBeInTheDocument();
+  expect(screen.getAllByText(/Also called/)).toHaveLength(1);
 });
 
 it("draws a portrait from edited looks", async () => {
@@ -162,6 +169,15 @@ describe("corrections", () => {
   const field = (name: string) => screen.getByRole("textbox", { name });
   const type = (name: string, value: string) =>
     fireEvent.change(field(name), { target: { value } });
+  const answer = (question: string, name: string) =>
+    act(async () =>
+      fireEvent.click(
+        within(screen.getByRole("dialog", { name: question })).getByRole(
+          "button",
+          { name },
+        ),
+      ),
+    );
 
   it("sends what has changed about someone", async () => {
     const { onCorrect } = show(3);
@@ -189,25 +205,74 @@ describe("corrections", () => {
   it("saves nothing without a change", () => {
     const { onCorrect } = show(3);
     press("Edit Mara");
+    type("Who they are", "A smuggler");
+    type("Who they are", "A pilot");
     press("Save");
     expect(onCorrect).not.toHaveBeenCalled();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("offers to join two people with one name", async () => {
-    const { onCorrect } = show(3);
+  it("asks before it joins two people with one name", async () => {
+    const { onCorrect, onJoin } = show(3);
     press("Edit Tomas");
     type("Name", "Anton");
     expect(screen.getByText(/keeps the old name/)).toBeInTheDocument();
     type("Name", " keeper");
+    type("Looks", "a boy");
     expect(screen.getByText(/The Keeper already exists/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    await act(async () => press("Join"));
-    expect(onCorrect).toHaveBeenCalledWith("characters", "tomas", {
-      name: " keeper",
-      join: true,
-    });
+    // As with Enter in the field for the name
+    fireEvent.submit(field("Name").closest("form")!);
+    expect(onJoin).not.toHaveBeenCalled();
+    await answer("Join Tomas and The Keeper?", "Cancel");
+    expect(field("Name")).toHaveValue(" keeper");
+    press("Join");
+    await answer("Join Tomas and The Keeper?", "Join");
+    expect(onCorrect.mock.calls).toEqual([
+      ["characters", "tomas", { looks: "a boy" }],
+    ]);
+    expect(onJoin.mock.calls).toEqual([["characters", "tomas", "the keeper"]]);
     expect(screen.getByRole("heading", { name: "People" })).toHaveFocus();
+  });
+
+  it("asks before a form with changes is left", async () => {
+    const { turnTo } = show(3);
+    const left = vi.fn();
+    const question = "Leave without saving?";
+    press("Edit The Mill");
+    leave(left);
+    expect(left).toHaveBeenCalledTimes(1);
+    type("Description", "On the hill");
+    press("Edit Mara");
+    type("Looks", "a tall woman");
+    // Mara is in this one, so her card moves.
+    turnTo(2);
+    act(() => leave(left));
+    await answer(question, "Keep editing");
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(field("Description")).toHaveValue("On the hill");
+    expect(field("Looks")).toHaveValue("a tall woman");
+    act(() => leave(left));
+    await answer(question, "Discard changes");
+    expect(left).toHaveBeenCalledTimes(2);
+  });
+
+  it("saves once and keeps the focus meanwhile", async () => {
+    const { onCorrect } = show(3);
+    let finish = (_: boolean) => {};
+    onCorrect.mockReturnValue(
+      new Promise<boolean>((resolve) => (finish = resolve)),
+    );
+    press("Edit Mara");
+    type("Looks", "a tall woman");
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    await act(async () => fireEvent.click(save));
+    await act(async () => fireEvent.click(save));
+    expect(onCorrect).toHaveBeenCalledTimes(1);
+    await act(async () => finish(false));
+    expect(save).toHaveFocus();
+    expect(field("Looks")).toHaveValue("a tall woman");
   });
 
   it("keeps the form when it couldn't be saved, and drops it with Escape", async () => {
@@ -227,12 +292,11 @@ describe("corrections", () => {
     const { onForget } = show(3);
     press("Edit Mara");
     press("Delete Mara");
-    const question = screen.getByRole("dialog", { name: "Delete Mara?" });
-    expect(question).toHaveTextContent("Their portrait is deleted too.");
+    expect(
+      screen.getByRole("dialog", { name: "Delete Mara?" }),
+    ).toHaveTextContent("Their portrait is deleted too.");
     expect(onForget).not.toHaveBeenCalled();
-    await act(async () =>
-      fireEvent.click(within(question).getByRole("button", { name: "Delete" })),
-    );
+    await answer("Delete Mara?", "Delete");
     expect(onForget).toHaveBeenCalledWith("characters", "mara");
     expect(screen.getByRole("heading", { name: "People" })).toHaveFocus();
   });
