@@ -6,10 +6,9 @@ places as they were stored at the time. keep_corrections puts the corrections si
 
 from __future__ import annotations
 
-from collections import Counter
 from typing import Collection, Iterable, Iterator, Literal, Optional, Union
 
-from .memory import find_entry, may_be, new_id, same_name
+from .memory import find_entry, is_one_person, may_be, new_id, same_name
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
 
 Kind = Literal["characters", "locations"]
@@ -38,7 +37,7 @@ def correct(state: WorldState, kind: Kind, key: str, changes: dict[str, Optional
         for other in (*entries.values(), *hidden):
             if other is not entry and find_entry({"": other}, name):
                 raise NameTakenError(other, name)
-        _spell_out_casts(state)
+        _spell_out_casts(state, [name])
         entry.other_names = [other for other in _used_names(state, kind, entry) if other != name]
     if isinstance(entry, Character) and entry.portrait and "looks" in changes:
         # Portraits from before 3.2 don't say.
@@ -67,12 +66,13 @@ def forget(state: WorldState, kind: Kind, key: str) -> None:
     """Remove a person or place, also from what is stored, or they would be back with an older version."""
     entries: Entries = getattr(state, kind)
     entry = entries[key]
-    if kind == "characters":
-        _spell_out_casts(state)
     names, everyone = {entry.name, *entry.other_names}, _everyone(kind, state)
+    if kind == "characters":
+        _spell_out_casts(state, names)
+    absent: Entries = getattr(state, f"absent_{kind}")
     for copy in _copies(state):
         stored = copy.get(kind, {})
-        now = _match({stored_key: item["name"] for stored_key, item in stored.items()}, entries, {}, everyone)
+        now = _match({stored_key: item["name"] for stored_key, item in stored.items()}, entries, absent, everyone)
         for stored_key in [stored_key for stored_key, current in now.items() if current is entry]:
             names.add(stored.pop(stored_key)["name"])
     if kind == "characters":
@@ -80,7 +80,6 @@ def forget(state: WorldState, kind: Kind, key: str) -> None:
             chapter.characters_in_scene = [
                 mention for mention in chapter.characters_in_scene if not any(same_name(mention, name) for name in names)
             ]
-    absent: Entries = getattr(state, f"absent_{kind}")
     for absent_key in [absent_key for absent_key, other in absent.items() if any(find_entry({"": other}, name) for name in names)]:
         del absent[absent_key]
     del entries[key]
@@ -157,7 +156,10 @@ def _keep(entries: Entries, latest: Entries, aside: Entries, chapter: int, every
         if first is None:
             corrected[key] = entry
         elif entry.joined:
-            _merge(entries[first], entries.pop(key))
+            half = entries.pop(key)
+            _merge(entries[first], half)
+            spellings = [name for name in (half.name, *half.other_names) if not find_entry({"": entry}, name)]
+            entries[first].other_names = _unique([*entries[first].other_names, *spellings])
     taken = [entry.name for key, entry in entries.items() if key not in corrected]
     for key, entry in corrected.items():
         name_is_free = not any(same_name(entry.name, name) for name in taken)
@@ -203,24 +205,20 @@ def _match(
 ) -> dict[str, Optional[Entry]]:
     """Who or what each of the stored names is now, in latest or else among those who were set aside.
 
-    With everyone, the names in the whole story, a surname or title may be missing if nobody else can be meant.
+    With everyone, the names in the whole story, a surname or title may be missing if that leaves no doubt.
     That doesn't go for who was set aside, because the reader can't see them.
     """
     now = {key: _now(key, name, latest) or _now(key, name, aside) for key, name in stored.items()}
     if everyone:
-        similar = {key: find_entry(latest, stored[key], partial=True) for key, entry in now.items() if entry is None}
-        found = Counter(id(entry) for entry in (*now.values(), *similar.values()))
-        for key, entry in similar.items():
+        likely = {key: entry or find_entry(latest, stored[key], partial=True) for key, entry in now.items()}
+        for key, entry in likely.items():
+            if now[key] or entry is None or not is_one_person(stored[key], everyone):
+                continue
             # Someone who was joined from two people can be in a version as both of them.
-            if entry and found[id(entry)] <= 1 + entry.joined and _is_only(entry, stored[key], everyone):
+            others = [stored[other] for other, same in likely.items() if same is entry and other != key]
+            if len(others) <= entry.joined and not any(may_be(stored[key], other) for other in others):
                 now[key] = entry
     return now
-
-
-def _is_only(entry: Entry, name: str, everyone: Collection[str]) -> bool:
-    """Whether nobody else can be meant. Tomas can be Tomas Green or Captain Tomas, but not both."""
-    known = [known for known in (entry.name, *entry.other_names) if may_be(known, name)]
-    return all(same_name(other, name) for other in everyone if any(may_be(one, other) for one in known))
 
 
 def _now(key: str, name: str, latest: Entries) -> Optional[Entry]:
@@ -231,21 +229,20 @@ def _now(key: str, name: str, latest: Entries) -> Optional[Entry]:
     return find_entry(latest, name)
 
 
-def _spell_out_casts(state: WorldState) -> None:
-    """Replace short names in the casts of chapters, before somebody else's new name makes them unclear."""
+def _spell_out_casts(state: WorldState, names: Collection[str]) -> None:
+    """Replace whatever else someone is called in the casts of chapters, if one of the names would make that unclear."""
     for chapter, people in _casts(state):
         cast = []
         for mention in chapter.characters_in_scene:
-            person = None if find_entry(people, mention) else find_entry(people, mention, partial=True)
+            unclear = not find_entry(people, mention) and any(may_be(mention, name) for name in names)
+            person = find_entry(people, mention, partial=True) if unclear else None
             cast.append(person.name if person else mention)
         chapter.characters_in_scene = _unique(cast)
 
 
 def _used_names(state: WorldState, kind: Kind, entry: Entry) -> list[str]:
     """What someone is called in what is written. A name the reader has given them since then isn't there."""
-    written = [mention for chapter, _ in _casts(state) for mention in chapter.characters_in_scene]
-    written += [item["name"] for copy in _copies(state) for item in copy.get(kind, {}).values()]
-    given = "name" in entry.corrected and not any(same_name(entry.name, name) for name in written)
+    given = "name" in entry.corrected and not any(same_name(entry.name, name) for name in _written(state, kind))
     return _unique([*entry.other_names, *([] if given else [entry.name])])
 
 
@@ -263,7 +260,13 @@ def _everyone(kind: Kind, *states: WorldState) -> set[str]:
         return set()
     known = [person for state in states for person in (*state.characters.values(), *state.absent_characters.values())]
     names = {name for person in known for name in (person.name, *person.other_names)}
-    return names | {item["name"] for state in states for copy in _copies(state) for item in copy.get(kind, {}).values()}
+    return names.union(*(_written(state, kind) for state in states))
+
+
+def _written(state: WorldState, kind: Kind) -> set[str]:
+    """The names in the casts of all chapters and versions, and in what is stored with them."""
+    names = {mention for chapter, _ in _casts(state) for mention in chapter.characters_in_scene}
+    return names | {item["name"] for copy in _copies(state) for item in copy.get(kind, {}).values()}
 
 
 def _copies(state: WorldState) -> Iterator[dict]:

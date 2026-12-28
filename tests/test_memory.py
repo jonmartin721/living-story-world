@@ -181,6 +181,25 @@ class TestRemember:
         remember(state, ChapterNotes(characters=[{"name": seen}]), 2)
         assert len(state.characters) == len(known) + (not same)
 
+    @pytest.mark.parametrize("found", [["Ada Stone", "Ben Stone"], ["Ben Stone", "Ada Stone"]])
+    def test_a_sibling_is_somebody_else(self, found):
+        """Ada was only Stone until the reader changed her name."""
+        ada = Character(id="stone", name="Ada Stone", other_names=["Stone"])
+        state = WorldState(characters={ada.id: ada})
+        remember(state, ChapterNotes(characters=[{"name": name, "status": f"{name} is here."} for name in found]), 2)
+        assert {person.name: person.status for person in state.characters.values()} == {
+            name: f"{name} is here." for name in found
+        }
+
+    @pytest.mark.parametrize("joined", [False, True])
+    def test_two_people_in_one_chapter_are_only_one_if_they_were_joined(self, joined):
+        nora = Character(id="tomas", name="Nora", other_names=["Tomas"], joined=joined)
+        state = WorldState(characters={nora.id: nora})
+        remember(state, ChapterNotes(characters=[{"name": "Captain Tomas"}, {"name": "Nora Smith"}]), 2)
+        assert [person.name for person in state.characters.values()] == (
+            ["Nora"] if joined else ["Nora", "Captain Tomas", "Nora Smith"]
+        )
+
     def test_similar_places_stay_apart(self):
         state = WorldState()
         remember(state, ChapterNotes(locations=[{"name": "Harbor"}, {"name": "Harbor Gate"}, {"name": "The harbor"}]), 1)

@@ -277,6 +277,7 @@ class TestForget:
         state = joined()
         use_version(state, 1)
         assert names(state) == ["Nora" if renamed else "Lea"]
+        assert {"Captain Tomas", "Tomas", "Lea Smith"} <= set(state.characters["captain-tomas"].other_names)
         state = joined()
         forget(state, "characters", "lea")
         use_version(state, 1)
@@ -314,6 +315,15 @@ class TestForget:
         forget(state, "characters", "lea")
         use_version(state, 1)
         assert names(state) == ["Tomas Green", "Captain Tomas"]
+
+    def test_someone_who_was_set_aside_with_only_the_first_name_stays(self):
+        pilot = person("Tomas Black")
+        state = story(pilot, chapters=[chapter(1, "Tomas Black", versions=[after(1, person("Tomas"))])])
+        state.absent_characters["tomas"] = person("Tomas", description="A baker", corrected=["description"])
+        forget(state, "characters", "tomas-black")
+        use_version(state, 1)
+        assert [(item.name, item.description) for item in state.characters.values()] == [("Tomas", "A baker")]
+        assert state.chapters[0].characters_in_scene == ["Tomas"]
 
     def test_an_entry_without_a_name_can_be_forgotten(self):
         nobody = Character(id="x", name="")
@@ -367,6 +377,27 @@ class TestKeep:
             written = ["Tomas", *([name] if name == "Captain Tomas" else [])]
             assert (anton.name, anton.description, anton.other_names) == ("Anton", None, written)
             assert set(anton.corrected) == {"name", "description"}
+
+    def test_a_first_name_that_two_people_have_is_neither(self):
+        both, one = after(1, person("Tomas Green"), person("Tomas Black")), after(1, person("Tomas"))
+        one.chapter.version = 2
+        state = story(person("Tomas Black"), chapters=[chapter(1, "Tomas Black", versions=[both, one], version=3)])
+        correct(state, "characters", "tomas-black", {"name": "Pavel", "description": "A pilot"})
+        use_version(state, 2)
+        assert [(item.name, item.description) for item in state.characters.values()] == [("Tomas", None)]
+        use_version(state, 1)
+        assert [(item.name, item.other_names) for item in state.characters.values()] == [
+            ("Tomas Green", []),
+            ("Pavel", ["Tomas Black"]),
+        ]
+
+    def test_a_fuller_name_in_a_chapter_tells_relatives_apart(self):
+        cast = ("Stone", "Ada Stone", "Lea")
+        state = story(person("Stone"), person("Lea"), chapters=[chapter(1, *cast, versions=[after(1, person("Ben Stone"))])])
+        correct(state, "characters", "stone", {"looks": "tall"})
+        correct(state, "characters", "lea", {"name": "Nora"})
+        use_version(state, 1)
+        assert [(item.name, item.looks) for item in state.characters.values()] == [("Ben Stone", None)]
 
     def test_a_place_with_a_similar_name_is_another_one(self):
         now = story(places=[Location(id="mill", name="Mill")])

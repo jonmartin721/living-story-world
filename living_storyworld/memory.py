@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from itertools import combinations
 from pathlib import Path
-from typing import Sequence
+from typing import Iterable, Sequence
 
 from .chapter_text import without_comments
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
@@ -44,17 +45,29 @@ def _is_part_of(short: str, full: str) -> bool:
     return bool(words) and words < set(_words(full)) and words <= set(_words(own))
 
 
-def may_be(one: str, other: str) -> bool:
-    """Whether one of the names only leaves out a surname or title of the other."""
-    return _is_part_of(one, other) or _is_part_of(other, one)
-
-
 def same_name(one: str, other: str) -> bool:
     """Whether two names are the same apart from capitals, articles and the order of the words."""
     words = set(_words(one)), set(_words(other))
     if any(words):
         return words[0] == words[1]
     return one.strip().casefold() == other.strip().casefold() != ""
+
+
+def may_be(one: str, other: str) -> bool:
+    """Whether the names are the same, or one of them only leaves out a surname or title."""
+    return same_name(one, other) or _is_part_of(one, other) or _is_part_of(other, one)
+
+
+def is_one_person(name: str, everyone: Iterable[str]) -> bool:
+    """Whether all names that share a part with this one, or with each other, can be the same person.
+
+    Tomas can be Tomas Green or Tomas Black. When a story has all three, only the whole name tells who is meant.
+    """
+    related, others = {name}, set(everyone)
+    while found := {other for other in others if any(may_be(one, other) for one in related)}:
+        related |= found
+        others -= found
+    return all(may_be(one, other) for one, other in combinations(related, 2))
 
 
 def find_entry(entries: dict, name: str, *, partial: bool = False):
@@ -94,8 +107,18 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
 
     What the reader has corrected stays, even if it is empty now.
     """
+    names = [entry["name"] for entry in notes.characters]
+    everyone = {name for person in state.characters.values() for name in (person.name, *person.other_names)} | {*names}
+    known = {name: find_entry(state.characters, name, partial=True) for name in names}
+
+    def is_sure(name: str) -> bool:
+        person = known[name]
+        # Two people in one chapter are not the same one, unless the reader has joined them.
+        same = [other for other in names if person and not person.joined and known[other] is person]
+        return is_one_person(name, everyone) and all(may_be(name, other) for other in same)
+
     for entry in notes.characters:
-        person = find_entry(state.characters, entry["name"], partial=True)
+        person = find_entry(state.characters, entry["name"], partial=is_sure(entry["name"]))
         if person is None:
             person = Character(id=new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person

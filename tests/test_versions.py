@@ -382,6 +382,21 @@ class TestVersions:
         assert (anton.name, anton.looks) == ("Anton", "An eye patch")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("found", [("Ada Stone", "Ben Stone"), ("Ben Stone", "Ada Stone")])
+    @pytest.mark.parametrize("at_once", [True, False])
+    async def test_someone_with_a_new_surname_is_not_taken_for_a_relative(self, client, stored_world, found, at_once):
+        slug = stored_world[0].slug
+        await write(slug, "Stone waits.", notes("Stone"))
+        client.put(f"/api/worlds/{slug}/characters/stone", json={"name": "Ada Stone", "description": "A baker"})
+        if not at_once:
+            await write(slug, "Lea waits.", notes("Lea"), rewrite=1)
+        await write(slug, "Ben arrives.", notes(*found), **({"rewrite": 1} if at_once else {"own_choice": "Wait"}))
+        people = {person.name: person for person in load_world(slug)[1].characters.values()}
+        assert people.keys() - {"Lea"} == {*found}
+        assert (people["Ada Stone"].description, people["Ben Stone"].description) == ("A baker", None)
+        assert people["Ben Stone"].looks == "Ben Stone's looks"
+
+    @pytest.mark.asyncio
     async def test_corrections_are_gone_with_the_last_chapter_they_were_about(self, client, stored_world):
         slug = stored_world[0].slug
         chapters = f"/api/worlds/{slug}/chapters"
