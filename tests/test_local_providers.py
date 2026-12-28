@@ -103,6 +103,11 @@ def model_server(request, pages):
                 self.stream([f"data: {json.dumps({'id': 'local', 'choices': [delta]})}\n\n"])
                 return
             if body["model"] == "says-nothing":
+            if body["model"] == "counts-at-the-end":
+                piece = {"index": 0, "delta": {"content": "A story."}, "finish_reason": "stop"}
+                lines = [{"choices": [piece]}, {"choices": None, "usage": None}, {"usage": None}]
+                self.stream([*(f"data: {json.dumps({'id': 'local', **line})}\n\n" for line in lines), "data: [DONE]\n\n"])
+                return
                 self.stream([f"data: {json.dumps({'id': 'local', 'choices': []})}\n\n"] * 40)
                 return
             if body["model"] == "thinks-aside":
@@ -408,11 +413,16 @@ def test_other_servers_may_fail_on_a_path_only_ollama_has(model_server, pages):
     assert LocalProvider(base_url=url).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
 
 
-def test_a_server_that_knows_no_path_of_ollama_is_not_asked_for_its_first_page(model_server, pages):
-    url, requests = model_server
-    pages["/api/show"] = pages["/api/tags"] = 404
-    assert LocalProvider(base_url=url).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
-    assert "/" not in [path for path, _ in requests]
+@pytest.mark.parametrize("answer", [404, {"error": "unknown path"}])
+def test_another_server_may_have_a_slow_first_page(model_server, pages, monkeypatch, answer):
+    pages["/api/show"] = pages["/api/tags"] = answer
+    monkeypatch.setattr("living_storyworld.providers.local.requests.get", MagicMock(side_effect=requests.Timeout))
+    assert LocalProvider(base_url=model_server[0]).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
+
+
+def test_a_reply_may_end_with_something_other_than_text(model_server):
+    provider = LocalProvider(base_url=model_server[0])
+    assert provider.generate(STORY, model="counts-at-the-end", on_text=lambda text: None).content == "A story."
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])

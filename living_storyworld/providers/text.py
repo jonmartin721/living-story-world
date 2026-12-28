@@ -197,7 +197,7 @@ class OpenAICompatibleProvider(TextProvider):
             for chunk in chunks:
                 # Some servers send empty pieces for as long as the model thinks.
                 received += 1
-                for choice in chunk.choices[:1]:
+                for choice in (chunk.choices or [])[:1]:
                     finish_reason = choice.finish_reason or finish_reason
                     reply += choice.delta.content or ""
                     # Servers send the reasoning in a field of its own, which has two names, or as part of the reply.
