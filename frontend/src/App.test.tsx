@@ -1002,6 +1002,29 @@ it("shows another version of a chapter", async () => {
   expect(api.chooseVersion).toHaveBeenLastCalledWith(details.Harbor, 2, 2);
 });
 
+it("shows what has changed when another version is refused", async () => {
+  details.Harbor.chapters = [
+    chapter(1),
+    chapter(2, { version: 2, version_count: 2 }),
+  ];
+  await open("Harbor", 2);
+  vi.mocked(api.chooseVersion).mockImplementation(async () => {
+    details.Harbor = {
+      ...details.Harbor,
+      chapters: [
+        chapter(1),
+        chapter(2, { filename: "third.md", version: 3, version_count: 3 }),
+      ],
+    };
+    throw new Error("The story has changed");
+  });
+  vi.mocked(api.getChapterContent).mockResolvedValue({ content: "It snowed." });
+  click("button", "Earlier version");
+  expect(await screen.findByText("It snowed.")).toBeInTheDocument();
+  expect(screen.getByText("Version 3 of 3")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("has changed");
+});
+
 it("goes back to the picture before", async () => {
   details.Harbor.chapters = [chapter(1, { has_previous_scene: true })];
   vi.mocked(api.usePreviousImage).mockImplementation(async () => {

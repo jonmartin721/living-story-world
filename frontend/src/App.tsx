@@ -323,24 +323,25 @@ export function App() {
           : open,
       );
     });
-  const changeChapter = (
+  const change = (
     label: string,
-    chapterNumber: number,
     run: () => Promise<unknown>,
+    chapterNumber?: number,
   ) =>
-    void perform({ slug: slug!, label }, async () => {
-      await run();
-      await reload(chapterNumber);
-    });
-  const changeNotes = (run: () => Promise<unknown>) =>
-    perform({ slug: slug!, label: "" }, async () => {
+    perform({ slug: slug!, label }, async () => {
       try {
         await run();
       } finally {
         // When it failed, something else may have changed the world.
-        await reload();
+        await reload(chapterNumber);
       }
     });
+  const changeChapter = (
+    label: string,
+    chapterNumber: number,
+    run: () => Promise<unknown>,
+  ) => void change(label, run, chapterNumber);
+  const changeNotes = (run: () => Promise<unknown>) => change("", run);
   const actions: WorldActions = {
     chooseVersion: (n, version) =>
       changeChapter("", n, () => api.chooseVersion(world!, n, version)),
