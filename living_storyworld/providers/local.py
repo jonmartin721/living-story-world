@@ -211,7 +211,7 @@ class LocalProvider(OpenAICompatibleProvider):
         except requests.RequestException as exc:
             raise LivingStoryworldError(
                 f"{self.provider_name} did not say whether {model} runs on your computer or on Ollama's servers",
-                help_text="Nothing was sent to the model. Try again, or restart Ollama",
+                help_text="Nothing was sent to the model. Try again, or restart the server",
             ) from exc
 
     def read_server(self) -> LocalServer:
