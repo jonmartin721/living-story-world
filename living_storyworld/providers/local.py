@@ -98,6 +98,11 @@ def _named_as_cloud(model_id: str) -> bool:
     return model_id.endswith(("-cloud", ":cloud"))
 
 
+def _without_tag(model_id: str) -> str:
+    """Ollama adds the usual tag to a name that has none."""
+    return model_id.removesuffix(":latest")
+
+
 def _writes_here(model_id: Any) -> bool:
     """Servers list the models they use for search next to the ones that write."""
     return isinstance(model_id, str) and "embed" not in model_id.lower() and not _named_as_cloud(model_id)
@@ -185,7 +190,7 @@ class LocalProvider(OpenAICompatibleProvider):
     def _is_listed_as_remote(self, model: str, known: bool) -> bool:
         """known is whether the server has said something about the model. If not, it has to have a list."""
         try:
-            return model in self._read_remote()
+            return _without_tag(model) in self._read_remote()
         except requests.RequestException as exc:
             if not known and self._may_be_ollama(exc):
                 raise
@@ -241,15 +246,14 @@ class LocalProvider(OpenAICompatibleProvider):
         except requests.RequestException as exc:
             logger.debug("%s does not say where its models run: %s", self.base_url, exc)
             return models
-        return [model for model in models if model.id not in remote]
+        return [model for model in models if _without_tag(model.id) not in remote]
 
     def _read_remote(self) -> set[str]:
-        """The models that Ollama lists as running on its own servers. They can be asked for without the usual tag."""
+        """The models that Ollama lists as running on its own servers, without the usual tag."""
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise requests.exceptions.InvalidJSONError("There is no list of models")
-        names = [str(entry.get("name")) for entry in _dicts(listed) if entry.get("remote_host")]
-        return {*names, *(name.removesuffix(":latest") for name in names)}
+        return {_without_tag(str(entry.get("name") or entry.get("model"))) for entry in _dicts(listed) if entry.get("remote_host")}
 
     def _server(self, name: str, models: list[LocalModel]) -> LocalServer:
         for model in models:

@@ -393,10 +393,10 @@ def test_nothing_is_sent_while_ollama_does_not_say_where_a_model_runs(model_serv
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
 @pytest.mark.parametrize("answer", [404, {"error": "unknown"}, {"details": {}}, "not an object"])
-@pytest.mark.parametrize("model", ["my-writer", "my-writer:latest"])
-def test_the_list_of_ollama_counts_when_it_does_not_know_a_model(model_server, pages, server, answer, model):
+@pytest.mark.parametrize("model, row", [("my-writer", {"name": "my-writer:latest"}), ("my-writer:latest", {"model": "my-writer"})])
+def test_the_list_of_ollama_counts_when_it_does_not_know_a_model(model_server, pages, server, answer, model, row):
     url, requests = model_server
-    listed = {"name": "my-writer:latest", "remote_host": "https://ollama.com:443"}
+    listed = {**row, "remote_host": "https://ollama.com:443"}
     pages.update({"/": "Ollama is running", "/api/show": answer, "/api/tags": {"models": [listed]}})
     with pytest.raises(LivingStoryworldError, match="runs on Ollama's servers"):
         server(base_url=url).generate(STORY, model=model)
