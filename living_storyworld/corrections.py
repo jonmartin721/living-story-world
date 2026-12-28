@@ -194,16 +194,20 @@ def _refuse_name_of_another(state: WorldState, kind: Kind, name: str, *owners: E
     entries, absent = getattr(state, kind), getattr(state, f"absent_{kind}")
     for chapter in state.chapters:
         for stored in _copies([chapter], kind):
-            theirs = [key for owner in owners for key in _keys_of(owner, stored, entries, absent)]
-            others = [item for key, item in stored.items() if key not in theirs]
-            if theirs and any(_is_in(name, [item["name"], *item.get("other_names", ())]) for item in others):
+            now = _match(stored, entries, absent)
+            theirs = [key for key, entry in now.items() if any(entry is owner for owner in owners)]
+            others = [other for key, item in stored.items() if key not in theirs for other in _names(item)]
+            others += [other for key, entry in now.items() if key not in theirs for other in _names(entry)]
+            if theirs and _is_in(name, others):
                 both = f"{stored[theirs[0]]['name']} and {name}"
                 raise NameTakenError(
                     f"Another version of chapter {chapter.number} has both {both}. Choose another name."
                 )
 
 
-def _names(entry: Entry) -> list[str]:
+def _names(entry: Union[Entry, dict]) -> list[str]:
+    if isinstance(entry, dict):
+        return [entry["name"], *entry.get("other_names", ())]
     return [entry.name, *entry.other_names]
 
 
@@ -263,7 +267,7 @@ def _used_names(state: WorldState, kind: Kind, entry: Entry) -> list[str]:
             others = _without(entry, people, state).values()
             found = {mention: find_entry(people, mention, partial=True) for mention in chapter.characters_in_scene}
             written += [mention for mention, person in found.items() if person and person not in others]
-    given = "name" in entry.corrected and not _is_in(entry.name, written)
+    given = "name" in entry.corrected and entry.name not in written
     return _unique([*entry.other_names, *([] if given else [entry.name])])
 
 

@@ -167,6 +167,23 @@ class TestCorrect:
     def test_the_next_chapter_does_not_bring_a_mistake_back(self):
         state = story(person("Tomas", description="A ghost", looks="see-through", status="hurt", last_seen=1))
         correct(state, "characters", "tomas", {"description": None, "looks": None, "status": "well"})
+    def test_a_name_is_refused_if_somebody_has_it_since_another_version(self):
+        """Tomas is only Tomas in the one with both. The reader has called him Anton in another."""
+        both = ChapterVersion(chapter(1, "Tomas", "Ines"), entities(person("Tomas"), person("Ines")))
+        state = story(person("Ines"), chapters=[chapter(1, "Ines", versions=[both])])
+        anton = person("Anton", other_names=["Tomas"], noted_as=["Tomas"], corrected=["name"])
+        state.absent_characters["tomas"] = anton
+        with pytest.raises(NameTakenError, match="Another version of chapter 1 has both Ines and Anton."):
+            correct(state, "characters", "ines", {"name": "Anton"})
+
+    @pytest.mark.parametrize("other", ["tomas", "Thomas"])
+    def test_a_name_that_is_nowhere_in_the_story_is_forgotten(self, other):
+        state = story(person("Tomas"), chapters=[chapter(1, "Tomas")])
+        correct(state, "characters", "tomas", {"name": other})
+        assert state.characters["tomas"].other_names == ["Tomas"]
+        correct(state, "characters", "tomas", {"name": "Tomas"})
+        assert state.characters["tomas"].other_names == []
+
         noted = {"name": "Tomas", "description": "A ghost", "looks": "pale", "status": ""}
         remember(state, ChapterNotes(characters=[noted]), 2)
         tomas = state.characters["tomas"]
