@@ -282,7 +282,9 @@ class TestPortraitApi:
 
     def test_draws_from_the_saved_or_the_new_looks(self, draw, service):
         first = draw("bryn").json()
-        second = draw("bryn", looks=" a short person ").json()
+        assert first["corrected"] == []
+        second = draw("bryn", looks=" a short\nperson ").json()
+        assert second["corrected"] == ["looks"]
         assert first["looks"] == "a tall person with a Bryn badge" and second["looks"] == "a short person"
         assert "a short person" in service.requests[-1]["prompt"]
         assert load_world("harbor")[1].characters["bryn"].portrait == second["portrait"]
@@ -299,7 +301,8 @@ class TestPortraitApi:
         draw("bryn", looks="a short person")
         previous = "/api/worlds/harbor/portraits/bryn"
         for looks in ("a tall person with a Bryn badge", "a short person"):
-            assert LoadedPage(app).put(previous).json()["looks"] == looks
+            shown = LoadedPage(app).put(previous).json()
+            assert (shown["looks"], shown["corrected"]) == (looks, ["looks"])
         # A portrait redrawn from the same looks
         draw("bryn")
         assert LoadedPage(app).put(previous).json()["looks"] == "a short person"

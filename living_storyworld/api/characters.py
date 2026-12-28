@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from ..exceptions import LivingStoryworldError, describe_error
 from ..generator import resolve_image_model
 from ..image import delete_unused_pictures, draw_portrait
+from ..models import Character
 from ..settings import load_user_settings
 from ..world import save_world
 from .dependencies import get_validated_world_slug, load_world_async
@@ -41,7 +42,7 @@ async def create_portrait(
         settings = load_user_settings()
         if settings.image_provider == "none":
             raise HTTPException(status_code=400, detail="Choose a service for pictures in Settings first.")
-        looks = (request.looks or "").strip() or person.looks
+        looks, before = " ".join((request.looks or "").split()) or person.looks, person.looks
         if not looks:
             raise HTTPException(status_code=400, detail="Describe what they look like first.")
         in_thread = partial(asyncio.get_running_loop().run_in_executor, executor)
@@ -50,6 +51,7 @@ async def create_portrait(
             await in_thread(draw_portrait, dirs["base"], model, cfg.style_pack, person, settings, None, looks)
         except LivingStoryworldError as exc:
             raise HTTPException(status_code=502, detail=describe_error(exc, "")) from exc
+        _keep_looks(person, before)
         await in_thread(save_world, slug, cfg, state, dirs)
         await in_thread(delete_unused_pictures, dirs["base"], state)
         return person.to_dict()
@@ -66,10 +68,18 @@ async def use_previous_portrait(
         person = state.characters.get(character_id)
         if person is None or not person.previous_portrait:
             raise HTTPException(status_code=404, detail="There is no earlier portrait.")
+        before = person.looks
         person.portrait, person.previous_portrait = person.previous_portrait, person.portrait
         if person.previous_looks:
             # The looks may have been corrected since it was drawn.
             person.looks, person.previous_looks = person.previous_looks, person.drawn_from or person.looks
             person.drawn_from = person.looks
+        _keep_looks(person, before)
         save_world(slug, cfg, state, dirs)
         return person.to_dict()
+
+
+def _keep_looks(person: Character, before: Optional[str]) -> None:
+    """Looks that the reader has changed here are a correction too."""
+    if person.looks != before and "looks" not in person.corrected:
+        person.corrected.append("looks")
