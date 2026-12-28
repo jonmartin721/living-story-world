@@ -50,9 +50,10 @@ def find_klein(base_url: str) -> dict[str, str]:
 
 def _is_klein(folder: str, pattern: str, name: str) -> bool:
     """Whether a file, or the folder it is in, has the name of a file the workflow needs."""
-    part = next((part for part in re.split(r"[\\/]", name) if re.search(pattern, part, re.I)), "")
+    parts = re.split(r"[\\/]", name)
+    part = next((part for part in parts if re.search(pattern, part, re.I)), "")
     # The base version of the model needs many more steps than the workflow below takes.
-    return bool(part) and not (folder == "diffusion_models" and "base" in part.lower())
+    return bool(part) and not (folder == "diffusion_models" and "base" in f"{part}/{parts[-1]}".lower())
 
 
 def missing_klein(found: dict[str, str]) -> list[str]:

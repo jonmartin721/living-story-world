@@ -420,6 +420,7 @@ class TestKlein:
         comfyui.files.update(
             diffusion_models=[
                 "flux-2-klein-4b-base/model.safetensors",
+                "flux-2-klein-4b/flux-2-klein-base-4b.safetensors",
                 "base-models\\flux-2-klein-4b-fp8.safetensors",
                 "base-models\\flux-2-klein-4b.safetensors",
             ],
