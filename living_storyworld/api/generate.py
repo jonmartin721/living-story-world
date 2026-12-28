@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from ..config import STYLE_PACKS
 from ..presets import PRESETS
+from ..settings import UserSettings, load_user_settings
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ class WorldResponse(BaseModel):
     is_sample: bool = False
 
 
-def _generate_random_world(maturity_level: str) -> dict:
+def _generate_random_world(maturity_level: str, settings: UserSettings) -> dict:
     """Generate a complete random world configuration using configured text provider"""
     try:
         import random
@@ -88,7 +89,9 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
             "required": list(fields),
             "additionalProperties": False,
         }
-        world = ask_for_json(messages, schema, 0.9, lambda data: {name: str(data[name]) for name in fields})
+        world = ask_for_json(
+            messages, schema, 0.9, lambda data: {name: str(data[name]) for name in fields}, settings=settings
+        )
         return {
             **world,
             "style_pack": selected_style,
@@ -182,5 +185,7 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
 async def generate_world(request: WorldRequest):
     """Generate a complete random world configuration using AI, for the audience the reader chose"""
     loop = asyncio.get_event_loop()
-    world_data = await loop.run_in_executor(executor, _generate_random_world, request.maturity_level)
+    # It may have to wait, and Settings can change meanwhile.
+    settings = load_user_settings()
+    world_data = await loop.run_in_executor(executor, _generate_random_world, request.maturity_level, settings)
     return WorldResponse(**world_data)

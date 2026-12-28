@@ -500,7 +500,7 @@ class TestGenerateAPI:
         reply = {"title": "Test World", "theme": "A test theme", "memory": "World lore here"}
         with patch("living_storyworld.generator.ask") as ask:
             ask.return_value.content = json.dumps(reply)
-            world = _generate_random_world("teen")
+            world = _generate_random_world("teen", UserSettings())
         assert "Maturity level: teen" in ask.call_args.args[0][0]["content"]
         assert {name: world[name] for name in reply} == reply
         assert "style_pack" in world and "preset" in world
@@ -513,7 +513,7 @@ class TestGenerateAPI:
             ask.return_value.content = "Sorry, I can't do that."
             offered = []
             with patch("random.choice", side_effect=lambda options: offered.append(options) or options[0]):
-                world = _generate_random_world(audience)
+                world = _generate_random_world(audience, UserSettings())
         assert len(offered[-1]) == titles
         assert ask.call_count == 2
         assert world["title"] and world["theme"]
@@ -533,8 +533,10 @@ class TestGenerateAPI:
         with patch(
             "living_storyworld.api.generate._generate_random_world",
             return_value=mock_world,
-        ):
-            response = await generate_world(WorldRequest())
+        ) as generated:
+            with patch("living_storyworld.api.generate.load_user_settings", return_value="settings when it was asked for"):
+                response = await generate_world(WorldRequest())
+            generated.assert_called_once_with("general", "settings when it was asked for")
             assert response.title == "Test World"
             assert response.theme == "A theme"
 
