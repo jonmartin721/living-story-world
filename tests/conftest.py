@@ -25,7 +25,6 @@ from living_storyworld.models import (
     WorldState,
 )
 from living_storyworld.settings import API_KEYS, UserSettings
-from living_storyworld.storage import world_dirs
 from living_storyworld.world import load_world, save_world
 
 
@@ -233,7 +232,8 @@ def stored_world(tmp_path, monkeypatch):
     )
     cfg = WorldConfig(title="Harbor", slug="harbor", theme="Adventure")
     state = WorldState()
-    world_dirs("harbor", create_new=True)
+    (root / "harbor" / "chapters").mkdir(parents=True)
+    (root / "harbor" / "media" / "scenes").mkdir(parents=True)
     save_world("harbor", cfg, state)
     yield cfg, state, root / "harbor"
     for slug, operation in list(active_world_operations.items()):

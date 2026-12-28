@@ -18,7 +18,7 @@ from living_storyworld.world import load_world
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    for module in ("sample", "storage", "api.worlds", "api.dependencies"):
+    for module in ("storage", "api.worlds", "api.dependencies"):
         monkeypatch.setattr(f"living_storyworld.{module}.WORLDS_DIR", tmp_path)
     monkeypatch.setattr("living_storyworld.storage.CURRENT_FILE", tmp_path / "current")
     return TestClient(app)
@@ -59,6 +59,20 @@ def test_it_does_not_replace_a_world_with_the_same_name(client, tmp_path):
     (tmp_path / first / "chapters/chapter-0001.md").write_text("Mine", encoding="utf-8")
     assert add_sample() == f"{first}-2"
     assert (tmp_path / first / "chapters/chapter-0001.md").read_text(encoding="utf-8") == "Mine"
+
+
+def test_a_world_with_the_same_name_that_comes_meanwhile_stays(client, tmp_path):
+    save = sample.Image.Image.save
+
+    def save_and_move_in(image, path, **options):
+        save(image, path, **options)
+        (tmp_path / "the-lantern-orchard" / "chapters").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "the-lantern-orchard" / "chapters" / "mine.md").write_text("Mine")
+
+    with patch.object(sample.Image.Image, "save", save_and_move_in):
+        assert client.post("/api/sample").status_code >= 400
+    assert worlds_in(tmp_path) == ["the-lantern-orchard"]
+    assert [path.name for path in (tmp_path / "the-lantern-orchard").rglob("*.*")] == ["mine.md"]
 
 
 def test_nothing_is_left_when_the_disk_is_full(client, tmp_path):

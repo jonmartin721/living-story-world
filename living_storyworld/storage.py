@@ -55,12 +55,9 @@ CURRENT_FILE = ROOT / ".lsw_current"
 LOCKS = ".locks"
 
 
-def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
+def world_dirs(slug: str) -> Dict[str, Path]:
     slug = validate_slug(slug)
     base = WORLDS_DIR / slug
-    if create_new:
-        (base / "chapters").mkdir(parents=True)
-        (base / "media" / "scenes").mkdir(parents=True)
     return {
         "base": base,
         "chapters": base / "chapters",
@@ -151,7 +148,7 @@ def deleted_name() -> str:
 
 
 def copying_name(slug: str) -> str:
-    """What the folder of a world is called while it is being copied."""
+    """What the folder of a world is called while it is being made or copied."""
     return f".copying-{slug}-{uuid4().hex}"
 
 
@@ -242,8 +239,11 @@ def slugify(value: str) -> str:
 
 
 @contextmanager
-def new_world(title: str, slug: Optional[str] = None) -> Iterator[str]:
-    """The folder name for a new world, which nobody else gets or changes until it is complete."""
+def new_world(title: str, slug: Optional[str] = None) -> Iterator[tuple[str, Path]]:
+    """The name of a new world, which nobody else gets, and a folder to make it in.
+
+    The folder gets that name once it is complete. If a world has come in its place by then, that one stays.
+    """
     # Titles can be long, alike or in a script that slugify drops.
     name = base = validate_slug(slug) if slug else slugify(title[:80])
     number = 2
@@ -251,12 +251,14 @@ def new_world(title: str, slug: Optional[str] = None) -> Iterator[str]:
         if slug:
             raise FileExistsError(f"{slug} is or was the name of another world")
         name, number = f"{base}-{number}", number + 1
+    folder = WORLDS_DIR / copying_name(name)
     try:
         with WorldLock(name):
-            yield name
-    except OSError:
-        # Half a world could not be opened, and its name would be taken.
-        delete_folder(WORLDS_DIR / name)
+            folder.mkdir()
+            yield name, folder
+            when_free(lambda: folder.rename(WORLDS_DIR / name))
+    except BaseException:
+        delete_folder(folder)
         delete_file(WORLDS_DIR / LOCKS / name)
         raise
 

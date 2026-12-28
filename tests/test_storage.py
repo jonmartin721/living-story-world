@@ -162,20 +162,19 @@ class TestLibraryOfTheDownloadedApp:
 def test_new_worlds_get_a_free_folder_name(tmp_path, monkeypatch):
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
     for title, slug in (("\u6d77", "world"), ("\u661f", "world-2"), ("Lake", "lake"), ("Lake", "lake-2")):
-        with new_world(title) as name:
+        with new_world(title) as (name, _):
             assert name == slug
-            (tmp_path / slug).mkdir()
-    with new_world("a" * 200) as name:
+    with new_world("a" * 200) as (name, _):
         assert validate_slug(name)
 
 
 def test_a_folder_name_is_never_used_again(tmp_path, monkeypatch):
     """A page that still shows a deleted world would change the new one."""
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
-    with new_world("Lake") as name:
-        (tmp_path / name).mkdir()
+    with new_world("Lake") as (name, _):
+        assert not (tmp_path / name).exists()
     (tmp_path / name).rmdir()
-    with new_world("Lake") as name:
+    with new_world("Lake") as (name, _):
         assert name == "lake-2"
     with pytest.raises(FileExistsError), new_world("Pond", slug="lake"):
         pass
@@ -183,13 +182,24 @@ def test_a_folder_name_is_never_used_again(tmp_path, monkeypatch):
     for slug in (None, "pier"):
         with pytest.raises(OSError, match="No space"), new_world("Pier", slug):
             raise OSError(28, "No space left on device")
-    with new_world("Pier") as name:
+    with new_world("Pier") as (name, _):
         assert name == "pier"
+    assert sorted(folder.name for folder in tmp_path.iterdir()) == [".locks", "lake-2", "pier"]
+
+
+def test_a_world_that_comes_in_its_place_meanwhile_is_not_touched(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    with pytest.raises(OSError), new_world("Lake") as (name, folder):
+        (folder / "world.json").write_text("new")
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "world.json").write_text("old")
+    assert [folder.name for folder in tmp_path.iterdir() if folder.name != ".locks"] == ["lake"]
+    assert (tmp_path / "lake" / "world.json").read_text() == "old"
 
 
 def test_two_programs_cannot_make_the_same_world(tmp_path, monkeypatch):
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
-    with new_world("Lake") as first, new_world("Lake") as second:
+    with new_world("Lake") as (first, _), new_world("Lake") as (second, _):
         assert (first, second) == ("lake", "lake-2")
         for slug in ("lake", "lake-2"):
             with pytest.raises(FileExistsError), new_world("Lake", slug=slug):

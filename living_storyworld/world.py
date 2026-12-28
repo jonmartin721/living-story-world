@@ -35,7 +35,7 @@ def init_world(
     # Load user settings to get proper defaults
     settings = load_user_settings()
 
-    with new_world(title, slug) as slug:
+    with new_world(title, slug) as (slug, folder):
         cfg = WorldConfig(
             title=title,
             slug=slug,
@@ -50,7 +50,9 @@ def init_world(
             authors_note=authors_note,
             world_instructions=world_instructions,
         )
-        save_world(slug, cfg, WorldState(), world_dirs(slug, create_new=True))
+        (folder / "chapters").mkdir()
+        (folder / "media" / "scenes").mkdir(parents=True)
+        save_world(slug, cfg, WorldState(), {"base": folder})
     # Only the command line needs it, and the world is there either way.
     with suppress(OSError):
         set_current_world(slug)
