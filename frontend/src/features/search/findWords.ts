@@ -17,7 +17,7 @@ export function findWords(text: string, words: string) {
     folded += next;
     position += letter.length;
   }
-  const wanted = [...words].map(comparable).join("");
+  const wanted = comparable(words);
   const found = wanted ? folded.indexOf(wanted) : -1;
   if (found < 0) return undefined;
   const last = starts[found + wanted.length - 1];
