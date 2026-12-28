@@ -256,14 +256,17 @@ class TestChapters:
 def test_portraits_that_only_another_version_shows_stay_on_disk(tmp_path):
     folder = tmp_path / "media/portraits"
     folder.mkdir(parents=True)
-    for name in ("first.png", "third.png", "nobody.png"):
+    for name in ("first.png", "third.png", "nobody.png", "corrected.png"):
         (folder / name).write_bytes(b"image")
     chapter = Chapter(number=1, title="One", filename="3.md", version=3)
     for number, everyone in ((1, people("Bryn", portrait="first.png")), (2, {})):
         old = Chapter(number=1, title="One", filename=f"{number}.md", version=number)
         chapter.other_versions.append(ChapterVersion(old, WorldState(characters=everyone).entities()))
-    delete_unused_pictures(tmp_path, WorldState(characters=people("Bryn", portrait="third.png"), chapters=[chapter]))
-    assert sorted(path.name for path in folder.iterdir()) == ["first.png", "third.png"]
+    state = WorldState(characters=people("Bryn", portrait="third.png"), chapters=[chapter])
+    # Someone gets their latest portrait back with the version they are in.
+    state.absent_characters = people("Olin", portrait="corrected.png")
+    delete_unused_pictures(tmp_path, state)
+    assert sorted(path.name for path in folder.iterdir()) == ["corrected.png", "first.png", "third.png"]
 
 
 class TestPortraitApi:

@@ -135,6 +135,7 @@ def delete_unused_pictures(base_dir: Path, state: WorldState) -> None:
     versions = [version for chapter in state.chapters for version in chapter.other_versions]
     # Someone may look different in another version of a chapter, or only be in that one.
     people = [person for world in (state.entities(), *(v.after for v in versions)) for person in world["characters"].values()]
+    people += [person.to_dict() for person in state.absent_characters.values()]
     used = {person.get(field) for person in people for field in ("portrait", "previous_portrait")}
     for path in (base_dir / "media" / "portraits").glob("*.png"):
         if path.name not in used:
