@@ -5,6 +5,7 @@ import json
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -364,4 +365,6 @@ def _delete_chapter_assets(base_dir: Path, chapter: Chapter, state: WorldState) 
     for scene_file in list(scenes_dir.rglob(f"scene-{chapter.number:04d}-*.png")):
         delete_file(scene_file)
         if scene_file.parent.parent.name == "revisions" and not scene_file.exists():
-            scene_file.parent.rmdir()
+            # Windows and macOS put files of their own in folders you open.
+            with suppress(OSError):
+                scene_file.parent.rmdir()

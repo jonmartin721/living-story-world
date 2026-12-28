@@ -102,13 +102,14 @@ async def test_deleting_a_chapter_removes_every_image_made_for_it(stored_world):
     for path in (kept, *removed):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"png")
+    (scenes / "revisions" / "c" / "Thumbs.db").write_bytes(b"")
     (base / "chapters" / "chapter-0001.md").write_text("Rain")
     state.chapters[1].filename = "Chapter-0001.md"  # The same file on Windows and macOS
     save_world(cfg.slug, cfg, state)
     await chapters.delete_chapter(2, (cfg.slug, base))
     assert (base / "chapters" / "chapter-0001.md").exists()
     assert [path for path in scenes.rglob("*.png")] == [kept]
-    assert [path.name for path in (scenes / "revisions").iterdir()] == ["a"]
+    assert sorted(path.name for path in (scenes / "revisions").iterdir()) == ["a", "c"]
 
 
 @pytest.mark.asyncio

@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Folders you made yourself in `worlds`, such as `.deleted-backup`, are no longer cleaned up with the app's own leftovers
 - Pictures that were replaced twice are deleted, where they used to stay on disk for good
 - If the file of a chapter is missing, the reader says where it should be
+- Deleting a chapter no longer fails when Windows or macOS has put a file of its own next to one of its pictures
 - People are found in the description of a picture when their name is in capitals or in a language without spaces, so they are drawn with their own looks
 - One very long description no longer keeps everyone else out of what the model is told
 - When you rewrite a chapter or go back to a version, nobody gets the looks and portrait of someone with a similar name anymore
