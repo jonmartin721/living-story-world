@@ -3,7 +3,9 @@ import type {
   ChapterOptions,
   ChapterSummary,
   Character,
+  Correction,
   DamagedWorld,
+  EntryKind,
   LocalServer,
   LocalServers,
   NarrationPart,
@@ -11,14 +13,18 @@ import type {
   RandomWorldResponse,
   Sample,
   SearchHit,
+  Services,
   SettingsResponse,
   SettingsUpdateRequest,
   SpeechServer,
   SpokenPart,
+  WorldChanges,
   WorldDetail,
   WorldInput,
   WorldSummary,
 } from "./types";
+import { latestOf } from "../shared/latest";
+import { ServicesChanged } from "./errors";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -38,18 +44,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     let detail = response.statusText;
+    let services: Services | undefined;
     try {
       const payload = (await response.json()) as {
-        detail?: string | { error?: string } | unknown[];
+        detail?: string | { error?: string; services?: Services } | unknown[];
       };
       if (typeof payload.detail === "string") detail = payload.detail;
-      else if (payload.detail && !Array.isArray(payload.detail))
+      else if (payload.detail && !Array.isArray(payload.detail)) {
         detail = payload.detail.error ?? detail;
-      else if (Array.isArray(payload.detail))
+        services = payload.detail.services;
+      } else if (Array.isArray(payload.detail))
         detail = "Please check the form values and try again.";
     } catch {
       // The response body has already been consumed by json(). Keep the status message.
     }
+    if (services) throw new ServicesChanged(detail, services);
     throw new Error(detail || "Request failed");
   }
 
@@ -58,6 +67,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return (await response.json()) as T;
+}
+
+/** With the latest chapter on the page, so that an old page can't undo what a newer one has brought. */
+const since = (latest = "") => `?latest=${encodeURIComponent(latest)}`;
+const ofPage = (world: WorldDetail, path: string) =>
+  `/api/worlds/${world.config.slug}/${path}${since(latestOf(world))}`;
+
+/** What the page has in some fields, so that it can't undo a change from another page. */
+function shown(
+  world: WorldDetail,
+  kind: EntryKind,
+  id: string,
+  fields: string[] = [
+    "name",
+    "description",
+    "looks",
+    "status",
+    "other_names",
+  ],
+) {
+  const entry = new Map<string, unknown>(
+    Object.entries(world.state[kind][id]),
+  );
+  return Object.fromEntries(
+    fields.map((field) => [field, entry.get(field) ?? null]),
+  );
 }
 
 /** The address of a short recording in one voice. */
@@ -75,7 +110,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  updateWorld: (slug: string, input: Partial<WorldInput>) =>
+  updateWorld: (slug: string, input: Partial<WorldChanges>) =>
     request<{ message: string; config: WorldDetail["config"] }>(
       `/api/worlds/${slug}`,
       {
@@ -122,9 +157,10 @@ export const api = {
       method: "POST",
     }),
   getRandomWorld: (audience: string) =>
-    request<RandomWorldResponse>(
-      `/api/generate/world?maturity_level=${encodeURIComponent(audience)}`,
-    ),
+    request<RandomWorldResponse>("/api/generate/world", {
+      method: "POST",
+      body: JSON.stringify({ maturity_level: audience }),
+    }),
   getChapterContent: (slug: string, chapterNumber: number) =>
     request<{ content: string }>(
       `/api/worlds/${slug}/chapters/${chapterNumber}/content`,
@@ -141,40 +177,43 @@ export const api = {
     request<ChapterJobStatus | null>(
       `/api/worlds/${slug}/chapters/jobs/current`,
     ),
-  stopChapterJob: (slug: string, jobId: string, keep = false) =>
+  stopChapterJob: (
+    slug: string,
+    jobId: string,
+    what: { keep: boolean } | { picture: true },
+  ) =>
     request<{ message: string }>(
       `/api/worlds/${slug}/chapters/jobs/${jobId}/stop`,
-      { method: "POST", body: JSON.stringify({ keep }) },
+      { method: "POST", body: JSON.stringify(what) },
     ),
   startChapterGeneration: (
     slug: string,
+    latest: string,
     input: ChapterOptions & {
-      after: number;
+      services?: Services;
       choice_id?: string;
       own_choice?: string;
     },
   ) =>
-    request<{ job_id: string }>(`/api/worlds/${slug}/chapters`, {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+    request<{ job_id: string }>(
+      `/api/worlds/${slug}/chapters${since(latest)}`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
   rerollChapter: (
     slug: string,
+    latest: string,
     chapterNumber: number,
-    input: ChapterOptions & { change?: string },
+    input: ChapterOptions & { services?: Services; change?: string },
   ) =>
     request<{ job_id: string }>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/reroll`,
-      {
-        method: "PUT",
-        body: JSON.stringify(input),
-      },
+      `/api/worlds/${slug}/chapters/${chapterNumber}/reroll${since(latest)}`,
+      { method: "PUT", body: JSON.stringify(input) },
     ),
-  chooseVersion: (slug: string, chapterNumber: number, version: number) =>
-    request<ChapterSummary>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}/version`,
-      { method: "PUT", body: JSON.stringify({ version }) },
-    ),
+  chooseVersion: (world: WorldDetail, chapterNumber: number, version: number) =>
+    request<ChapterSummary>(ofPage(world, `chapters/${chapterNumber}/version`), {
+      method: "PUT",
+      body: JSON.stringify({ version }),
+    }),
   regenerateImage: (slug: string, chapterNumber: number) =>
     request<{ scene: string; chapter: number }>(`/api/worlds/${slug}/images`, {
       method: "POST",
@@ -188,17 +227,60 @@ export const api = {
   checkExport: (slug: string) => request<void>(`/api/worlds/${slug}/export`),
   drawPortrait: (slug: string, characterId: string, looks: string) =>
     request<Character>(
-      `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait`,
+      `/api/worlds/${slug}/portraits/${encodeURIComponent(characterId)}`,
       { method: "POST", body: JSON.stringify({ looks }) },
     ),
   usePreviousPortrait: (slug: string, characterId: string) =>
     request<Character>(
-      `/api/worlds/${slug}/characters/${encodeURIComponent(characterId)}/portrait/previous`,
+      `/api/worlds/${slug}/portraits/${encodeURIComponent(characterId)}`,
       { method: "PUT" },
     ),
-  deleteChapter: (slug: string, chapterNumber: number) =>
+  correctEntry: (
+    world: WorldDetail,
+    kind: EntryKind,
+    id: string,
+    changes: Correction,
+  ) =>
+    request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
+      method: "PUT",
+      body: JSON.stringify({
+        ...changes,
+        shown: shown(world, kind, id, Object.keys(changes)),
+      }),
+    }),
+  joinEntries: (
+    world: WorldDetail,
+    kind: EntryKind,
+    id: string,
+    into: string,
+    changes: Correction,
+  ) =>
+    request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}/join`), {
+      method: "POST",
+      body: JSON.stringify({
+        into,
+        into_shown: shown(world, kind, into),
+        changes: { ...changes, shown: shown(world, kind, id) },
+      }),
+    }),
+  forgetEntry: (world: WorldDetail, kind: EntryKind, id: string) =>
+    request<void>(ofPage(world, `${kind}/${encodeURIComponent(id)}`), {
+      method: "DELETE",
+      body: JSON.stringify(shown(world, kind, id)),
+    }),
+  correctSummary: (world: WorldDetail, chapterNumber: number, summary: string) =>
+    request<void>(ofPage(world, `chapters/${chapterNumber}/summary`), {
+      method: "PUT",
+      body: JSON.stringify({
+        summary,
+        shown:
+          world.chapters.find(({ number }) => number === chapterNumber)
+            ?.summary ?? "",
+      }),
+    }),
+  deleteChapter: (world: WorldDetail, chapterNumber: number) =>
     request<{ success: boolean; message: string }>(
-      `/api/worlds/${slug}/chapters/${chapterNumber}`,
+      ofPage(world, `chapters/${chapterNumber}`),
       { method: "DELETE" },
     ),
 };

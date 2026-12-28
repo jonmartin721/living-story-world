@@ -9,12 +9,12 @@ import pytest
 from living_storyworld.storage import (
     WorldBusyError,
     WorldLock,
-    free_slug,
+    new_world,
     read_json,
     read_text,
+    resolve_storage_root,
     slugify,
     validate_slug,
-    world_dirs,
     write_json,
 )
 
@@ -123,12 +123,87 @@ class TestValidateSlug:
         assert validate_slug("test-123-abc") == "test-123-abc"
 
 
+class TestLibraryOfTheDownloadedApp:
+    @pytest.fixture
+    def folders(self, tmp_path, monkeypatch):
+        """Where the app is, where it is started from and the user's own folder."""
+        for name in ("app", "started", "home"):
+            (tmp_path / name).mkdir()
+        monkeypatch.delenv("LIVING_STORYWORLD_ROOT")
+        monkeypatch.setattr("sys.frozen", True, raising=False)
+        monkeypatch.setattr("sys.executable", str(tmp_path / "app" / "LivingStoryworld.exe"))
+        monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
+        monkeypatch.chdir(tmp_path / "started")
+        return tmp_path
+
+    def test_it_is_next_to_the_app(self, folders):
+        assert resolve_storage_root() == folders / "app"
+        self.add_world(folders / "started")
+        self.add_world(folders / "app")
+        assert resolve_storage_root() == folders / "app"
+
+    @pytest.mark.parametrize("place", ["started", "home/Living Storyworld"])
+    def test_one_from_before_is_found_even_if_there_is_an_empty_one_next_to_the_app(self, folders, place):
+        (folders / "app" / "worlds").mkdir()
+        self.add_world(folders / place)
+        assert resolve_storage_root() == folders / place
+
+    def test_it_is_in_the_users_folder_if_the_app_is_in_a_protected_one(self, folders):
+        """A folder that is gone refuses new files on every system, and with every account."""
+        (folders / "app").rmdir()
+        assert resolve_storage_root() == folders / "home" / "Living Storyworld"
+
+    @staticmethod
+    def add_world(folder):
+        (folder / "worlds" / "harbor").mkdir(parents=True)
+        (folder / "worlds" / "harbor" / "world.json").write_text("{}")
+
+
 def test_new_worlds_get_a_free_folder_name(tmp_path, monkeypatch):
     monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
     for title, slug in (("\u6d77", "world"), ("\u661f", "world-2"), ("Lake", "lake"), ("Lake", "lake-2")):
-        assert free_slug(title) == slug
-        (tmp_path / slug).mkdir()
-    assert validate_slug(free_slug("a" * 200))
+        with new_world(title) as (name, _):
+            assert name == slug
+    with new_world("a" * 200) as (name, _):
+        assert validate_slug(name)
+
+
+def test_a_folder_name_is_never_used_again(tmp_path, monkeypatch):
+    """A page that still shows a deleted world would change the new one."""
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    with new_world("Lake") as (name, _):
+        assert not (tmp_path / name).exists()
+    (tmp_path / name).rmdir()
+    with new_world("Lake") as (name, _):
+        assert name == "lake-2"
+    with pytest.raises(FileExistsError), new_world("Pond", slug="lake"):
+        pass
+    # A world that could not be made leaves its name to the next one.
+    for slug in (None, "pier"):
+        with pytest.raises(OSError, match="No space"), new_world("Pier", slug):
+            raise OSError(28, "No space left on device")
+    with new_world("Pier") as (name, _):
+        assert name == "pier"
+    assert sorted(folder.name for folder in tmp_path.iterdir()) == [".locks", "lake-2", "pier"]
+
+
+def test_a_world_that_comes_in_its_place_meanwhile_is_not_touched(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    with pytest.raises(OSError), new_world("Lake") as (name, folder):
+        (folder / "world.json").write_text("new")
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "world.json").write_text("old")
+    assert [folder.name for folder in tmp_path.iterdir() if folder.name != ".locks"] == ["lake"]
+    assert (tmp_path / "lake" / "world.json").read_text() == "old"
+
+
+def test_two_programs_cannot_make_the_same_world(tmp_path, monkeypatch):
+    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
+    with new_world("Lake") as (first, _), new_world("Lake") as (second, _):
+        assert (first, second) == ("lake", "lake-2")
+        for slug in ("lake", "lake-2"):
+            with pytest.raises(FileExistsError), new_world("Lake", slug=slug):
+                pass
 
 
 def test_only_one_program_at_a_time_can_change_a_world(tmp_path):
@@ -183,16 +258,6 @@ def test_waits_for_a_file_that_is_open_elsewhere(tmp_path):
             with pytest.raises(PermissionError):
                 write_json(path, {"chapter": 3})
     assert read_text(path) == '{\n  "chapter": 2\n}'
-
-
-def test_a_name_is_free_again_when_only_empty_folders_are_left(tmp_path, monkeypatch):
-    monkeypatch.setattr("living_storyworld.storage.WORLDS_DIR", tmp_path)
-    (tmp_path / "harbor" / "media" / "items").mkdir(parents=True)
-    dirs = world_dirs("harbor", create_new=True)
-    assert dirs["chapters"].is_dir()
-    write_json(dirs["base"] / "config.json", {})
-    with pytest.raises(FileExistsError):
-        world_dirs("harbor", create_new=True)
 
 
 def test_atomic_save_retains_previous_json_on_serialization_failure(tmp_path):

@@ -8,7 +8,8 @@
   --soft: #a9bcc4;
   --glow: #e7b63c;
   --on-glow: #1b1503;
-  --danger: light-dark(#a3261b, #ffa08f);
+  --field: #668291;
+  --danger: #ffa08f;
   --serif: "Literata Variable", Georgia, serif;
   --sans: "Figtree Variable", system-ui, sans-serif;
   --shade: 0 14px 50px #0006;
@@ -346,7 +347,7 @@ a.pill:hover,
 
 .chips span {
   height: 42px;
-  border: 1.5px solid var(--edge);
+  border: 1.5px solid var(--field);
   border-radius: 21px;
 }
 
@@ -555,9 +556,30 @@ a.pill:hover,
   min-height: 80dvh;
 }
 
+/* Not over a menu that opened from the top of the page */
+body:has(.bar .popover__panel) > .toasts {
+  top: auto;
+  bottom: calc(var(--dock, 0px) + 32px);
+}
+
+/* Only when it takes long enough to notice */
+.loading {
+  animation: appear 0s 0.4s both;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
 .note {
   color: var(--soft);
   font-weight: 400;
+}
+
+.note--path {
+  overflow-wrap: anywhere;
 }
 
 .note--warning {
@@ -594,6 +616,20 @@ a.pill:hover,
 .writing {
   overflow-y: auto;
   max-height: 45dvh;
+}
+
+/* Starts at the end, where the latest one is. */
+.failures {
+  display: flex;
+  overflow-y: auto;
+  flex-direction: column-reverse;
+  max-height: 40dvh;
+}
+
+.failures > div {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
 }
 
 .failure,

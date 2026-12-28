@@ -9,12 +9,24 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from .api import chapters, characters, export, generate, images, narration, sample, search, settings, worlds
+from .api import (
+    chapters,
+    characters,
+    corrections,
+    export,
+    generate,
+    images,
+    narration,
+    sample,
+    search,
+    settings,
+    worlds,
+)
 from .exceptions import describe_error
 from .providers.local import is_home_host
 from .world import DamagedWorldError
@@ -128,7 +140,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Living Storyworld",
     description="Web interface for Living Storyworld narrative generator",
-    version="3.1.0",
+    version="3.2.0",
     lifespan=lifespan,
 )
 
@@ -165,6 +177,8 @@ app.include_router(sample.router)
 app.include_router(chapters.router)
 app.include_router(images.router)
 app.include_router(characters.router)
+# After the characters, since an id can have slashes in it.
+app.include_router(corrections.router)
 app.include_router(narration.router)
 app.include_router(export.router)
 app.include_router(search.router)
@@ -192,6 +206,13 @@ async def index():
     if html_path.exists():
         return FileResponse(html_path)
     return {"message": "Living Storyworld API", "docs": "/docs"}
+
+
+@app.get("/licenses.txt", response_class=PlainTextResponse)
+def licenses() -> str:
+    """The licenses of the packages in the interface, and in the download also of the ones behind it."""
+    files = (get_base_path() / "licenses.txt", get_base_path() / "web" / "licenses.md")
+    return "\n\n".join(file.read_text(encoding="utf-8") for file in files if file.exists())
 
 
 @app.get("/api/health")

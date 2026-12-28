@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check-changelog:
@@ -16,45 +16,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Extract version from tag
-        id: get_version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-
-      - name: Check if changelog contains version
+      - name: Check that the changelog says what is new
         if: startsWith(github.ref, 'refs/tags/')
-        run: |
-          VERSION=${{ steps.get_version.outputs.VERSION }}
-          if ! grep -q "## \[$VERSION\]" CHANGELOG.md; then
-            echo "ERROR: CHANGELOG.md does not contain an entry for version $VERSION"
-            echo "Please add a changelog entry before creating a release."
-            echo ""
-            echo "Expected format:"
-            echo "## [$VERSION] - $(date +%Y-%m-%d)"
-            exit 1
-          fi
-          echo "✓ Changelog contains entry for version $VERSION"
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}"
 
   test:
-    name: Run Tests
+    name: Tests
     needs: check-changelog
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
-
-      - name: Run tests
-        run: |
-          pytest tests/ -v --tb=short
+    uses: ./.github/workflows/test.yml
+    secrets: inherit
 
   build:
     name: Build on ${{ matrix.platform }}
@@ -121,12 +91,23 @@ jobs:
           sleep 10
           curl -fs http://127.0.0.1:8001/ | grep -q "Living Storyworld"
           curl -fs http://127.0.0.1:8001/api/settings > /dev/null
+          curl -fs http://127.0.0.1:8001/licenses.txt -o licenses.txt
+          grep -q "^uvicorn " licenses.txt
+          grep -q "^## react " licenses.txt
           # A cover needs the title font.
           curl -fs http://127.0.0.1:8001/api/worlds -H "Content-Type: application/json" -d '{"title": "Smoke", "theme": "A test"}' > /dev/null
-          curl -fs http://127.0.0.1:8001/api/worlds/smoke/export/cover -o cover.jpg && test -s cover.jpg
+          curl -fs http://127.0.0.1:8001/api/worlds/smoke/export/cover -o cover.jpg
+          python -c "from PIL import Image; Image.open('cover.jpg').load()"
           curl -fs -X POST http://127.0.0.1:8001/api/sample > /dev/null
-          # The Linux build has no window toolkit and opens the browser instead.
-          if [ "${{ matrix.platform }}" != linux ]; then ! grep -q "ERROR" app.log; fi
+          if [ "${{ matrix.platform }}" = linux ]; then
+            # The page is empty until its script runs. All three builds have the same one.
+            timeout 60 google-chrome --headless --no-sandbox --virtual-time-budget=10000 --dump-dom http://127.0.0.1:8001/ > page.html
+            grep -q "The Lantern Orchard" page.html
+            # The Linux build has no window toolkit, so it opens the browser instead.
+            sed -i "/Failed to start webview/d; / - pywebview - ERROR - /d" app.log
+          fi
+          # That browser writes its own errors to the same log.
+          if grep -E "^ERROR| - (ERROR|CRITICAL) - " app.log; then exit 1; fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -139,23 +120,24 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v8
         with:
+          # Not the coverage report of the tests
+          pattern: LivingStoryworld-*
           path: dist
           merge-multiple: true
 
       - name: Take the release notes from the changelog
         run: |
-          awk -v version="${GITHUB_REF_NAME#v}" '
-            /^## \[/ { found = index($0, "[" version "]") }
-            found && !/^## \[/
-          ' CHANGELOG.md > notes.md
+          python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
 
       - name: Create release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           body_path: notes.md
           files: dist/*

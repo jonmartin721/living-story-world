@@ -286,7 +286,7 @@ describe("local model servers", () => {
     vi.mocked(api.checkLocalModels).mockResolvedValue(remote);
     const { onChange } = await show("writing", onLlamaCpp);
     await enter(
-      screen.getByRole("textbox", { name: /Server address/ }),
+      screen.getByRole("textbox", { name: "Server address" }),
       "http://192.168.1.20:8000",
     );
     expect(
@@ -313,7 +313,11 @@ describe("local model servers", () => {
       remote.base_url,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("No answer");
-    expect(onChange).toHaveBeenCalledWith({ local_base_url: remote.base_url });
+    // The model of the server before it may not be there.
+    expect(onChange).toHaveBeenCalledWith({
+      local_base_url: remote.base_url,
+      default_text_model: "",
+    });
   });
 
   it("stops listing one that no longer answers", async () => {
@@ -401,9 +405,25 @@ describe("API keys", () => {
     const { onChange } = await show("keys");
     const field = screen.getByLabelText("Google Gemini API key");
     fireEvent.change(field, { target: { value: " secret " } });
-    await act(async () => fireEvent.submit(field.closest("form")!));
+    await press("Save key for Google Gemini");
     expect(onChange).toHaveBeenCalledWith({ gemini_api_key: "secret" });
     expect(field).toHaveValue("");
+  });
+
+  it("shows which ones come from the environment", async () => {
+    await show("keys", {
+      has_openai_key: true,
+      has_gemini_key: true,
+      key_variables: { openai: "OPENAI_API_KEY" },
+    });
+    const openai = screen.getByLabelText("OpenAI API key");
+    expect(openai).toBeDisabled();
+    expect(openai).toHaveAttribute("placeholder", "Set by OPENAI_API_KEY");
+    expect(screen.getByLabelText("Google Gemini API key")).toBeEnabled();
+    await press("Delete all keys");
+    expect(
+      screen.getByText("Keys set in the environment stay."),
+    ).toBeInTheDocument();
   });
 
   it("asks before it deletes them", async () => {
@@ -417,8 +437,19 @@ describe("API keys", () => {
   });
 });
 
+it("has the licenses of the packages in the app", async () => {
+  await show("display");
+  expect(screen.getByRole("link", { name: "Licenses" })).toHaveAttribute(
+    "href",
+    "/licenses.txt",
+  );
+});
+
 it("saves how new worlds start", async () => {
   const { onChange, open } = await show("worlds");
+  expect(
+    screen.getByText("Worlds are saved in C:\\Stories\\worlds"),
+  ).toBeInTheDocument();
   await choose("Story type", "gothic-horror");
   expect(onChange).toHaveBeenCalledWith({ default_preset: "gothic-horror" });
   await choose("Art style", "gouache");

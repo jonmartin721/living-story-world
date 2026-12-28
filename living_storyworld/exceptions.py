@@ -29,6 +29,11 @@ class LivingStoryworldError(Exception):
         self.user_message = user_message or message
         self.help_text = help_text
 
+    def explain(self) -> str:
+        """What to tell the reader."""
+        parts = (self.user_message, self.help_text)
+        return " ".join(f"{part.strip().rstrip('.')}." for part in parts if part)
+
 
 class GenerationStopped(Exception):
     """The reader stopped the request."""
@@ -227,8 +232,7 @@ def describe_error(error: Exception, fallback: str) -> str:
     if error.help_text:
         logger.info(error.help_text)
     logger.debug("Technical details: %s", error.message)
-    parts = (error.user_message, error.help_text)
-    return " ".join(f"{part.strip().rstrip('.')}." for part in parts if part)
+    return error.explain()
 
 
 def error_details(error: Exception) -> Optional[str]:

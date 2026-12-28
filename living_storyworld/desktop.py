@@ -1,7 +1,6 @@
 """Desktop application launcher using PyWebView."""
 
 import sys
-import threading
 import time
 
 import webview
@@ -16,11 +15,8 @@ def start_server(port: int = 8001) -> tuple[Server, str]:
         listener = listen(port)
     except OSError:
         listener = listen(0)  # Any free port
-    started = threading.Event()
-    server = Server(started.set, log_level="warning")
-    threading.Thread(target=server.run, args=([listener],), daemon=True).start()
-    if not started.wait(30):
-        raise RuntimeError("The server did not start within 30 seconds")
+    server = Server(log_level="warning")
+    server.run_in_thread(listener)
     return server, f"http://{HOST}:{listener.getsockname()[1]}"
 
 
@@ -104,9 +100,7 @@ def launch_desktop(port: int = 8001):
         except KeyboardInterrupt:
             print("\nShutting down...")
     finally:
-        # Cleanup
-        if hasattr(server, "should_exit"):
-            server.should_exit = True
+        server.stop()
 
     sys.exit(0)
 

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -7,6 +8,7 @@ from typing import Generator
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 
 # Unit tests must not pick up the developer's real credentials from .env, or change their worlds and settings.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
@@ -22,13 +24,30 @@ from living_storyworld.models import (
     WorldConfig,
     WorldState,
 )
-from living_storyworld.settings import UserSettings
-from living_storyworld.storage import world_dirs
-from living_storyworld.world import save_world
+from living_storyworld.settings import API_KEYS, UserSettings
+from living_storyworld.world import load_world, save_world
+
+
+class LoadedPage(TestClient):
+    """Says which chapter is the latest one, like a page that was just loaded."""
+
+    def request(self, method, url, params=None, **options):
+        world = re.match(r"/api/worlds/([^/]+)/(chapters|characters|locations)", url)
+        if world and method != "GET" and params is None:
+            state = load_world(world[1])[1]
+            params = {"latest": state.chapters[-1].filename if state.chapters else ""}
+        return super().request(method, url, params=params, **options)
 
 
 def pytest_unconfigure():
     shutil.rmtree(os.environ["LIVING_STORYWORLD_ROOT"], ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def no_api_keys(monkeypatch):
+    """The developer may have some in the environment."""
+    for _, variable in API_KEYS.values():
+        monkeypatch.delenv(variable, raising=False)
 
 
 @pytest.fixture
@@ -106,7 +125,6 @@ def sample_world_state(
 ) -> WorldState:
     """Create a sample WorldState for testing."""
     return WorldState(
-        tick=1,
         characters={"char-001": sample_character.__dict__},
         locations={"loc-001": sample_location.__dict__},
         items={},
@@ -214,7 +232,8 @@ def stored_world(tmp_path, monkeypatch):
     )
     cfg = WorldConfig(title="Harbor", slug="harbor", theme="Adventure")
     state = WorldState()
-    world_dirs("harbor", create_new=True)
+    (root / "harbor" / "chapters").mkdir(parents=True)
+    (root / "harbor" / "media" / "scenes").mkdir(parents=True)
     save_world("harbor", cfg, state)
     yield cfg, state, root / "harbor"
     for slug, operation in list(active_world_operations.items()):

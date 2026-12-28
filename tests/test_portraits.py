@@ -7,20 +7,20 @@ from urllib.parse import quote
 
 import pytest
 import requests
-from fastapi.testclient import TestClient
 
 from living_storyworld.api.chapters import ChapterGenerateRequest, ChapterRewriteRequest
 from living_storyworld.chapter_jobs import StopSignal, run_chapter_job
 from living_storyworld.config import SCENE_FRAMING, STYLE_PACKS
 from living_storyworld.exceptions import LivingStoryworldError, describe_error
 from living_storyworld.generator import GeneratedChapterDraft
-from living_storyworld.image import MAX_REFERENCES, delete_unused_portraits, draw_portrait, illustrate
+from living_storyworld.image import MAX_REFERENCES, delete_unused_pictures, draw_portrait, illustrate
 from living_storyworld.models import Chapter, ChapterNotes, ChapterVersion, Character, WorldState
 from living_storyworld.providers.image import ImageGenerationResult
-from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider
+from living_storyworld.providers.local_image import KLEIN, ComfyUIProvider, find_klein
 from living_storyworld.settings import UserSettings
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world, save_world
+from tests.conftest import LoadedPage
 
 FILES = {
     "diffusion_models": ["flux-2-klein-base-4b.safetensors", "flux/flux-2-klein-4b-fp8.safetensors"],
@@ -49,7 +49,7 @@ def service(monkeypatch):
     provider.generate.side_effect = generate
     settings = UserSettings(image_provider="comfyui")
     monkeypatch.setattr("living_storyworld.image.get_image_provider", lambda *args, **options: provider)
-    for module in ("chapter_jobs", "api.characters", "api.images"):
+    for module in ("api.characters", "api.images"):
         monkeypatch.setattr(f"living_storyworld.{module}.load_user_settings", lambda: settings)
     provider.settings = settings
     return provider
@@ -155,7 +155,7 @@ def test_only_the_last_two_portraits_stay_on_disk(tmp_path, service):
         draw_portrait(tmp_path, "workflow", "gouache", bryn, service.settings)
         drawn.append(bryn.portrait)
         (small / bryn.portrait.replace(".png", ".jpg")).write_bytes(b"small")
-    delete_unused_portraits(tmp_path, state)
+    delete_unused_pictures(tmp_path, state)
     assert [bryn.previous_portrait, bryn.portrait] == drawn[1:]
     assert {path.name for path in (tmp_path / "media/portraits").iterdir()} == set(drawn[1:])
     assert {path.stem for path in small.iterdir()} == {name.removesuffix(".png") for name in drawn[1:]}
@@ -170,7 +170,8 @@ class TestChapters:
             patch("living_storyworld.chapter_jobs.take_notes", return_value=notes),
         ):
             request = ChapterRewriteRequest() if options else ChapterGenerateRequest()
-            await run_chapter_job(slug, request, queue, "job", None, stop=stop, **options)
+            settings = UserSettings(image_provider="comfyui")
+            await run_chapter_job(slug, request, queue, "job", None, settings=settings, stop=stop, **options)
         return [queue.get_nowait() for _ in range(queue.qsize())]
 
     @staticmethod
@@ -234,8 +235,8 @@ class TestChapters:
         monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
         await self.write(cfg.slug, self.notes("Bryn"))
         await self.write(cfg.slug, self.notes("Bryn", "Olin"))
-        client = TestClient(app)
-        redrawn = client.post(f"/api/worlds/{cfg.slug}/characters/bryn/portrait", json={"looks": "a short person"}).json()
+        client = LoadedPage(app)
+        redrawn = client.post(f"/api/worlds/{cfg.slug}/portraits/bryn", json={"looks": "a short person"}).json()
 
         def on_disk():
             return sorted(path.name for path in (base / "media/portraits").iterdir())
@@ -255,14 +256,17 @@ class TestChapters:
 def test_portraits_that_only_another_version_shows_stay_on_disk(tmp_path):
     folder = tmp_path / "media/portraits"
     folder.mkdir(parents=True)
-    for name in ("first.png", "third.png", "nobody.png"):
+    for name in ("first.png", "third.png", "nobody.png", "corrected.png"):
         (folder / name).write_bytes(b"image")
     chapter = Chapter(number=1, title="One", filename="3.md", version=3)
     for number, everyone in ((1, people("Bryn", portrait="first.png")), (2, {})):
         old = Chapter(number=1, title="One", filename=f"{number}.md", version=number)
         chapter.other_versions.append(ChapterVersion(old, WorldState(characters=everyone).entities()))
-    delete_unused_portraits(tmp_path, WorldState(characters=people("Bryn", portrait="third.png"), chapters=[chapter]))
-    assert sorted(path.name for path in folder.iterdir()) == ["first.png", "third.png"]
+    state = WorldState(characters=people("Bryn", portrait="third.png"), chapters=[chapter])
+    # Someone gets their latest portrait back with the version they are in.
+    state.absent_characters = people("Olin", portrait="corrected.png")
+    delete_unused_pictures(tmp_path, state)
+    assert sorted(path.name for path in folder.iterdir()) == ["corrected.png", "first.png", "third.png"]
 
 
 class TestPortraitApi:
@@ -273,32 +277,66 @@ class TestPortraitApi:
         state.characters = {**people("Bryn"), "tove": Character(id="tove", name="Tove")}
         state.chapters = [Chapter(number=1, title="One", filename="1.md")]
         save_world(cfg.slug, cfg, state)
-        address = f"/api/worlds/{cfg.slug}/characters"
-        return lambda person, **body: TestClient(app).post(f"{address}/{quote(person, safe='')}/portrait", json=body)
+        address = f"/api/worlds/{cfg.slug}/portraits"
+        return lambda person, **body: LoadedPage(app).post(f"{address}/{quote(person, safe='')}", json=body)
 
     def test_draws_from_the_saved_or_the_new_looks(self, draw, service):
         first = draw("bryn").json()
-        second = draw("bryn", looks=" a short person ").json()
+        assert first["corrected"] == []
+        second = draw("bryn", looks=" a short\nperson ").json()
+        assert second["corrected"] == ["looks"]
         assert first["looks"] == "a tall person with a Bryn badge" and second["looks"] == "a short person"
         assert "a short person" in service.requests[-1]["prompt"]
         assert load_world("harbor")[1].characters["bryn"].portrait == second["portrait"]
 
     def test_the_reader_can_go_back_to_the_portrait_before(self, draw, service):
         first, second = draw("bryn").json()["portrait"], draw("bryn").json()["portrait"]
-        previous = "/api/worlds/harbor/characters/bryn/portrait/previous"
-        assert TestClient(app).put(previous).json()["portrait"] == first
-        assert TestClient(app).put(previous).json()["portrait"] == second
-        assert TestClient(app).put(previous.replace("bryn", "tove")).status_code == 404
+        previous = "/api/worlds/harbor/portraits/bryn"
+        assert LoadedPage(app).put(previous).json()["portrait"] == first
+        assert LoadedPage(app).put(previous).json()["portrait"] == second
+        assert LoadedPage(app).put(previous.replace("bryn", "tove")).status_code == 404
 
     def test_the_looks_go_back_with_the_portrait(self, draw, service):
         draw("bryn")
         draw("bryn", looks="a short person")
-        previous = "/api/worlds/harbor/characters/bryn/portrait/previous"
+        previous = "/api/worlds/harbor/portraits/bryn"
         for looks in ("a tall person with a Bryn badge", "a short person"):
-            assert TestClient(app).put(previous).json()["looks"] == looks
+            shown = LoadedPage(app).put(previous).json()
+            assert (shown["looks"], shown["corrected"]) == (looks, ["looks"])
         # A portrait redrawn from the same looks
         draw("bryn")
-        assert TestClient(app).put(previous).json()["looks"] == "a short person"
+        assert LoadedPage(app).put(previous).json()["looks"] == "a short person"
+
+    def test_corrected_looks_are_not_mixed_up_with_an_older_portrait(self, draw, service):
+        def scene():
+            assert LoadedPage(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."}).status_code == 200
+            return len(service.requests[-1]["references"]), "a short person" in service.requests[-1]["prompt"]
+
+        first = draw("bryn").json()
+        assert scene() == (1, False)
+        world = "/api/worlds/harbor"
+        assert LoadedPage(app).put(f"{world}/characters/bryn", json={"looks": "a short person"}).status_code == 204
+        assert scene() == (0, True)
+        draw("bryn")
+        assert scene()[0] == 1
+        # Each portrait keeps the looks it was drawn from.
+        LoadedPage(app).put(f"{world}/characters/bryn", json={"looks": "an old person"})
+        for looks in (first["looks"], "a short person"):
+            shown = LoadedPage(app).put(f"{world}/portraits/bryn").json()
+            assert shown["looks"] == shown["drawn_from"] == looks
+
+    def test_older_portraits_are_not_used_with_corrected_looks(self, draw, service, stored_world):
+        """Up to 3.1 they did not say what they were drawn from."""
+        cfg, state, base = stored_world
+        draw("bryn")
+        state = load_world(cfg.slug)[1]
+        state.characters["bryn"].drawn_from = None
+        save_world(cfg.slug, cfg, state)
+        for looks, references in ((None, 1), ("a short person", 0)):
+            if looks:
+                LoadedPage(app).put("/api/worlds/harbor/characters/bryn", json={"looks": looks})
+            LoadedPage(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."})
+            assert len(service.requests[-1]["references"]) == references
 
     def test_says_what_is_missing(self, draw, service):
         assert draw("nobody").status_code == 404
@@ -318,7 +356,7 @@ class TestPortraitApi:
     def test_a_picture_without_a_chapter_keeps_the_new_portrait(self, draw, service, works):
         if not works:
             fail_at_the_scene(service)
-        response = TestClient(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."})
+        response = LoadedPage(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."})
         assert response.status_code == (200 if works else 502)
         assert load_world("harbor")[1].characters["bryn"].portrait
 
@@ -378,6 +416,23 @@ class TestKlein:
         assert set(links) <= set(workflow)
         json.dumps(workflow)
 
+    def test_finds_the_files_in_any_folder_and_prefers_the_recommended_ones(self, comfyui):
+        comfyui.files.update(
+            diffusion_models=[
+                "flux-2-klein-4b-base/model.safetensors",
+                "flux-2-klein-4b/flux-2-klein-base-4b.safetensors",
+                "base-models\\flux-2-klein-4b-fp8.safetensors",
+                "base-models\\flux-2-klein-4b.safetensors",
+            ],
+            text_encoders=["base-models/qwen_3_4b_fp4_flux2.safetensors"],
+            vae=["base-models/flux2-vae.safetensors"],
+        )
+        assert list(find_klein("http://127.0.0.1:8188").values()) == [
+            "base-models\\flux-2-klein-4b.safetensors",
+            "base-models/qwen_3_4b_fp4_flux2.safetensors",
+            "base-models/flux2-vae.safetensors",
+        ]
+
     def test_names_the_files_to_add(self, comfyui, tmp_path):
         comfyui.files.update(diffusion_models=["flux-2-klein-base-4b.safetensors"], vae=[])
         with pytest.raises(LivingStoryworldError) as caught:
@@ -389,7 +444,7 @@ class TestKlein:
     def test_the_connection_check_lists_missing_files(self, comfyui, monkeypatch):
         monkeypatch.setattr("living_storyworld.api.settings.is_comfyui", lambda url, timeout: True)
         body = {"provider": "comfyui", "base_url": "http://127.0.0.1:8188"}
-        check = lambda: TestClient(app).post("/api/settings/comfyui", json=body)  # noqa: E731
+        check = lambda: LoadedPage(app).post("/api/settings/comfyui", json=body)  # noqa: E731
         assert check().json()["missing"] == []
         comfyui.files["vae"].clear()
         assert check().json()["missing"] == ["flux2-vae.safetensors"]

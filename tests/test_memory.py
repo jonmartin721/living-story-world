@@ -6,7 +6,7 @@ import pytest
 
 from living_storyworld import generator
 from living_storyworld.generator import write_chapter
-from living_storyworld.memory import remember, story_so_far, with_looks
+from living_storyworld.memory import remember, shortened, story_so_far, with_looks, without_middle
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, WorldConfig, WorldState
 from living_storyworld.providers.local import LocalProvider
 from living_storyworld.providers.text import TextGenerationResult
@@ -53,8 +53,11 @@ def test_more_room_means_more_chapters_in_full(story, tmp_path):
 def test_long_previous_chapter_keeps_its_ending(story, tmp_path):
     state = story(("Long.", "\n\n".join([FILLER] * 40 + ["The gate opened."])))
     text = story_so_far(state, tmp_path, "", 2_000)
+    assert "## How the previous chapter ended" in text
     assert "[...]" in text and "The gate opened." in text
     assert len(text) < 2_200
+    assert "## Summary of the previous chapter\nChapter 1: Title 1\nLong." in story_so_far(state, tmp_path, "", 0)
+    assert "## Previous chapter in full" in story_so_far(state, tmp_path, "", 10_000)
 
 
 def test_notes_kept_in_an_old_chapter_are_not_repeated(story, tmp_path):
@@ -101,11 +104,50 @@ def test_a_story_too_long_for_its_titles_still_fits(story, tmp_path):
     assert len(story_so_far(state, tmp_path, "", 600)) < 800
 
 
+def test_a_summary_without_spaces_is_not_cut_down_to_its_title(story, tmp_path):
+    summary = "\u8239\u957f\u5728\u7801\u5934\u7b49\u7740\u3002" * 100
+    text = story_so_far(story((summary, "The sailor saw a boat. " * 400)), tmp_path, "", 0)
+    assert summary[:300] in text and summary not in text
+
+
+def test_a_short_piece_without_spaces_is_not_empty():
+    assert shortened("\u8d64\u3044\u9aea\u306e\u5973\u6027" * 9, 20) == ("\u8d64\u3044\u9aea\u306e\u5973\u6027" * 4)[:20] + "..."
+    assert shortened("A tall woman with red hair", 20) == "A tall woman with..."
+
+
+@pytest.mark.parametrize(
+    "text, ending",
+    [
+        ("Rain fell. " * 100 + "She rowed.", "fell. Rain fell. She rowed."),
+        ("Rain fell. " * 100 + "\u96e8\u304c\u964d\u3063\u305f\u3002" * 100 + " Rain.", "\u96e8\u304c\u964d\u3063\u305f\u3002 Rain."),
+        ("Rain fell. " * 100 + "\n\n***", "fell. Rain fell. \n\n***"),
+        ("Rain fell. " * 100 + "\n\nEnd.", "fell. Rain fell. \n\nEnd."),
+    ],
+)
+def test_the_ending_of_a_long_paragraph_is_kept(text, ending):
+    cut = without_middle(text, 300)
+    assert cut.startswith("[...]\n\n") and cut.endswith(ending)
+    assert 250 < len(cut) <= 300
+    assert len(without_middle(text, 0)) < 10
+
+
+def test_the_previous_chapter_is_more_than_the_sign_after_it(story, tmp_path):
+    state = story(("Long.", "Rain fell. " * 400 + "\n\n***"))
+    ending = story_so_far(state, tmp_path, "", 2_000).partition("## How the previous chapter ended\n")[2]
+    assert ending.endswith("Rain fell. \n\n***\n\n") and 900 < len(ending) < 1100
+
+
 class TestRemember:
     @pytest.mark.parametrize(
         "known, name, same",
         [
             ("Hollis", "Hollis Finch", True),
+            ("An Nguyen", "An", True),
+            ("A", "Agent A", True),
+            ("The Baker", "An", False),
+            ("An old woman", "An", False),
+            ("An Old Woman", "An", False),
+            ("A guard", "A", False),
             ("Hollis Finch", "Hollis", True),
             ("Hollis", "Hollis of the Orchard", True),
             ("Hollis's mother", "Mother", True),
@@ -145,6 +187,51 @@ class TestRemember:
         remember(state, ChapterNotes(characters=[{"name": seen}]), 2)
         assert len(state.characters) == len(known) + (not same)
 
+    @pytest.mark.parametrize("found", [["Ada Stone", "Ben Stone"], ["Ben Stone", "Ada Stone"]])
+    def test_a_sibling_is_somebody_else(self, found):
+        """Ada was only Stone until the reader changed her name."""
+        ada = Character(id="stone", name="Ada Stone", other_names=["Stone"])
+        state = WorldState(characters={ada.id: ada})
+        remember(state, ChapterNotes(characters=[{"name": name, "status": f"{name} is here."} for name in found]), 2)
+        assert {person.name: person.status for person in state.characters.values()} == {
+            name: f"{name} is here." for name in found
+        }
+
+    @pytest.mark.parametrize("found", [["Alicia Cole", "Alice Bennett"], ["Alice Bennett", "Alicia Cole"], ["Alice Bennett"]])
+    def test_somebody_new_with_an_earlier_first_name_is_somebody_else(self, found):
+        alicia = Character(id="alice", name="Alicia", other_names=["Alice"], status="At home")
+        state = WorldState(characters={alicia.id: alicia})
+        remember(state, ChapterNotes(characters=[{"name": name, "status": f"{name} is here."} for name in found]), 2)
+        assert {person.name: person.status for person in state.characters.values()} == {
+            "Alicia": "Alicia Cole is here." if len(found) > 1 else "At home",
+            "Alice Bennett": "Alice Bennett is here.",
+        }
+
+    @pytest.mark.parametrize(
+        "earlier, now, seen, same",
+        [
+            ("Dr Anne Stone", "Anna", "Anna Reed", False),
+            ("Dr Anne Stone", "Anna", "Anna Stone", True),
+            ("Dr Anne Stone", "Anna", "Captain Anna", True),
+            ("Ben Stone", "Stone", "Ada Stone", False),
+            ("Ben Stone", "Stone", "Dr Ben Stone", True),
+            ("Anne Gray", "Anne Lee", "Dr Anne Lee", True),
+            ("The Captain", "Anna", "Anna Reed", True),
+        ],
+    )
+    def test_a_new_name_can_only_get_the_surname_they_had(self, earlier, now, seen, same):
+        person = Character(id="known", name=now, other_names=[earlier], noted_as=[earlier])
+        state = WorldState(characters={person.id: person})
+        remember(state, ChapterNotes(characters=[{"name": seen}]), 2)
+        assert [item.name for item in state.characters.values()] == [now, *([] if same else [seen])]
+
+    @pytest.mark.parametrize("found", [["Ada Stone", "Stone"], ["Stone", "Ada Stone"]])
+    def test_a_name_can_get_shorter_and_longer_in_the_same_chapter(self, found):
+        state = WorldState()
+        for number, called in enumerate((["Ada", "Dr Ben Stone"], ["Dr Stone"], found), 1):
+            remember(state, ChapterNotes(characters=[{"name": name} for name in called]), number)
+        assert [(person.name, person.last_seen) for person in state.characters.values()] == [("Ada", 3), ("Dr Ben Stone", 3)]
+
     def test_similar_places_stay_apart(self):
         state = WorldState()
         remember(state, ChapterNotes(locations=[{"name": "Harbor"}, {"name": "Harbor Gate"}, {"name": "The harbor"}]), 1)
@@ -183,6 +270,18 @@ def test_the_people_in_a_picture_are_described(scene, drawn):
     assert with_looks(scene, state) == drawn
 
 
+def test_one_long_description_leaves_room_for_everyone_else(tmp_path):
+    long = "very old " * 220
+    vera = Character(id="vera", name="Captain Vera", description=long, looks=long, status=long, last_seen=2)
+    cora = Character(id="cora", name="Cora", description="A baker", last_seen=1)
+    chapters = [Chapter(number=1, title="One", filename="1.md", summary="They meet.")]
+    state = WorldState(characters={"vera": vera, "cora": cora}, chapters=chapters)
+    told = story_so_far(state, tmp_path, "", 8000)
+    assert "- Captain Vera: very old" in told and "After chapter 2: very old" in told
+    assert "- Cora: A baker\n" in told
+    assert len(told) < 2000
+
+
 @pytest.mark.parametrize("provider, context", [("local", 4096), ("local", 8192), ("ollama", 32768), ("openrouter", 32768)])
 @pytest.mark.parametrize("length", ["short", "long"])
 def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, provider, context, length):
@@ -204,6 +303,35 @@ def test_the_prompt_leaves_room_for_the_reply(story, tmp_path, monkeypatch, prov
     assert len(prompts) == 2
     tokens = max(map(len, prompts)) / 3.6
     assert tokens < context - min({"short": 500, "long": 2000}[length] * 2.5, context / 2) + 200
+
+
+def test_languages_without_spaces_get_less_of_the_story(story, tmp_path, monkeypatch):
+    def longest(line):
+        state = story(*(("", "\n\n".join([line] * 300)) for _ in range(5)))
+        (tmp_path / "chapters").mkdir(exist_ok=True)
+        for chapter in state.chapters:
+            (tmp_path / chapter.filename).replace(tmp_path / "chapters" / chapter.filename)
+        prompts = []
+
+        def ask(messages, *args, **kwargs):
+            prompts.append(messages[1]["content"])
+            return TextGenerationResult("A plan or a chapter.", "local", "model", 0.0)
+
+        monkeypatch.setattr(generator, "ask", ask)
+        write_chapter(tmp_path, WorldConfig(title="Harbor", slug="harbor", theme="Rain"), state)
+        return max(map(len, prompts))
+
+    monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="local"))
+    monkeypatch.setattr(LocalProvider, "context_for", lambda self, model: 8192)
+    japanese = longest("港には一日中雨が降り、船は灰色の水の中で杭につながれたままだった。")
+    assert japanese < 8192 < longest(FILLER)
+
+
+def test_the_status_of_people_from_older_worlds_is_what_is_true_now(tmp_path):
+    """They don't say which chapter they were last in."""
+    bryn = Character(id="bryn", name="Bryn", description="A lamplighter.", status="at sea")
+    state = WorldState(characters={bryn.id: bryn}, chapters=[Chapter(number=1, title="One", filename="1.md")])
+    assert "- Bryn: A lamplighter. Now: at sea\n" in story_so_far(state, tmp_path, "", 4_000)
 
 
 def test_people_from_older_worlds_still_load():

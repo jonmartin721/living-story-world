@@ -6,7 +6,7 @@ import type {
   SettingsUpdateRequest,
 } from "../../api/types";
 import { readSaved, save } from "../../shared/storage";
-import { addressKey } from "./connections";
+import { addressKey, OLLAMA_ADDRESS } from "./connections";
 import { hasModels } from "./LocalServerFields";
 
 const waitingKey = "storyworld.waitingForServer";
@@ -42,6 +42,8 @@ export function useFirstServer({
       default_text_model:
         (server.models.find(({ loaded }) => loaded) ?? server.models[0])?.id ??
         "",
+      // A context size chosen for one server says nothing about another.
+      local_context_tokens: 0,
     });
   const look = () => {
     if (busy.current) return;
@@ -51,17 +53,17 @@ export function useFirstServer({
       .getLocalServers()
       .then(({ text }) => {
         setServers(text);
-        const { text_provider, default_text_model, ollama_base_url } =
-          now.current.settings!;
-        // A service, a model or another computer may have been chosen already.
+        const saved = now.current.settings!;
+        // Someone may have chosen one already.
         const chosen =
-          text_provider !== "ollama" ||
-          !!default_text_model ||
-          !/localhost|127\.0\.0\.1/.test(ollama_base_url ?? "");
+          saved.text_provider !== "ollama" ||
+          saved.ollama_base_url !== OLLAMA_ADDRESS ||
+          !!saved.default_text_model ||
+          !!saved.local_context_tokens;
         const ready = text.filter(hasModels);
         const answers = ready.some(
           (server) =>
-            server.provider === "ollama" && server.base_url === ollama_base_url,
+            server.provider === "ollama" && server.base_url === OLLAMA_ADDRESS,
         );
         const best =
           ready.find(({ models }) => models.some(({ loaded }) => loaded)) ??

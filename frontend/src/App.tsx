@@ -28,9 +28,11 @@ import { WorldEditor } from "./features/worlds/WorldEditor";
 import { type Failure, useWriter } from "./features/writing/useWriter";
 import { WritingBar } from "./features/writing/WritingBar";
 import { go, goBack, routeAt, topOfPage, useRoute } from "./hooks/useRoute";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useToastQueue } from "./hooks/useToastQueue";
 import { useWorld } from "./hooks/useWorld";
 import { applyColors } from "./shared/colors";
+import { latestOf } from "./shared/latest";
 import { readSaved, save } from "./shared/storage";
 
 const optionsKey = "storyworld.chapterOptions";
@@ -74,6 +76,8 @@ export function App() {
   // Whether a chapter from before this page was opened has been looked for.
   const [looked, setLooked] = useState(false);
   const [people, setPeople] = useState<{ wanted?: string } | null>(null);
+  const small = useMediaQuery("(max-width: 1100px)");
+  const covered = route.page === "read" && !!people && small;
   const [searching, setSearching] = useState(false);
   const [exporting, setExporting] = useState<WorldDetail | null>(null);
   const [deleting, setDeleting] = useState<WorldSummary | null>(null);
@@ -109,6 +113,7 @@ export function App() {
   }, [route.page]);
 
   const writer = useWriter({
+    settings,
     waiting: !looked || !!tasks.length,
     onSaved: async (saved, chapter) => {
       if (saved === slug) await reload(chapter);
@@ -136,9 +141,9 @@ export function App() {
   });
   const { current } = writer;
   const isOutdated = ({ slug, request }: Failure) =>
-    request?.kind === "next" &&
+    !!request &&
     world?.config.slug === slug &&
-    world.state.next_chapter !== request.number;
+    latestOf(world) !== request.latest;
 
   // A chapter may be on its way from before this page was opened.
   useEffect(() => {
@@ -318,18 +323,28 @@ export function App() {
           : open,
       );
     });
+  const change = (
+    label: string,
+    run: () => Promise<unknown>,
+    chapterNumber?: number,
+  ) =>
+    perform({ slug: slug!, label }, async () => {
+      try {
+        await run();
+      } finally {
+        // When it failed, something else may have changed the world.
+        await reload(chapterNumber);
+      }
+    });
   const changeChapter = (
     label: string,
     chapterNumber: number,
     run: () => Promise<unknown>,
-  ) =>
-    void perform({ slug: slug!, label }, async () => {
-      await run();
-      await reload(chapterNumber);
-    });
+  ) => void change(label, run, chapterNumber);
+  const changeNotes = (run: () => Promise<unknown>) => change("", run);
   const actions: WorldActions = {
     chooseVersion: (n, version) =>
-      changeChapter("", n, () => api.chooseVersion(slug!, n, version)),
+      changeChapter("", n, () => api.chooseVersion(world!, n, version)),
     newPicture: (n) =>
       changeChapter("Drawing the picture", n, () =>
         api.regenerateImage(slug!, n),
@@ -337,7 +352,7 @@ export function App() {
     previousPicture: (n) =>
       changeChapter("", n, () => api.usePreviousImage(slug!, n)),
     deleteChapter: (n) =>
-      changeChapter("", n, () => api.deleteChapter(slug!, n)),
+      changeChapter("", n, () => api.deleteChapter(world!, n)),
     drawPortrait: (id, looks) =>
       changePerson(
         `Drawing ${world?.state.characters[id]?.name ?? "the portrait"}`,
@@ -346,14 +361,22 @@ export function App() {
       ),
     previousPortrait: (id) =>
       void changePerson("", id, () => api.usePreviousPortrait(slug!, id)),
+    correct: (kind, id, changes) =>
+      changeNotes(() => api.correctEntry(world!, kind, id, changes)),
+    join: (kind, id, into, changes) =>
+      changeNotes(() => api.joinEntries(world!, kind, id, into, changes)),
+    forget: (kind, id) => changeNotes(() => api.forgetEntry(world!, kind, id)),
+    correctSummary: (n, summary) =>
+      changeNotes(() => api.correctSummary(world!, n, summary)),
   };
 
   const openHit = (hit: SearchHit, wanted: string) => {
     setSearching(false);
-    const { kind, name } = hit;
+    const { kind, id } = hit;
     let chapter = hit.chapter ?? undefined;
     if (kind === "person" || kind === "place") {
-      setPeople({ wanted: name });
+      const list = kind === "person" ? "characters" : "locations";
+      setPeople({ wanted: `${list}/${id}` });
       // The page stays where it is, unless they only appear later.
       const here = hit.slug === slug ? number : undefined;
       const reading =
@@ -382,6 +405,12 @@ export function App() {
     else narrator.play();
   };
 
+  const loading = (
+    <main className="problem problem--page loading">
+      <i className="spinner" />
+      <p>Loading</p>
+    </main>
+  );
   const page = () => {
     if (loadError || (worldError && !world))
       return (
@@ -405,7 +434,7 @@ export function App() {
           )}
         </main>
       );
-    if (!settings || !worlds) return null;
+    if (!settings || !worlds) return loading;
     if (route.page === "settings")
       return (
         <SettingsPage
@@ -433,7 +462,7 @@ export function App() {
                 slug: created.slug,
                 options,
                 number: 1,
-                after: 0,
+                latest: "",
               });
           }}
           onClose={goBack}
@@ -472,7 +501,7 @@ export function App() {
           onLook={firstServer.look}
         />
       );
-    if (!world) return null;
+    if (!world) return loading;
     if (route.page === "edit")
       return (
         <WorldEditor
@@ -505,6 +534,7 @@ export function App() {
         busy={!!task}
         drawing={task?.label ? task.person : undefined}
         people={people}
+        covered={covered}
         listening={listening}
         actions={actions}
         onReload={() => void reload(number)}
@@ -528,7 +558,7 @@ export function App() {
         {current && !writer.saved && "Writing the chapter"}
         {writer.saved && "The chapter is ready"}
       </p>
-      <div ref={dock} className="dock">
+      <div ref={dock} className="dock" inert={covered}>
         <WritingBar
           writer={writer}
           titleOf={titleOf}

@@ -30,22 +30,30 @@ KLEIN_FILES = {
     "text_encoders": (r"qwen[-_.]?3[-_.]4b", "qwen_3_4b_fp4_flux2.safetensors"),
     "vae": (r"flux[-_.]?2[-_.]vae", "flux2-vae.safetensors"),
 }
+LARGEST_IMAGE = 50 << 20
 SIZES = {"16:9": (1344, 768), "4:3": (1152, 864), "1:1": (1024, 1024), "3:4": (768, 1024), "9:16": (768, 1344)}
 
 
 def find_klein(base_url: str) -> dict[str, str]:
     """The files of FLUX.2 klein 4B that this ComfyUI has, by folder."""
     found = {}
-    for folder, (pattern, _) in KLEIN_FILES.items():
+    for folder, (pattern, recommended) in KLEIN_FILES.items():
         response = requests.get(f"{base_url}/api/models/{folder}", timeout=8, allow_redirects=False)
         if response.status_code == 404:  # It does not have this folder
             continue
         response.raise_for_status()
-        # The base version of the model needs many more steps than the workflow below takes.
-        names = [name for name in response.json() if re.search(pattern, name, re.I) and "base" not in name.lower()]
+        names = [name for name in response.json() if _is_klein(folder, pattern, name)]
         if names:
-            found[folder] = names[0]
+            found[folder] = next((name for name in names if name.endswith(recommended)), names[0])
     return found
+
+
+def _is_klein(folder: str, pattern: str, name: str) -> bool:
+    """Whether a file, or the folder it is in, has the name of a file the workflow needs."""
+    parts = re.split(r"[\\/]", name)
+    part = next((part for part in parts if re.search(pattern, part, re.I)), "")
+    # The base version of the model needs many more steps than the workflow below takes.
+    return bool(part) and not (folder == "diffusion_models" and "base" in f"{part}/{parts[-1]}".lower())
 
 
 def missing_klein(found: dict[str, str]) -> list[str]:
@@ -121,10 +129,18 @@ def validate_workflow(value: str, prompt_node: str) -> dict:
     return workflow
 
 
+def download(response: requests.Response, longest: int = LARGEST_IMAGE) -> bytes:
+    """The body of a streamed response, which stops coming once it is too large."""
+    data = bytearray()
+    for piece in response.iter_content(1 << 16):
+        data += piece
+        if len(data) > longest:
+            raise LivingStoryworldError(f"The picture is larger than {LARGEST_IMAGE >> 20} MB")
+    return bytes(data)
+
+
 def save_image_bytes(data: bytes, output_path: Path) -> Path:
     """Decode before writing so failed responses cannot replace a valid image."""
-    if len(data) > 50 * 1024 * 1024:
-        raise RuntimeError("The image exceeds the 50 MB limit.")
     with Image.open(io.BytesIO(data)) as image:
         image.load()
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -245,9 +261,10 @@ class ComfyUIProvider(ImageProvider):
                             params=image,
                             timeout=30,
                             allow_redirects=False,
+                            stream=True,
                         )
                         response.raise_for_status()
-                        save_image_bytes(response.content, output_path)
+                        save_image_bytes(download(response), output_path)
                         return
                     if result.get("status", {}).get("completed"):
                         raise RuntimeError(

@@ -77,6 +77,16 @@ it("marks words with curly quotes", async () => {
   );
 });
 
+it("marks words with letters that become two in capitals", async () => {
+  vi.mocked(api.search).mockResolvedValue([hit("Gro\u00dfe Stra\u00dfe 5")]);
+  show();
+  type("STRASSE");
+  expect(await screen.findByText("Stra\u00dfe")).toHaveProperty(
+    "tagName",
+    "MARK",
+  );
+});
+
 it("doesn't let a slow answer replace a newer one", async () => {
   vi.useFakeTimers();
   try {

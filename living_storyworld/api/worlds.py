@@ -5,7 +5,6 @@ import os
 import shutil
 from pathlib import Path
 from typing import List, Optional
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -13,14 +12,14 @@ from starlette.concurrency import run_in_threadpool
 
 from ..exceptions import describe_error
 from ..generator import find_chapter_scene_path, model_providers, serialize_chapter_response
-from ..memory import people_of
 from ..pictures import world_palette
 from ..reading import load_reading, minutes, resume, save_reading, words_in
 from ..settings import load_user_settings
 from ..storage import (
-    DELETED,
     WORLDS_DIR,
+    WorldBusyError,
     delete_folder,
+    deleted_name,
     forget_current_world,
     read_json,
     validate_slug,
@@ -38,7 +37,7 @@ router = APIRouter(prefix="/api/worlds", tags=["worlds"])
 
 
 class WorldCreateRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     title: str = Field(..., min_length=1, max_length=200, description="World title")
     theme: str = Field(
@@ -61,7 +60,7 @@ class WorldCreateRequest(BaseModel):
 
 
 class WorldUpdateRequest(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
     text_model: Optional[str] = Field(None, max_length=500)
     image_model: Optional[str] = Field(None, max_length=500)
@@ -211,10 +210,10 @@ async def create_world(request: WorldCreateRequest):
             authors_note=request.authors_note,
             world_instructions=request.world_instructions,
         )
-    except FileExistsError:
+    except (FileExistsError, WorldBusyError):
         raise HTTPException(
             status_code=409,
-            detail="A world with that name already exists. Choose another name.",
+            detail="There is or was a world with that name. Choose another name.",
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -233,8 +232,7 @@ def _describe(slug: str) -> dict:
     place = resume(dirs["base"], state)
     chapters = [
         {
-            **serialize_chapter_response(slug, chapter, scene=find_chapter_scene_path(dirs["base"], slug, chapter)),
-            "characters_in_scene": [person.name for person in people_of(chapter, state)],
+            **serialize_chapter_response(slug, chapter, state, scene=find_chapter_scene_path(dirs["base"], slug, chapter)),
             "words": words_in(dirs["base"], chapter.filename),
         }
         for chapter in state.chapters
@@ -353,7 +351,7 @@ async def delete_world(
     slug, world_path = world_info
     with world_operation(slug):
         # Moved away first, so that a file in use can't leave half a world behind.
-        deleted = world_path.with_name(f"{DELETED}{uuid4().hex}")
+        deleted = world_path.with_name(deleted_name())
         try:
             await run_in_threadpool(when_free, lambda: world_path.rename(deleted))
         except PermissionError as exc:

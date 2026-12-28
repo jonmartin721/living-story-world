@@ -1,13 +1,16 @@
 """What the library and the reader know about a world: pictures, colors and the reader's place."""
 
 import json
+import re
 import shutil
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
 from PIL import Image
 
 from living_storyworld.api import chapters
@@ -18,9 +21,10 @@ from living_storyworld.palette import mood_palette
 from living_storyworld.pictures import small_copy, trim_paper
 from living_storyworld.providers.image import ImageGenerationResult
 from living_storyworld.reading import save_reading
-from living_storyworld.storage import delete_leftovers
+from living_storyworld.storage import delete_leftovers, deleted_name
 from living_storyworld.webapp import app
 from living_storyworld.world import DamagedWorldError, load_world, save_world
+from tests.conftest import LoadedPage
 
 
 @pytest.fixture
@@ -41,7 +45,7 @@ def world(stored_world, monkeypatch):
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return LoadedPage(app)
 
 
 def test_a_chapters_people_have_their_full_names(client, world):
@@ -78,15 +82,35 @@ def test_a_world_that_could_not_be_deleted_stays_whole(client, world, monkeypatc
     assert sorted(world.rglob("*")) == before
 
 
+def test_a_chapter_does_not_take_the_file_of_another_one_with_it(client, world):
+    """In a damaged world.json, two chapters can have the same file."""
+    cfg, state, dirs = load_world("harbor")
+    state.chapters[1].filename = "1.md"
+    save_world("harbor", cfg, state, dirs)
+    assert client.delete("/api/worlds/harbor/chapters/2").status_code == 200
+    assert (world / "chapters/1.md").exists()
+
+
+@pytest.mark.parametrize("content, problem", [(None, "is missing"), (b"\xff\xfe\xff", "can't be read")])
+def test_a_chapter_without_its_text_says_where_it_should_be(client, world, content, problem):
+    file = world / "chapters/1.md"
+    file.unlink() if content is None else file.write_bytes(content)
+    assert client.get("/api/worlds/harbor").status_code == 200
+    answer = client.get("/api/worlds/harbor/chapters/1/content")
+    assert answer.status_code == 404 and problem in answer.json()["detail"] and str(file) in answer.json()["detail"]
+    assert client.get("/api/worlds/harbor/chapters/2/content").status_code == 200
+
+
 def test_nothing_of_a_deleted_world_stays(client, world, monkeypatch):
     (world / "chapters/1.md").chmod(stat.S_IREAD)
     assert client.delete("/api/worlds/harbor").status_code == 200
     assert not list(world.parent.glob(".deleted-*"))
-    left = world.parent / ".deleted-1"
-    left.mkdir()
-    (left / "1.md").write_text("The app was closed while it deleted this")
+    left, backup = world.parent / deleted_name(), world.parent / ".deleted-backup"
+    for folder in (left, backup):
+        folder.mkdir()
+        (folder / "1.md").write_text("The app was closed while it deleted this, or somebody put it here")
     delete_leftovers()
-    assert not left.exists()
+    assert not left.exists() and (backup / "1.md").exists()
 
 
 def test_nothing_can_change_a_world_while_it_is_deleted(client, world, monkeypatch):
@@ -117,6 +141,7 @@ class TestFolders:
             ("world.json", "{", "Its world.json is damaged."),
             ("world.json", '{"chapters": [{"number": 1}]}', "Its world.json is damaged."),
             ("world.json", '{"characters": []}', "Its world.json is damaged."),
+            ("world.json", '"oops"', "Its world.json is damaged."),
             ("config.json", "[]", "Its config.json is damaged."),
             ("world.json", None, "Its world.json is missing."),
         ],
@@ -188,6 +213,13 @@ class TestReading:
             (world / "reading.json").write_text(damaged)
             assert client.get("/api/worlds").json()[0]["last_read"] is None
 
+    @pytest.mark.parametrize("at", ["2026-12-01", "20261201T000000Z", "2026-W49-2T01:00+01:00", "2026-12-01T00:00:00.5"])
+    def test_every_date_is_one_that_browsers_can_read(self, client, world, at):
+        place = {"chapter": 1, "place": 0.5, "at": at, "latest": 1}
+        (world / "reading.json").write_text(json.dumps(place))
+        last_read = client.get("/api/worlds").json()[0]["last_read"]
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", last_read)
+
     def test_notes_hidden_in_older_chapters_take_no_time_to_read(self, client, world):
         (world / "chapters/1.md").write_text(f"# One\n\n<!-- {'note ' * 900} -->\n\n{'word ' * 460}", encoding="utf-8")
         assert client.get("/api/worlds").json()[0]["resume"]["minutes"] == 2
@@ -257,9 +289,29 @@ class TestPictures:
         assert response.headers["content-type"] == "image/jpeg" and "immutable" in response.headers["cache-control"]
         with Image.open(world / "media/small/scene-0001-a.jpg") as small:
             assert small.size == (640, 366)
+        Image.new("RGB", (50, 32)).save(world / "media/scenes/tiny.png")
+        tiny = client.get("/api/worlds/harbor/images/small/scenes/tiny.png")
+        assert Image.open(BytesIO(tiny.content)).size == (50, 32)
         Image.new("RGB", (8, 8)).save(world / "elsewhere.png")
         for missing in ("scenes/gone.png", "..%2Felsewhere.png", "scenes/..%2F..%2Felsewhere.png", "index.json"):
             assert client.get(f"/api/worlds/harbor/images/small/{missing}").status_code == 404
+
+    def test_a_small_copy_is_written_once_when_two_pages_ask_for_it(self, world, monkeypatch):
+        written, together = [], threading.Barrier(2, timeout=10)
+
+        def draw(*args):
+            together.wait()
+            return b"small"
+
+        def write(path, data):
+            written.append(path)
+            path.write_bytes(data)
+
+        monkeypatch.setattr("living_storyworld.pictures.to_jpeg", draw)
+        monkeypatch.setattr("living_storyworld.pictures.write_bytes", write)
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda _: small_copy(world, world / "media/scenes/scene-0001-a.png"), range(2)))
+        assert written == [world / "media/small/scene-0001-a.jpg"]
 
     def test_deleting_a_chapter_deletes_its_small_copy(self, client, world):
         cfg, state, dirs = load_world("harbor")
@@ -276,7 +328,7 @@ class TestPictures:
         save_world("harbor", cfg, state, dirs)
         new = world / "media/scenes/revisions/x/scene-0001-b.png"
         result = ImageGenerationResult(new, "comfyui", "workflow", 0.0)
-        monkeypatch.setattr("living_storyworld.api.images.illustrate", lambda *args: result)
+        monkeypatch.setattr("living_storyworld.image.illustrate", lambda *args: result)
         previous = "/api/worlds/harbor/images/1/previous"
         assert client.put(previous).status_code == 404
         drawn = client.post("/api/worlds/harbor/images", json={"chapter": 1, "prompt": "Harbor"}).json()["scene"]
@@ -286,6 +338,12 @@ class TestPictures:
             assert client.put(previous).json()["scene"] == scene
             chapter = client.get("/api/worlds/harbor").json()["chapters"][0]
             assert (chapter["scene"], chapter["image_model_used"]) == (scene, model)
+
+
+    def test_nothing_is_drawn_for_a_chapter_that_is_not_there(self, client, world, monkeypatch):
+        monkeypatch.setattr("living_storyworld.image.illustrate", lambda *args: pytest.fail("It was drawn"))
+        response = client.post("/api/worlds/harbor/images", json={"chapter": 99, "prompt": "The sea"})
+        assert (response.status_code, response.json()["detail"]) == (400, "There is no chapter 99.")
 
 
 class TestSearch:
@@ -335,6 +393,11 @@ class TestSearch:
             ("---", None),
         ):
             assert [hit["passage"] for hit in search(query)] == ([passage] if passage else []), query
+
+    def test_people_and_places_come_with_their_id(self, search):
+        """They can have the same name."""
+        assert [(hit["kind"], hit["id"]) for hit in search("pier")] == [("place", "pier")]
+        assert [(hit["kind"], hit["id"]) for hit in search("vell")] == [("person", "bryn")]
 
     def test_a_person_comes_with_the_first_chapter_they_are_in(self, search):
         assert search("vell")[0]["chapter"] is None

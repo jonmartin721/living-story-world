@@ -2,9 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ChapterSummary, WorldDetail } from "../api/types";
 
-// A chapter that is written again after it was deleted has the same file.
 const textKey = (slug: string, chapter: ChapterSummary) =>
-  `${slug}/${chapter.filename}/${chapter.generated_at}`;
+  `${slug}/${chapter.filename}`;
+
+/** Keeps the last ones that were opened, for going back and forth. */
+const withText = (texts: Record<string, string>, key: string, text: string) =>
+  Object.fromEntries([...Object.entries(texts).slice(-9), [key, text]]);
 
 /** The open world, with the text of one chapter. */
 export function useWorld(slug?: string, number?: number) {
@@ -28,7 +31,7 @@ export function useWorld(slug?: string, number?: number) {
           chapter && (await api.getChapterContent(slug, chapter.number));
         if (open.current !== slug) return;
         if (text)
-          setTexts((all) => ({ ...all, [textKey(slug, chapter)]: text.content }));
+          setTexts((all) => withText(all, textKey(slug, chapter), text.content));
         setDetail(next);
       } catch (reason) {
         if (open.current === slug) setError((reason as Error).message);
@@ -57,7 +60,7 @@ export function useWorld(slug?: string, number?: number) {
     setError("");
     api
       .getChapterContent(slug, chapter.number)
-      .then(({ content }) => setTexts((all) => ({ ...all, [key]: content })))
+      .then(({ content }) => setTexts((all) => withText(all, key, content)))
       .catch((reason: Error) => !left && setError(reason.message));
     return () => {
       left = true;

@@ -7,10 +7,14 @@ const parts: NarrationPart[] = [
   { paragraph: 0, sentences: ["Three."] },
   { paragraph: 1, sentences: ["Four."] },
 ];
+const longParts = Array.from({ length: 8 }, (_, paragraph) => ({
+  paragraph,
+  sentences: ["One."],
+}));
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 /** A speech server that answers when it is told to. */
-function start() {
+function start(chapter = parts) {
   const audio = new FakeAudio();
   const asked: {
     index: number;
@@ -19,7 +23,7 @@ function start() {
   }[] = [];
   const narrator = new Narrator(
     {
-      getParts: async () => parts,
+      getParts: async () => chapter,
       speak: (index) =>
         new Promise((resolve, reject) =>
           asked.push({
@@ -201,6 +205,25 @@ it("asks again for a recording that is gone", async () => {
   expect(asked[3].index).toBe(0);
   await asked[3].answer({ audio: "again.mp3" });
   expect(audio).toMatchObject({ src: "again.mp3", paused: false });
+});
+
+it("asks for a few parts ahead, and for none while it is paused", async () => {
+  const { audio, asked, narrator, answerAll } = start(longParts);
+  await narrator.open();
+  await answerAll();
+  expect(asked.map(({ index }) => index)).toEqual([0, 1, 2, 3]);
+  narrator.pause();
+  narrator.skip(1);
+  await settle();
+  expect(asked).toHaveLength(4);
+  narrator.changeVoice();
+  await asked[4].answer();
+  expect(asked[4].index).toBe(1);
+  expect(asked).toHaveLength(5);
+  narrator.play();
+  await asked[5].answer();
+  expect(audio.paused).toBe(false);
+  expect(asked.slice(5).map(({ index }) => index)).toEqual([2, 3]);
 });
 
 it("pauses and stays silent after it is closed", async () => {

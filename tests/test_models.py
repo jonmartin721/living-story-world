@@ -57,7 +57,6 @@ class TestDataclassSerialization:
             title="The Beginning",
             filename="chapter-0001.md",
             summary="First chapter",
-            ai_summary="Hero meets mentor",
             scene_prompt="A hero in a tavern",
             characters_in_scene=["hero", "mentor"],
             choices=[
@@ -78,7 +77,6 @@ class TestDataclassSerialization:
 
     def test_world_state_roundtrip(self):
         state = WorldState(
-            tick=5,
             next_chapter=3,
             characters={
                 "hero": Character(id="hero", name="Hero"),
@@ -102,7 +100,6 @@ class TestDataclassSerialization:
         data = asdict(state)
         restored = WorldState.from_dict(data)
 
-        assert restored.tick == state.tick
         assert restored.next_chapter == state.next_chapter
         assert restored.characters == state.characters
         assert restored.locations == state.locations
@@ -115,7 +112,6 @@ class TestDataclassSerialization:
         data = asdict(state)
         restored = WorldState.from_dict(data)
 
-        assert restored.tick == 0
         assert restored.next_chapter == 1
         assert restored.characters == {}
         assert restored.locations == {}

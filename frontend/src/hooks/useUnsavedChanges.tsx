@@ -1,39 +1,45 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Confirmation } from "../components/Dialog";
-import { holdPage } from "./useRoute";
+import { holdPage, letGoOfPage } from "./useRoute";
 
 /** Asks before a form with changes is left. */
-export function useUnsavedChanges(dirty: boolean, onClose: () => void) {
-  const [leave, setLeave] = useState<(() => void) | null>(null);
+export function useUnsavedChanges(dirty: boolean) {
+  const [left, setLeft] = useState<{
+    run: () => void;
+    letGo: () => void;
+  } | null>(null);
+  const letGo = useRef(() => {});
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
-    holdPage((run) => setLeave(() => run));
+    letGo.current = holdPage((run) => setLeft({ run, letGo: letGoOfPage }));
     window.addEventListener("beforeunload", warn);
     return () => {
-      holdPage(null);
+      letGo.current();
       window.removeEventListener("beforeunload", warn);
     };
   }, [dirty]);
-  const confirmation = leave && (
+  const confirmation = left && (
     <Confirmation
       title="Leave without saving?"
       action="Discard changes"
       keep="Keep editing"
-      onClose={() => setLeave(null)}
+      onClose={() => setLeft(null)}
       onConfirm={() => {
-        holdPage(null);
-        leave();
+        left.letGo();
+        left.run();
       }}
     >
       Your changes have not been saved.
     </Confirmation>
   );
   return {
-    close: () => (dirty ? setLeave(() => onClose) : onClose()),
+    /** Leaves this form only. Others on the page can have changes too. */
+    leave: (run: () => void) =>
+      dirty ? setLeft({ run, letGo: () => letGo.current() }) : run(),
     confirmation,
   };
 }

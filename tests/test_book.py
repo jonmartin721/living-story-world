@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageFont
 
 from living_storyworld.book import file_name
 from living_storyworld.cover import DEFAULT_COLORS, HEIGHT, PANEL, TITLE_FONT, WIDTH, draw_cover
+from living_storyworld.language import language_of
 from living_storyworld.models import Chapter, Character
+from living_storyworld.versions import add_version
 from living_storyworld.webapp import app
 from living_storyworld.world import save_world
 
@@ -119,8 +121,48 @@ def test_an_epub_holds_the_whole_story(illustrated_world):
 
 
 def test_the_same_world_keeps_its_book_id(illustrated_world):
-    ids = {re.search("urn:uuid:[^<]+", _open_epub()[1]["book/package.opf"])[0] for _ in range(2)}
-    assert len(ids) == 1
+    cfg, state, _ = illustrated_world
+    state.chapters = state.chapters[:1]  # Only the latest chapter can be rewritten.
+    state.chapters[0].generated_at = "2026-12-01T10:00:00Z"
+    save_world(cfg.slug, cfg, state)
+    ids = [re.search("urn:uuid:[^<]+", _open_epub()[1]["book/package.opf"])[0]]
+    rewritten = Chapter(1, "Low Tide", "chapter-1.md", generated_at="2026-12-02T10:00:00Z")
+    add_version(rewritten, state)
+    state.chapters[0] = rewritten
+    save_world(cfg.slug, cfg, state)
+    ids.append(re.search("urn:uuid:[^<]+", _open_epub()[1]["book/package.opf"])[0])
+    assert ids[0] == ids[1]
+
+
+def test_the_book_says_which_language_it_is_in(illustrated_world):
+    cfg, state, base = illustrated_world
+    assert "<dc:language>en</dc:language>" in _open_epub()[1]["book/package.opf"]
+    for chapter in state.chapters:
+        (base / "chapters" / chapter.filename).write_text("\u0643\u0627\u0646 \u0627\u0644\u0628\u062d\u0631 \u0647\u0627\u062f\u0626\u0627.", encoding="utf-8")
+    _, pages = _open_epub()
+    package = pages["book/package.opf"]
+    assert "<dc:language>ar</dc:language>" in package and '<spine page-progression-direction="rtl">' in package
+    assert 'lang="ar" xml:lang="ar" dir="rtl"' in pages["book/chapter-0001.xhtml"]
+    assert '<html lang="ar" dir="rtl">' in _download("html").text
+
+
+@pytest.mark.parametrize(
+    "language, text",
+    [
+        ("en", "She took the lamp and went down to the pier. Il viaggio was the name of the boat."),
+        ("fr", "Elle prit la lampe et descendit vers le port. Les bateaux ne sont pas dans la baie."),
+        ("de", "Sie nahm die Lampe und ging zum Hafen. Der Regen war nicht mehr so stark."),
+        ("es", "Ella tom\u00f3 la l\u00e1mpara y baj\u00f3 al puerto. Los barcos no estaban en la bah\u00eda."),
+        ("ru", "\u041e\u043d\u0430 \u0432\u0437\u044f\u043b\u0430 \u043b\u0430\u043c\u043f\u0443 \u0438 \u043f\u043e\u0448\u043b\u0430 \u043a \u043c\u043e\u0440\u044e."),
+        ("uk", "\u0412\u043e\u043d\u0430 \u0432\u0437\u044f\u043b\u0430 \u043b\u0456\u0445\u0442\u0430\u0440 \u0456 \u043f\u0456\u0448\u043b\u0430 \u0434\u043e \u043c\u043e\u0440\u044f."),
+        ("ja", "\u6e2f\u306b\u306f\u4e00\u65e5\u4e2d\u96e8\u304c\u964d\u3063\u305f\u3002"),
+        ("zh", "\u6e2f\u53e3\u4e0b\u4e86\u4e00\u6574\u5929\u7684\u96e8\u3002"),
+        ("en", "Kai said \u6e2f and laughed at the sign."),
+        ("en", ""),
+    ],
+)
+def test_the_language_comes_from_the_text(language, text):
+    assert language_of(text) == language
 
 
 def test_the_web_page_needs_no_other_files(illustrated_world):
@@ -255,12 +297,44 @@ def test_the_packaged_app_has_the_font():
         ("Прилив", ""),
     ],
 )
-def test_covers_leave_out_only_what_the_font_lacks(title, printed):
+def test_covers_leave_out_only_what_the_font_lacks(monkeypatch, title, printed):
+    monkeypatch.setattr("living_storyworld.cover.SYSTEM_FONTS", ())
     assert draw_cover(title, None) == draw_cover(printed, None)
-    assert (draw_cover(title, None) == draw_cover("", None)) is not bool(printed)
+    assert (draw_cover(title, None) is None) is not bool(printed)
 
 
-def test_covers_fit_any_title():
+def test_a_book_without_a_cover_is_complete(illustrated_world):
+    cfg, state, _ = illustrated_world
+    cfg.title = "\u0627\u0644\u0628\u062d\u0631"
+    for chapter in state.chapters:
+        chapter.scene_filename = ""
+    save_world(cfg.slug, cfg, state)
+    epub, pages = _open_epub(characters=False)
+    assert not [name for name in epub.namelist() if "cover" in name or name.endswith(".jpg")]
+    assert not [name for name, page in pages.items() if "cover" in page]
+    for page in pages.values():
+        ET.fromstring(page)
+    assert list(re.findall('idref="([^"]+)"', pages["book/package.opf"]))[:3] == ["title", "contents", "chapter-0001"]
+    assert TestClient(app).get("/api/worlds/harbor/export/cover").status_code == 404
+
+
+def test_other_letters_get_a_font_of_the_system():
+    try:
+        ImageFont.truetype("times.ttf", 40)
+    except OSError:
+        pytest.skip("There is no such font here")
+    assert draw_cover("\u041f\u0440\u0438\u043b\u0438\u0432", None)
+
+
+def test_a_long_word_is_split_to_fit_the_cover():
+    cover = Image.open(BytesIO(draw_cover("W" * 70, None))).convert("RGB")
+    background = cover.getpixel((20, 20))
+    margins = [cover.getpixel((x, y)) for x in (60, WIDTH - 60) for y in range(0, HEIGHT, 5)]
+    assert all(_close(pixel, background) for pixel in margins)
+
+
+def test_covers_fit_any_title(monkeypatch):
+    monkeypatch.setattr("living_storyworld.cover.SYSTEM_FONTS", ())
     picture = Image.new("RGB", (640, 360), RED)
     plain, titled, foreign = (
         Image.open(BytesIO(draw_cover(title, picture))).convert("RGB") for title in ("I", "Word " * 60, "\u6f6e\u6c50")

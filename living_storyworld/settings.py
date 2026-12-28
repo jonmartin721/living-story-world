@@ -9,6 +9,8 @@ from typing import Optional, get_type_hints
 
 from dotenv import load_dotenv
 
+from .config import STYLE_PACKS
+from .presets import PRESETS
 from .providers.catalog import IMAGE_PROVIDERS, TEXT_PROVIDERS
 from .storage import read_json, read_text, write_json
 
@@ -24,8 +26,26 @@ def _config_dir() -> Path:
 
 CONFIG_PATH = _config_dir() / "config.json"
 
+# The settings with a few values to choose from
+CHOICES = {
+    "local_reasoning_effort": {"default", "none", "low", "medium", "high"},
+    "default_style_pack": set(STYLE_PACKS),
+    "default_preset": set(PRESETS),
+    "reader_font_family": {"literata", "georgia", "figtree"},
+    "reader_font_size": {"small", "medium", "large", "xl"},
+    "reader_colors": {"pictures", "dark", "light"},
+}
+FONTS_BEFORE_3 = {"Georgia": "literata", "sans-serif": "figtree"}
+SMALLEST_CONTEXT, LARGEST_CONTEXT = 2048, 1_048_576
 
-READER_FONTS = {"literata", "georgia", "figtree"}
+# Where a service's key is saved, and the environment variable that is used before it
+API_KEYS = {
+    "openai": ("openai_api_key", "OPENAI_API_KEY"),
+    "openrouter": ("openrouter_api_key", "OPENROUTER_API_KEY"),
+    "gemini": ("gemini_api_key", "GEMINI_API_KEY"),
+    "local": ("local_api_key", "LOCAL_API_KEY"),
+    "horde": ("horde_api_key", "HORDE_API_KEY"),
+}
 
 
 @dataclass
@@ -60,9 +80,9 @@ class UserSettings:
     default_maturity_level: str = "general"
 
     # Reader preferences
-    reader_font_family: str = "literata"  # literata, georgia or figtree
-    reader_font_size: str = "medium"  # small, medium, large, xl
-    reader_colors: str = "pictures"  # pictures, dark or light
+    reader_font_family: str = "literata"
+    reader_font_size: str = "medium"
+    reader_colors: str = "pictures"
 
 
 def load_user_settings() -> UserSettings:
@@ -80,13 +100,26 @@ def load_user_settings() -> UserSettings:
     return UserSettings()
 
 
+def is_context_size(value: int) -> bool:
+    return value == 0 or SMALLEST_CONTEXT <= value <= LARGEST_CONTEXT
+
+
+def _is_valid(name: str, value: object) -> bool:
+    if name == "local_context_tokens":
+        return is_context_size(value)  # type: ignore[arg-type]
+    return name not in CHOICES or value in CHOICES[name]
+
+
 def _usable(data: dict) -> dict:
-    """The settings this version knows. One with the wrong kind of value goes back to its default."""
+    """The settings this version knows. One with a value it can't use goes back to its default."""
+    font = FONTS_BEFORE_3.get(str(data.get("reader_font_family")))
+    if font:
+        data = {**data, "reader_font_family": font}
     usable = {}
     for name, kind in get_type_hints(UserSettings).items():
         if name not in data:
             continue
-        if isinstance(data[name], kind):
+        if isinstance(data[name], kind) and _is_valid(name, data[name]):
             usable[name] = data[name]
         else:
             logging.warning("Ignored the setting %s: %r is not valid", name, data[name])
@@ -94,13 +127,11 @@ def _usable(data: dict) -> dict:
 
 
 def _up_to_date(s: UserSettings) -> UserSettings:
-    """Go back to the defaults if the file names a service or a font the app no longer has."""
+    """Go back to the defaults if the file names a service the app no longer has."""
     if s.text_provider not in TEXT_PROVIDERS:
         s.text_provider, s.default_text_model = UserSettings.text_provider, ""
     if s.image_provider not in IMAGE_PROVIDERS:
         s.image_provider, s.default_image_model = UserSettings.image_provider, ""
-    if s.reader_font_family not in READER_FONTS:
-        s.reader_font_family = "figtree" if s.reader_font_family == "sans-serif" else UserSettings.reader_font_family
     return s
 
 
@@ -128,19 +159,10 @@ def get_api_key_for_provider(
     Returns:
         API key string or None if not found
     """
-    s = settings or load_user_settings()
-
-    # Check environment first, then settings
-    key_map = {
-        "horde": (os.environ.get("HORDE_API_KEY"), s.horde_api_key),
-        "openai": (os.environ.get("OPENAI_API_KEY"), s.openai_api_key),
-        "openrouter": (os.environ.get("OPENROUTER_API_KEY"), s.openrouter_api_key),
-        "gemini": (os.environ.get("GEMINI_API_KEY"), s.gemini_api_key),
-        "local": (os.environ.get("LOCAL_API_KEY"), s.local_api_key),
-    }
-
-    env_key, settings_key = key_map.get(provider, (None, None))
-    return env_key or settings_key
+    if provider not in API_KEYS:
+        return None
+    setting, variable = API_KEYS[provider]
+    return os.environ.get(variable) or getattr(settings or load_user_settings(), setting)
 
 
 def get_available_text_providers(settings: Optional[UserSettings] = None) -> list[str]:

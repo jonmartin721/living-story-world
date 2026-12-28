@@ -20,7 +20,16 @@ from living_storyworld.generator import (
     world_model,
     write_chapter,
 )
-from living_storyworld.models import Chapter, ChapterNotes, Choice, GeneratedChapterDraft, WorldConfig, WorldState
+from living_storyworld.models import (
+    Chapter,
+    ChapterNotes,
+    Character,
+    Choice,
+    GeneratedChapterDraft,
+    Location,
+    WorldConfig,
+    WorldState,
+)
 from living_storyworld.prompts import PLANNER, Revision, chapter_messages, notes_messages, notes_schema
 from living_storyworld.providers.text import TextGenerationResult
 from living_storyworld.settings import UserSettings
@@ -273,6 +282,7 @@ class TestWriteChapter:
         [
             (4096, ["Rain fell. " * 10] * 200, True),
             (4096, ["Rain fell. " * 1000], True),
+            (2048, ["Rain fell. " * 1000], True),
             (4096, ["Rain fell. " * 10], False),
             (8192, ["Rain fell. " * 10] * 450, False),
         ],
@@ -280,12 +290,73 @@ class TestWriteChapter:
     def test_warns_when_a_small_context_cuts_the_last_chapter(self, model, tmp_path, context, paragraphs, warned):
         (tmp_path / "chapters").mkdir()
         (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "\n\n".join(paragraphs))
-        state = WorldState(next_chapter=2, chapters=[Chapter(number=1, title="One", filename="1.md")])
+        long = Chapter(number=1, title="One", filename="1.md", summary="It rains. " * 1000)
         model.context_for.return_value = context
         model.replies = ["# Two\n\nBryn rows out."]
-        warning = write_chapter(tmp_path, world(), state).warning
-        assert ("4,096 tokens" in warning) == warned
+        warning = write_chapter(tmp_path, world(), WorldState(next_chapter=2, chapters=[long])).warning
+        assert (f"{context:,} tokens" in warning) == warned
+        assert generator._prompt_tokens(model.requests[0]["messages"]) < context
 
+
+    def test_fields_that_leave_no_room_for_the_story_are_pointed_out(self, model, tmp_path):
+        (tmp_path / "chapters").mkdir()
+        (tmp_path / "chapters" / "1.md").write_text("# One\n\n" + "Rain fell all day.\n\n" * 500, encoding="utf-8")
+        state = WorldState(chapters=[Chapter(number=1, title="One", filename="1.md")], next_chapter=2)
+        model.replies = ["# Two\n\nBryn rows out."] * 2
+        assert not write_chapter(tmp_path, world(memory="A harbor. " * 100), state).warning
+        assert "8,192 tokens" in write_chapter(tmp_path, world(memory="A harbor. " * 1000), state).warning
+        full = world(memory="A harbor. " * 1000, authors_note="Tense. " * 700, world_instructions="Slow. " * 800)
+        with pytest.raises(LivingStoryworldError, match="context size of more than"):
+            write_chapter(tmp_path, full, state, focus="The gate. " * 1000)
+        assert len(model.requests) == 2
+
+    @pytest.mark.parametrize("context", [2048, 4096, 8192])
+    @pytest.mark.parametrize("dense", ["lore", "summary", "plan", "ending", "people"])
+    def test_the_request_fits_with_parts_in_another_alphabet(self, model, tmp_path, monkeypatch, context, dense):
+        rain, storm = "Rain fell all day. ", "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002"
+        part = {name: (storm if name == dense else rain) for name in ("lore", "summary", "plan", "ending", "people")}
+        (tmp_path / "chapters").mkdir()
+        text = "\n\n".join(["# One", *[rain * 5] * 60, *[part["ending"] * 5] * 60])
+        (tmp_path / "chapters" / "1.md").write_text(text, encoding="utf-8")
+        one = Chapter(number=1, title="One", filename="1.md", summary=part["summary"] * 100)
+        people = {str(n): Character(id=str(n), name=f"Bryn{n}", description=part["people"] * 9, last_seen=1) for n in range(90)}
+        model.context_for.return_value = context
+        model.replies = ["# Two\n\nBryn rows out."]
+        written = TextGenerationResult("# Two\n\nBryn rows out.", "local", "story-model", 0.0)
+        planned = TextGenerationResult(part["plan"] * 300, "local", "story-model", 0.0)
+        requests = []
+
+        def generate(messages, *args, **kwargs):
+            requests.append(messages)
+            return planned if PLANNER in messages[0]["content"] else written
+
+        monkeypatch.setattr(model, "generate", generate)
+        state = WorldState(next_chapter=2, chapters=[one], characters=people)
+        write_chapter(tmp_path, world(memory=part["lore"] * 10), state)
+        assert len(requests) == 2
+        for messages in requests:
+            assert generator._prompt_tokens(messages) + generator.SHORTEST_REPLY_TOKENS <= context
+        assert part["plan"] * 5 in requests[1][1]["content"]
+
+    @pytest.mark.parametrize("context", [2048, 4096, 8192])
+    def test_the_writer_always_knows_some_of_the_story(self, model, tmp_path, context):
+        one = Chapter(number=1, title="One", filename="1.md", summary="The lighthouse keeper is Anna. " * 11)
+        state = WorldState(next_chapter=2, chapters=[one])
+        model.context_for.return_value = context
+        asked, lore = 0, "A lone boat. "
+        for length in range(50, context // 4, 3):
+            model.replies = ["Anna leaves.", "# Two\n\nAnna rows out."]
+            before = len(model.requests)
+            try:
+                write_chapter(tmp_path, world(memory=lore * length), state)
+            except LivingStoryworldError as exc:
+                assert "needs a context size" in str(exc) and len(model.requests) == before
+                break
+            for request in model.requests[before:]:
+                assert "The lighthouse keeper is Anna. The" in request["messages"][1]["content"]
+                assert generator._prompt_tokens(request["messages"]) + generator.SHORTEST_REPLY_TOKENS <= context
+            asked = length
+        assert asked and length > asked
 
     def test_the_context_size_is_the_one_of_the_worlds_own_model(self, model):
         model.settings.default_text_model = "everyday-model"
@@ -313,7 +384,70 @@ class TestTakeNotes:
         model.replies = [json.dumps(NOTES)]
         assert take_notes(world(), WorldState(), "Story").choices == []
         assert "choices" not in model.requests[0]["schema"]["properties"]
-        assert "choices" not in notes_messages(world(), WorldState(), "Story")[1]["content"]
+        assert "choices" not in notes_messages(world(), "Story")[1]["content"]
+
+    def test_the_request_fits_however_much_the_notes_have(self, model):
+        looks = "a tall woman with cropped red hair and a tarred coat " * 4
+        names = [f"Bryn{number}" for number in range(200)]
+        state = WorldState(
+            characters={name: Character(id=name, name=name, looks=looks, last_seen=number) for number, name in enumerate(names)},
+            locations={f"pier-{number}": Location(id=f"pier-{number}", name=f"Pier {number}") for number in range(200)},
+        )
+        chapter = "\n\n".join(["Bryn3 opens.", *["Rain fell on Pier 7 all day long."] * 900, "Bryn4 closes."])
+        for text in (chapter[:6000], chapter):
+            model.replies = [json.dumps(NOTES)]
+            take_notes(world(), state, text)
+            asked = "".join(message["content"] for message in model.requests[-1]["messages"])
+            assert len(asked) / 3.6 + 1200 <= 8192
+            assert "- Bryn3. Looks: a tall woman" in asked and "Pier 7, Pier" in asked
+        assert "Bryn3 opens." in asked and "[...]" in asked and "Bryn4 closes." in asked
+
+    @pytest.mark.parametrize(
+        "context, sentence, name",
+        [
+            (2048, "Bryn climbed up to the lantern and saw the water rise. " * 2, "Bryn"),
+            (2048, "Bryn climbed up to the lantern and saw the water rise. " * 60, "Bryn"),
+            (2048, "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002" * 35, "Bryn"),
+            (3072, "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002" * 14, "\u6d77\u6597\u6625\u4e00"),
+            (3072, "Bryn climbed up to the lantern and saw the water rise. " * 2, "\u6d77\u6597\u6625\u4e00"),
+        ],
+    )
+    @pytest.mark.parametrize("people", [0, 200])
+    def test_a_small_context_mostly_goes_to_the_chapter(self, model, context, sentence, name, people):
+        model.context_for.return_value = context
+        model.replies = [json.dumps(NOTES)]
+        everyone = {str(number): Character(id=str(number), name=f"{name}{number}", looks="tall") for number in range(people)}
+        paragraphs = [f"{number}. {sentence.strip()}" for number in range(1, 5)]
+        take_notes(world(enable_choices=True), WorldState(characters=everyone), "\n\n".join(paragraphs))
+        asked = model.requests[-1]["messages"]
+        assert generator._prompt_tokens(asked) + generator.NOTES_TOKENS <= context
+        text = asked[1]["content"].partition("## Chapter\n")[2].partition("\n\n## ")[0]
+        assert len(text) > 180 and text.endswith(paragraphs[-1][-40:])
+
+    @pytest.mark.parametrize(
+        "context, beginning, ending",
+        [
+            (4096, "Sea. " * 4800, "\u4e00\u9635\u6d77\u98ce\u5439\u6765\u3002" * 700),
+            (8192, "A storm. " * 3000, "\u6d77\u6d6a\u62cd\u6253\u7740\u8239\u8237\u3002" * 1100),
+            (8192, "\u6d77\u6d6a\u62cd\u6253\u7740\u8239\u8237\u3002" * 1100, "A storm. " * 3000),
+        ],
+    )
+    @pytest.mark.parametrize("name", ["Bryn", "\u6d77\u6597\u6625\u4e00"])
+    def test_the_request_fits_when_the_ending_is_in_another_alphabet(self, model, context, beginning, ending, name):
+        model.context_for.return_value = context
+        model.replies = [json.dumps(NOTES)]
+        named = [*[f"Olin{number}" for number in range(90)], *[f"{name}{number}" for number in range(90)]]
+        everyone = {key: Character(id=key, name=key, looks="tall", last_seen=90 - number) for number, key in enumerate(named)}
+        take_notes(world(enable_choices=True), WorldState(characters=everyone), f"# Sea\n\n{beginning}{ending}")
+        asked = model.requests[-1]["messages"]
+        assert generator._prompt_tokens(asked) + generator.NOTES_TOKENS <= context
+        assert ending[-200:].strip() in asked[1]["content"]
+
+    def test_no_notes_are_made_up_when_the_chapter_does_not_fit(self, model):
+        model.context_for.return_value = 1900
+        with pytest.raises(LivingStoryworldError, match="context size of 1,900 tokens is too small"):
+            take_notes(world(enable_choices=True), WorldState(), "\u96e8\u304c\u964d\u3063\u305f\u3002" * 300)
+        assert not model.requests
 
     @pytest.mark.parametrize("reply", ["```json\n{}\n```", "Here you go: {} Enjoy!"])
     def test_accepts_json_with_something_around_it(self, model, reply):
@@ -367,8 +501,22 @@ class TestAsk:
             ask_for_json([{"role": "user", "content": "Notes"}], {}, 0.3, dict)
         assert len(model.requests) == 1
 
+    def test_a_second_try_goes_to_the_same_service(self, model, monkeypatch):
+        settings = iter([UserSettings(text_provider="local"), UserSettings(text_provider="gemini")])
+        monkeypatch.setattr(generator, "load_user_settings", lambda: next(settings))
+        services = []
+        writing_provider = generator._writing_provider
+
+        def remember(settings):
+            services.append(settings.text_provider)
+            return writing_provider(settings)
+
+        monkeypatch.setattr(generator, "_writing_provider", remember)
+        model.replies = ["Not JSON", '{"title": "Harbor"}']
+        assert ask_for_json([{"role": "user", "content": "An idea"}], {}, 0.9, dict) == {"title": "Harbor"}
+        assert services == ["local", "local"]
+
     def test_missing_key_is_explained(self, monkeypatch):
-        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
         monkeypatch.setattr(generator, "load_user_settings", lambda: UserSettings(text_provider="openrouter"))
         with pytest.raises(LivingStoryworldError, match="OpenRouter API key not found. Add it in Settings"):
             write_chapter(Path("unused"), world(), WorldState())
@@ -418,7 +566,7 @@ class TestSaving:
         model.replies = ["# The Lantern\n\nBryn climbed.", json.dumps(NOTES)]
         state = WorldState()
         chapter = generate_chapter(tmp_path, world(enable_choices=True), state)
-        assert (tmp_path / "chapters" / "chapter-0001.md").read_text(encoding="utf-8") == "# The Lantern\n\nBryn climbed."
+        assert (tmp_path / "chapters" / chapter.filename).read_text(encoding="utf-8") == "# The Lantern\n\nBryn climbed."
         assert (chapter.number, chapter.title, chapter.summary) == (1, "The Lantern", "Bryn finds the lantern.")
         assert chapter.characters_in_scene == ["Bryn"]
         assert len(chapter.choices) == 3
@@ -426,12 +574,12 @@ class TestSaving:
         assert state.characters["bryn"].status == "At the pier with the lantern."
         assert state.locations["the-pier"].description == "Half of it is under water."
 
-    def test_text_from_a_failed_save_is_not_overwritten(self, tmp_path):
-        (tmp_path / "chapters").mkdir()
-        (tmp_path / "chapters" / "chapter-0001.md").write_text("The only copy")
-        chapter = persist_generated_chapter(tmp_path, WorldState(), GeneratedChapterDraft("Rain.", "One"), ChapterNotes(), 1)
-        assert (tmp_path / "chapters" / "chapter-0001.md").read_text() == "The only copy"
-        assert (tmp_path / "chapters" / chapter.filename).read_text() == "Rain."
+    def test_every_chapter_gets_a_file_of_its_own(self, tmp_path):
+        """The first one may be the only copy, and a page may still show it after it was deleted."""
+        drafts = [GeneratedChapterDraft(text, "One") for text in ("Rain.", "Snow.")]
+        files = [persist_generated_chapter(tmp_path, WorldState(), draft, ChapterNotes(), 1).filename for draft in drafts]
+        assert [(tmp_path / "chapters" / file).read_text() for file in files] == ["Rain.", "Snow."]
+        assert all(file.startswith("chapter-0001-") for file in files)
 
     def test_a_chapter_is_kept_when_its_notes_fail(self, model, tmp_path):
         model.replies = ["# The Lantern\n\nBryn climbed.", "No.", "No."]

@@ -53,6 +53,16 @@ class Speech:
     words: list[tuple[str, float]] = field(default_factory=list)
 
 
+# In bytes, the longest one, which is that of a WAV file. There is no sound in it.
+HEADER = 44
+
+
+def is_recording(data: bytes) -> bool:
+    """Whether data begins like a sound file. Some servers send another kind than the one they are asked for."""
+    known = data.startswith((b"ID3", b"RIFF", b"OggS", b"fLaC")) or (data[:1] == b"\xff" and data[1:2] >= b"\xe0")
+    return known and len(data) > HEADER
+
+
 def _kokoro_voice(voice_id: str) -> Optional[Voice]:
     kind, _, name = voice_id.partition("_")
     if len(kind) != 2 or kind[0] not in KOKORO_LANGUAGES or kind[1] not in KOKORO_GENDERS or not name:
@@ -66,9 +76,9 @@ class SpeechProvider:
         self.timeout = timeout
         self._kokoro_url = f"{self.base_url.removesuffix('/v1')}/dev"
 
-    def _request(self, url: str, body: Optional[dict] = None) -> requests.Response:
+    def _request(self, url: str, body: Optional[dict] = None, *, timeout: Optional[float] = None) -> requests.Response:
         response = requests.request(
-            "POST" if body else "GET", url, json=body, timeout=self.timeout, allow_redirects=False
+            "POST" if body else "GET", url, json=body, timeout=timeout or self.timeout, allow_redirects=False
         )
         response.raise_for_status()
         return response
@@ -100,12 +110,18 @@ class SpeechProvider:
 
     def speak(self, text: str, voice: str) -> Speech:
         """Read text aloud as MP3."""
+        speech = self._speak(text, voice)
+        if not is_recording(speech.audio):
+            raise LivingStoryworldError("The speech server answered, but not with a recording")
+        return speech
+
+    def _speak(self, text: str, voice: str) -> Speech:
         request: dict[str, Any] = {"input": text, "voice": voice, "response_format": "mp3", "stream": False}
         try:
             if _kokoro_voice(voice):
                 try:
                     return self._speak_with_words({"model": "kokoro", **request})
-                except (requests.HTTPError, KeyError, TypeError, binascii.Error) as exc:
+                except (requests.HTTPError, requests.JSONDecodeError, KeyError, TypeError, binascii.Error) as exc:
                     # Other Kokoro servers only have the standard API, which does not time the words.
                     logger.debug("No word times from %s: %s", self.base_url, exc)
             return Speech(self._request(f"{self.base_url}/audio/speech", {"model": "tts-1", **request}).content)
@@ -117,13 +133,15 @@ class SpeechProvider:
 
         def spell(match: re.Match) -> str:
             word = match[0]
-            reply = self._request(f"{self._kokoro_url}/phonemize", {"text": word, "language": "a"}).json()
+            reply = self._request(
+                f"{self._kokoro_url}/phonemize", {"text": word, "language": "a"}, timeout=5
+            ).json()
             sounds = reply["phonemes"]
             return f"[{word}](/{sounds[:-1]}ᵊn/)" if sounds.endswith("tn") else word
 
         try:
             return TN_WORD.sub(spell, text)
-        except (requests.HTTPError, requests.JSONDecodeError, KeyError, TypeError) as exc:
+        except (requests.RequestException, KeyError, TypeError) as exc:
             logger.debug("No pronunciations from %s: %s", self.base_url, exc)
             return text
 

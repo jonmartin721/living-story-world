@@ -28,16 +28,15 @@ from living_storyworld.api.dependencies import (
     load_world_async,
 )
 from living_storyworld.api.generate import (
+    WorldRequest,
     _generate_random_world,
     generate_world,
 )
 from living_storyworld.api.images import ImageGenerateRequest, generate_image
 from living_storyworld.api.settings import (
     SettingsUpdateRequest,
-    check_api_key_exists,
     clear_api_keys,
     get_settings,
-    set_api_key,
     update_settings,
     validate_api_key,
 )
@@ -147,49 +146,6 @@ class TestSettingsAPI:
         assert exc.value.status_code == 400
         assert "must start with" in exc.value.detail
 
-    def test_check_api_key_exists_in_settings(self):
-        """check_api_key_exists returns True if key in settings."""
-        settings = UserSettings(openai_api_key="sk-test123")
-        assert check_api_key_exists(settings, "openai_api_key", "OPENAI_API_KEY")
-
-    def test_check_api_key_exists_in_env(self):
-        """check_api_key_exists returns True if key in environment."""
-        settings = UserSettings()
-        with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test123"}):
-            assert check_api_key_exists(settings, "openai_api_key", "OPENAI_API_KEY")
-
-    def test_check_api_key_exists_not_found(self):
-        """check_api_key_exists returns False if key not found."""
-        settings = UserSettings()
-        with patch.dict(os.environ, {}, clear=True):
-            assert not check_api_key_exists(settings, "openai_api_key", "OPENAI_API_KEY")
-
-    def test_set_api_key_success(self):
-        """set_api_key updates settings and environment."""
-        settings = UserSettings()
-        set_api_key(
-            settings,
-            "sk-1234567890abcdef12345",
-            "openai_api_key",
-            "OPENAI_API_KEY",
-            "OpenAI",
-            "sk-",
-        )
-        assert settings.openai_api_key == "sk-1234567890abcdef12345"
-        assert os.environ["OPENAI_API_KEY"] == "sk-1234567890abcdef12345"
-
-    def test_set_api_key_none_value(self):
-        """set_api_key with None does nothing."""
-        settings = UserSettings()
-        set_api_key(settings, None, "openai_api_key", "OPENAI_API_KEY", "OpenAI", "sk-")
-        assert settings.openai_api_key is None
-
-    def test_set_api_key_empty_string(self):
-        """set_api_key with empty string does nothing."""
-        settings = UserSettings()
-        set_api_key(settings, "", "openai_api_key", "OPENAI_API_KEY", "OpenAI", "sk-")
-        assert settings.openai_api_key is None
-
     @pytest.mark.asyncio
     async def test_get_settings(self):
         """get_settings returns masked settings."""
@@ -249,16 +205,12 @@ class TestSettingsAPI:
 
         with patch(
             "living_storyworld.api.settings.load_user_settings", return_value=mock_settings
-        ), patch("living_storyworld.api.settings.save_user_settings") as mock_save, patch.dict(
-            os.environ, {"OPENAI_API_KEY": "sk-test1", "GEMINI_API_KEY": "test2"}
-        ):
+        ), patch("living_storyworld.api.settings.save_user_settings") as mock_save:
             response = await clear_api_keys()
 
             assert response["message"] == "All API keys cleared"
             assert mock_settings.openai_api_key is None
             assert mock_settings.gemini_api_key is None
-            assert "OPENAI_API_KEY" not in os.environ
-            assert "GEMINI_API_KEY" not in os.environ
             mock_save.assert_called_once()
 
 
@@ -548,7 +500,7 @@ class TestGenerateAPI:
         reply = {"title": "Test World", "theme": "A test theme", "memory": "World lore here"}
         with patch("living_storyworld.generator.ask") as ask:
             ask.return_value.content = json.dumps(reply)
-            world = _generate_random_world("teen")
+            world = _generate_random_world("teen", UserSettings())
         assert "Maturity level: teen" in ask.call_args.args[0][0]["content"]
         assert {name: world[name] for name in reply} == reply
         assert "style_pack" in world and "preset" in world
@@ -561,7 +513,7 @@ class TestGenerateAPI:
             ask.return_value.content = "Sorry, I can't do that."
             offered = []
             with patch("random.choice", side_effect=lambda options: offered.append(options) or options[0]):
-                world = _generate_random_world(audience)
+                world = _generate_random_world(audience, UserSettings())
         assert len(offered[-1]) == titles
         assert ask.call_count == 2
         assert world["title"] and world["theme"]
@@ -581,8 +533,10 @@ class TestGenerateAPI:
         with patch(
             "living_storyworld.api.generate._generate_random_world",
             return_value=mock_world,
-        ):
-            response = await generate_world()
+        ) as generated:
+            with patch("living_storyworld.api.generate.load_user_settings", return_value="settings when it was asked for"):
+                response = await generate_world(WorldRequest())
+            generated.assert_called_once_with("general", "settings when it was asked for")
             assert response.title == "Test World"
             assert response.theme == "A theme"
 
@@ -592,7 +546,7 @@ class TestGenerateAPI:
 # ============================================================================
 
 
-def test_blank_titles_and_premises_are_refused(stored_world, monkeypatch):
+def test_blank_and_unknown_fields_of_a_world_are_refused(stored_world, monkeypatch):
     from fastapi.testclient import TestClient
 
     from living_storyworld.webapp import app
@@ -601,6 +555,9 @@ def test_blank_titles_and_premises_are_refused(stored_world, monkeypatch):
     client = TestClient(app)
     assert client.post("/api/worlds", json={"title": "    ", "theme": "Boats"}).status_code == 422
     assert client.put("/api/worlds/harbor", json={"theme": "  "}).status_code == 422
+    # A new world always starts with the models from Settings.
+    refused = client.post("/api/worlds", json={"title": "Pond", "theme": "Boats", "text_model": "special"})
+    assert (refused.status_code, refused.json()["detail"][0]["loc"]) == (422, ["body", "text_model"])
     assert client.post("/api/worlds", json={"title": " Lake ", "theme": " Boats "}).json()["title"] == "Lake"
 
 
@@ -625,10 +582,10 @@ class TestImagesAPI:
             patch("living_storyworld.api.images.load_world_async") as mock_load,
             patch("living_storyworld.api.images.load_user_settings", return_value=mock_settings),
             patch(
-                "living_storyworld.api.images.illustrate",
+                "living_storyworld.image.illustrate",
                 return_value=SimpleNamespace(image_path=mock_image_path, model="flux"),
             ) as mock_gen,
-            patch("living_storyworld.api.images.save_world"),
+            patch("living_storyworld.image.save_world"),
         ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -670,10 +627,10 @@ class TestImagesAPI:
             patch("living_storyworld.api.images.load_world_async") as mock_load,
             patch("living_storyworld.api.images.load_user_settings", return_value=mock_settings),
             patch(
-                "living_storyworld.api.images.illustrate",
+                "living_storyworld.image.illustrate",
                 return_value=SimpleNamespace(image_path=mock_image_path, model="flux"),
             ) as mock_gen,
-            patch("living_storyworld.api.images.save_world"),
+            patch("living_storyworld.image.save_world"),
         ):
             mock_load.return_value = (sample_world_config, sample_world_state, mock_dirs)
 
@@ -706,7 +663,7 @@ class TestImagesAPI:
             with pytest.raises(HTTPException) as exc:
                 await generate_image(request, world_info)
             assert exc.value.status_code == 400
-            assert "No prompt provided" in exc.value.detail
+            assert "There is no description" in exc.value.detail
 
 
 @pytest.mark.asyncio

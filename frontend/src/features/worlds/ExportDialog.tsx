@@ -18,6 +18,8 @@ export function ExportDialog({
   const [characters, setCharacters] = useState(true);
   const [cover, setCover] = useState(illustrated[illustrated.length - 1]);
   const [error, setError] = useState("");
+  // A title in letters no font has gets none, unless there is a picture.
+  const [hasCover, setHasCover] = useState(true);
   const address = `/api/worlds/${slug}/export`;
   const options = cover ? `cover_chapter=${cover.number}&` : "";
   // Browsers show an old picture again if its address is the same.
@@ -30,11 +32,14 @@ export function ExportDialog({
   return (
     <Dialog title="Export" className="export" onClose={onClose}>
       <div className="export__content">
-        <img
-          className="export__cover"
-          src={`${address}/cover?${options}version=${version}`}
-          alt={`Cover of ${title}`}
-        />
+        {hasCover && (
+          <img
+            className="export__cover"
+            src={`${address}/cover?${options}version=${version}`}
+            alt={`Cover of ${title}`}
+            onError={() => setHasCover(false)}
+          />
+        )}
         <div className="form">
           <h3>Format</h3>
           <Segments

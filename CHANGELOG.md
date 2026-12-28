@@ -7,6 +7,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-28
+
+### Added
+- Correct what the story remembers. In **People** you can change or delete a person or a place, join two entries for the same person, and rewrite the summary of a chapter. The next chapters are written with your corrections, and they stay when you rewrite a chapter or go back to a version
+- The command line can choose the service that writes and the one that draws, pick what happens next, and set the story type of a new world
+- Settings shows which API keys come from the environment, and where your worlds are saved
+- The licenses of the packages and fonts in the app, with a link at the bottom of Settings
+- On a phone, the player has a menu to change the voice and speed and to skip paragraphs
+
+### Changed
+- Worlds made on the command line end their chapters with a choice, as in the app, and take their art style from Settings. The next chapter waits until you choose, where it used to pick one at random. Add `--choice random` to keep that, or `--no-choices` when you make the world
+- `setup` on the command line only asks for an API key when the service you choose needs one
+- A chapter is recorded a little ahead of where you listen, and not while it's paused. Before, starting it recorded all of it
+
+### Fixed
+- On Windows, the app no longer stops answering until you restart it when a page gives up on a connection too early
+- The downloaded app keeps its worlds next to itself, wherever it's started from. A library it already has in the folder it's started from is still found
+- An API key that is set in the environment is no longer copied into the settings file or removed from use by **Delete all keys**. A new key that couldn't be saved is no longer used
+- Mistakes on the command line are explained in a sentence instead of a Python traceback, and `use` no longer accepts a world with the wrong capitals
+- A picture that is drawn again on the command line can be undone in the app. Asking for one for a chapter that doesn't exist no longer draws anything
+- A page that was left open can no longer change or delete a newer chapter, or a new world with the name of a deleted one. After an update, it asks you to reload it
+- When a chapter can't be saved, its text really can be copied now, and it stays there when you try again. The command line shows it
+- A chapter is written and illustrated by the services you had when you asked for it. If Settings changed meanwhile, also in another window, the app asks before it sends the chapter to another service outside your network. It also asks when you try a chapter again
+- Chapters that were still waiting when you update from an older version aren't written by themselves, because they don't say which service they were for
+- A chapter can no longer be saved after you chose to discard it. Once it's being saved, there's no **Stop** button
+- Two copies of the app that make a world with the same name at the same moment no longer damage each other's
+- Folders you made yourself in `worlds`, such as `.deleted-backup`, are no longer cleaned up with the app's own leftovers
+- Pictures that were replaced twice are deleted, where they used to stay on disk for good
+- If the file of a chapter is missing, the reader says where it should be
+- Deleting a chapter no longer fails when Windows or macOS has put a file of its own next to one of its pictures
+- People are found in the description of a picture when their name is in capitals or in a language without spaces, so they are drawn with their own looks
+- One very long description no longer keeps everyone else out of what the model is told
+- When you rewrite a chapter or go back to a version, nobody gets the looks and portrait of someone with a similar name anymore
+
+Local models:
+- Nothing is sent to an Ollama model when the app can't tell whether it runs on your computer or on Ollama's servers, and such models are no longer listed when Ollama is added as another local server
+- Everything the app sends now fits in the context size of the model, with long notes, many people or a long chapter. When your own notes and instructions take up too much of it, the app says so
+- When a server says that it stopped because of an error, the chapter counts as cut off instead of finished. A model that only reasons and never writes is stopped
+- When you switch to a server that isn't running yet, the app no longer asks it for the model of the server before
+- On the first start, the app no longer replaces an Ollama address you chose, and a server without models has no **Use** button
+- A random idea comes from the service you had when you asked for it
+
+Listening and exported books:
+- An error from the speech server is no longer saved as if it was a recording
+- A chapter is read in one voice when you didn't choose one, and long sentences in every language are split before they are too long for the server
+- An exported book says which language it's in, and Arabic and Hebrew are written from right to left
+- Covers show titles in more alphabets, and long words no longer run off them
+- A book has the same identity after you rewrite its first chapter, so a bookshelf replaces it instead of adding another
+
+Pictures:
+- The FLUX.2 klein files are found in every folder of ComfyUI
+- Small pictures are no longer enlarged and blurred in the library
+
+The interface:
+- Fields have an edge you can see, and small text is readable in the colors of every picture
+- **Join**, **Delete** and **Discard** are readable in the light colors
+- Very long titles no longer go behind the buttons at the top of the library
+- A message no longer covers the menu for text and colors
+- On a small screen, the number and arrow keys no longer choose or turn anything on the page behind **People**
+- Search marks words such as "Straße" when you look for "strasse"
+- Screen readers read the fields in Settings without the text of the button beside them
+
+The desktop app and the command line:
+- The desktop app finishes what it's doing before it closes, and says at once when it can't start instead of after 30 seconds
+- A setting in the settings file that isn't one of the choices goes back to its default
+- The command line explains how to rename a world folder it can't open, and which ports exist
+
+### Removed
+- The `tick` command, which only added to a number that nothing used
+
 ## [3.1.0] - 2026-12-27
 
 ### Added
@@ -146,7 +216,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/jonmartin721/living-story-world/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jonmartin721/living-story-world/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jonmartin721/living-story-world/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jonmartin721/living-story-world/compare/v2.2.0...v3.0.0

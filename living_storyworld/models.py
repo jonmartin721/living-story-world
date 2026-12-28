@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Dict, List, Optional
 
 
@@ -13,13 +13,18 @@ class Character:
     description: Optional[str] = None
     looks: Optional[str] = None  # For illustrations: age, build, hair, face and clothes
     portrait: Optional[str] = None  # File in media/portraits
+    drawn_from: Optional[str] = None  # The looks at that time
     previous_portrait: Optional[str] = None
-    previous_looks: Optional[str] = None  # What the previous portrait was drawn from
+    previous_looks: Optional[str] = None  # What they looked like with it
     visual_profile: Dict[str, str] = field(
         default_factory=dict
     )  # style tokens, palette hints
     status: Optional[str] = None  # Where they are and what is true for them now
     last_seen: Optional[int] = None  # Chapter number
+    other_names: List[str] = field(default_factory=list)  # In what was written before a correction
+    noted_as: List[str] = field(default_factory=list)  # Their names in the notes, once the reader has changed or joined them
+    corrected: List[str] = field(default_factory=list)  # The fields the reader has changed
+    joined: bool = False  # Whether the reader made two entries one
 
     @classmethod
     def from_dict(cls, data: "Character | dict") -> "Character":
@@ -37,6 +42,10 @@ class Location:
     name: str
     description: Optional[str] = None
     tags: List[str] = field(default_factory=list)
+    other_names: List[str] = field(default_factory=list)
+    noted_as: List[str] = field(default_factory=list)
+    corrected: List[str] = field(default_factory=list)
+    joined: bool = False
 
     @classmethod
     def from_dict(cls, data: "Location | dict") -> "Location":
@@ -87,7 +96,6 @@ class Chapter:
     title: str
     filename: str
     summary: Optional[str] = None
-    ai_summary: Optional[str] = None  # Only in chapters from before summary held it
     scene_prompt: Optional[str] = None
     image_prompt: Optional[str] = None  # Concise prompt optimized for image generation
     characters_in_scene: List[str] = field(default_factory=list)
@@ -113,7 +121,9 @@ class Chapter:
         if isinstance(data, Chapter):
             return data
         payload = dict(data)
-        payload.pop("choice_reasoning", None)  # In worlds from before 2.0
+        # In worlds from before 2.0
+        payload.pop("choice_reasoning", None)
+        payload["summary"] = payload.pop("ai_summary", None) or payload.get("summary")
         return cls(**payload)
 
     @property
@@ -138,7 +148,7 @@ class ChapterVersion:
     def from_dict(cls, data: "ChapterVersion | dict") -> "ChapterVersion":
         if isinstance(data, ChapterVersion):
             return data
-        return cls(chapter=Chapter.from_dict(data["chapter"]), after=data["after"])
+        return cls(chapter=Chapter.from_dict(data["chapter"]), after={**WorldState().entities(), **data["after"]})
 
 
 @dataclass
@@ -179,54 +189,36 @@ class WorldConfig:
 
 @dataclass
 class WorldState:
-    tick: int = 0
     next_chapter: int = 1
     characters: Dict[str, Character] = field(default_factory=dict)
     locations: Dict[str, Location] = field(default_factory=dict)
     items: Dict[str, Item] = field(default_factory=dict)
     chapters: List[Chapter] = field(default_factory=list)
+    # Corrected by the reader, but not in the version of the latest chapter that is in use
+    absent_characters: Dict[str, Character] = field(default_factory=dict)
+    absent_locations: Dict[str, Location] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        self.characters = {
-            key: Character.from_dict(value) for key, value in self.characters.items()
-        }
-        self.locations = {
-            key: Location.from_dict(value) for key, value in self.locations.items()
-        }
+        self.characters = {key: Character.from_dict(value) for key, value in self.characters.items()}
+        self.locations = {key: Location.from_dict(value) for key, value in self.locations.items()}
         self.items = {key: Item.from_dict(value) for key, value in self.items.items()}
         self.chapters = [Chapter.from_dict(chapter) for chapter in self.chapters]
+        self.absent_characters = {key: Character.from_dict(value) for key, value in self.absent_characters.items()}
+        self.absent_locations = {key: Location.from_dict(value) for key, value in self.absent_locations.items()}
+        # A counter that is behind would write over a chapter that is already there.
+        self.next_chapter = max([self.next_chapter, *(chapter.number + 1 for chapter in self.chapters)])
 
     @classmethod
     def from_dict(cls, data: "WorldState | dict") -> "WorldState":
         if isinstance(data, WorldState):
             return data
-        payload = dict(data)
-        numbers = [Chapter.from_dict(chapter).number for chapter in payload.get("chapters", [])]
-        return cls(
-            tick=payload.get("tick", 0),
-            # A counter that is behind would write over a chapter that is already there.
-            next_chapter=max([payload.get("next_chapter", 1), *(number + 1 for number in numbers)]),
-            characters={
-                key: Character.from_dict(value)
-                for key, value in payload.get("characters", {}).items()
-            },
-            locations={
-                key: Location.from_dict(value)
-                for key, value in payload.get("locations", {}).items()
-            },
-            items={
-                key: Item.from_dict(value)
-                for key, value in payload.get("items", {}).items()
-            },
-            chapters=[
-                Chapter.from_dict(chapter) for chapter in payload.get("chapters", [])
-            ],
-        )
+        if not isinstance(data, dict):
+            raise TypeError("A world is an object")
+        return cls(**{field.name: data[field.name] for field in fields(cls) if field.name in data})
 
     def entities(self) -> dict:
         """Everything but the chapters."""
         return {
-            "tick": self.tick,
             "characters": {
                 key: character.to_dict() for key, character in self.characters.items()
             },
@@ -241,6 +233,8 @@ class WorldState:
             **self.entities(),
             "next_chapter": self.next_chapter,
             "chapters": [chapter.to_dict() for chapter in self.chapters],
+            "absent_characters": {key: character.to_dict() for key, character in self.absent_characters.items()},
+            "absent_locations": {key: location.to_dict() for key, location in self.absent_locations.items()},
         }
 
 

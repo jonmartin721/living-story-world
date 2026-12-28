@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +11,6 @@ from living_storyworld.world import (
     init_world,
     load_world,
     save_world,
-    tick_world,
 )
 
 
@@ -20,7 +20,6 @@ class TestDeserializeWorldState:
     def test_deserialize_empty_state(self):
         """Test deserializing empty state."""
         data = {
-            "tick": 0,
             "next_chapter": 1,
             "characters": {},
             "locations": {},
@@ -28,7 +27,6 @@ class TestDeserializeWorldState:
             "chapters": [],
         }
         state = WorldState.from_dict(data)
-        assert state.tick == 0
         assert state.next_chapter == 1
         assert len(state.characters) == 0
         assert len(state.chapters) == 0
@@ -36,7 +34,6 @@ class TestDeserializeWorldState:
     def test_deserialize_with_chapters_and_choices(self):
         """Test deserializing state with chapters containing choices."""
         data = {
-            "tick": 2,
             "next_chapter": 3,
             "characters": {},
             "locations": {},
@@ -71,7 +68,6 @@ class TestDeserializeWorldState:
     def test_deserialize_with_entities(self):
         """Test deserializing state with characters, locations, and items."""
         data = {
-            "tick": 1,
             "next_chapter": 2,
             "characters": {
                 "hero": {
@@ -108,7 +104,6 @@ class TestDeserializeWorldState:
         """Test deserialization with missing fields uses defaults."""
         data = {}
         state = WorldState.from_dict(data)
-        assert state.tick == 0
         assert state.next_chapter == 1
         assert len(state.characters) == 0
         assert len(state.locations) == 0
@@ -147,7 +142,6 @@ class TestInitAndLoadWorld:
             assert cfg.theme == "Fantasy adventure"
             assert cfg.memory == "Test memory"
             assert cfg.enable_choices is True
-            assert state.tick == 0
             assert state.next_chapter == 1
 
     def test_init_without_contacting_provider(self, tmp_path):
@@ -200,7 +194,6 @@ class TestInitAndLoadWorld:
             (world_dir / "config.json").write_text(json.dumps(config))
 
             state = {
-                "tick": 0,
                 "next_chapter": 1,
                 "characters": {},
                 "locations": {},
@@ -214,8 +207,8 @@ class TestInitAndLoadWorld:
             assert cfg.title == "Old"
 
 
-class TestSaveAndTickWorld:
-    """Test world saving and tick operations."""
+class TestSaveWorld:
+    """Test world saving."""
 
     def test_save_world(self, tmp_path):
         """Test saving world modifications."""
@@ -233,12 +226,12 @@ class TestSaveAndTickWorld:
 
             # Modify and save
             cfg, state, dirs = load_world(slug)
-            state.tick = 42
+            state.next_chapter = 42
             save_world(slug, cfg, state, dirs)
 
             # Reload and verify
             _, state2, _ = load_world(slug)
-            assert state2.tick == 42
+            assert state2.next_chapter == 42
 
     def test_save_world_without_dirs(self, tmp_path):
         """Test saving without providing dirs."""
@@ -255,36 +248,11 @@ class TestSaveAndTickWorld:
             slug = init_world(title="Save Test 2", theme="Theme")
 
             cfg, state, _ = load_world(slug)
-            state.tick = 99
+            state.next_chapter = 99
             save_world(slug, cfg, state)  # No dirs
 
             _, state2, _ = load_world(slug)
-            assert state2.tick == 99
-
-    def test_tick_world(self, tmp_path):
-        """Test incrementing world tick."""
-        with patch("living_storyworld.storage.WORLDS_DIR", tmp_path / "worlds"), \
-             patch("living_storyworld.world.load_user_settings") as mock_settings:
-
-            mock_settings.return_value = UserSettings(
-                text_provider="openai",
-                default_text_model="gpt-4",
-            )
-            mock_prov = MagicMock()
-            mock_prov.get_default_model.return_value = "gpt-4"
-
-            slug = init_world(title="Tick Test", theme="Theme")
-
-            # Tick multiple times
-            tick1 = tick_world(slug)
-            assert tick1 == 1
-
-            tick2 = tick_world(slug)
-            assert tick2 == 2
-
-            # Verify persistence
-            _, state, _ = load_world(slug)
-            assert state.tick == 2
+            assert state2.next_chapter == 99
 
 
 def test_existing_world_cannot_be_overwritten(stored_world):
@@ -296,10 +264,20 @@ def test_existing_world_cannot_be_overwritten(stored_world):
 
 
 def test_a_world_that_could_not_be_saved_leaves_its_name_free(stored_world):
-    with patch("living_storyworld.world.write_json", side_effect=[None, OSError("disk full")]):
-        with pytest.raises(OSError):
-            init_world("Lake", "Boats")
-    assert init_world("Lake", "Boats") == "lake"
+    mkdir = Path.mkdir
+
+    def full(folder, *args, **options):
+        if folder.name == "scenes":
+            raise OSError("disk full")
+        mkdir(folder, *args, **options)
+
+    for failure in (
+        patch("living_storyworld.world.write_json", side_effect=[None, OSError("disk full")]),
+        patch.object(Path, "mkdir", full),
+    ):
+        with failure, pytest.raises(OSError, match="disk full"):
+            init_world("Lake", "Boats", slug="lake")
+    assert init_world("Lake", "Boats", slug="lake") == "lake"
 
 
 def test_a_counter_that_is_behind_does_not_reuse_a_chapters_number(stored_world):

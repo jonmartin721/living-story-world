@@ -10,21 +10,33 @@ from typing import Sequence
 
 from .chapter_text import without_comments
 from .models import Chapter, ChapterNotes, Character, Location, WorldState
-from .prompts import section
+from .prompts import section, with_other_names
 from .storage import slugify
 
 FULL_CHAPTERS = 3
 RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
+# In characters, for the previous chapter
+SHORTEST_RECAP = 400
+# In characters. With less of a chapter to read, a model would make up its notes.
+SHORTEST_PART = 200
+# In characters. More without a space is a text in a language that has none.
+LONGEST_WORD = 40
 TITLES = set(
     "the a an mr mrs ms miss dr sir lady lord dame old young little big king queen prince princess captain "
     "professor father mother brother sister uncle aunt master madam saint".split()
 )
+ARTICLES = {"a", "an", "the"}
 
 
 def _words(text: str) -> list[str]:
-    text = unicodedata.normalize("NFC", text).casefold()
-    return [word for word in re.findall(r"\w+", text) if word not in {"a", "an", "the"}]
+    words = _all_words(text)
+    # An is a name too.
+    return [word for word in words if word not in ARTICLES] or words
+
+
+def _all_words(text: str) -> list[str]:
+    return re.findall(r"\w+", unicodedata.normalize("NFC", text).casefold())
 
 
 def _is_part_of(short: str, full: str) -> bool:
@@ -34,20 +46,53 @@ def _is_part_of(short: str, full: str) -> bool:
     of Bryn" are somebody else.
     """
     own = re.split(r"\sof\s", re.sub(r".*(?:['\u2019]s|s['\u2019])\s", "", full))[0]
-    return set(_words(short)) < set(_words(full)) and set(_words(short)) <= set(_words(own))
+    first, _, rest = own.partition(" ")
+    # An Nguyen can be An, but an old woman can't.
+    if first.casefold() in ARTICLES and (rest[:1].islower() or _is_title(rest.split(" ")[0])):
+        own = rest
+    words = set(_words(short))
+    return bool(words) and words != set(_words(full)) and words <= set(_all_words(own))
 
 
-def _known(entries: dict, name: str, *, partial: bool):
-    """The entry already kept under a name. partial also accepts a missing surname or title."""
-    words = set(_words(name))
-    exact = [entry for entry in entries.values() if set(_words(entry.name)) == words]
+def _is_similar(entry: Character | Location, name: str) -> bool:
+    """Whether a name only leaves out or adds a surname or title.
+
+    Nothing can be added to an earlier name: Ada Stone, who was Stone before a correction, is not Ben Stone.
+    If there is a surname among the earlier ones, no other can be added to the name they have now: Anna, who
+    was Anne Stone, is not Anna Reed.
+    """
+    if not _is_part_of(entry.name, name):
+        return any(_is_part_of(name, known) for known in (entry.name, *entry.other_names))
+    earlier = [set(_words(known)) - TITLES for known in (*entry.other_names, *entry.noted_as)]
+    return all(len(words) < 2 for words in earlier) or set(_words(name)) - TITLES <= set(_words(entry.name)).union(*earlier)
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether two names are the same apart from capitals, articles and the order of the words."""
+    words = set(_words(one)), set(_words(other))
+    if any(words):
+        return words[0] == words[1]
+    return one.strip().casefold() == other.strip().casefold() != ""
+
+
+def find_entry(entries: dict, name: str, *, partial: bool = False):
+    """The entry already kept under a name, or else under an earlier one.
+
+    partial also accepts a missing surname or title.
+    """
+    exact = (
+        [entry for entry in entries.values() if same_name(entry.name, name)]
+        or [entry for entry in entries.values() if any(same_name(other, name) for other in entry.other_names)]
+        # A name from the notes isn't among the others while somebody else has it.
+        or [entry for entry in entries.values() if any(same_name(noted, name) for noted in entry.noted_as)]
+    )
     if exact or not partial:
         return exact[0] if exact else None
-    similar = [entry for entry in entries.values() if _is_part_of(name, entry.name) or _is_part_of(entry.name, name)]
+    similar = [entry for entry in entries.values() if _is_similar(entry, name)]
     return similar[0] if len(similar) == 1 else None
 
 
-def _new_id(entries: dict, name: str) -> str:
+def new_id(entries: dict, name: str) -> str:
     base = slugify(name[:80])
     number, entry_id = 2, base
     while entry_id in entries:
@@ -56,28 +101,38 @@ def _new_id(entries: dict, name: str) -> str:
 
 
 def people_of(chapter: Chapter, state: WorldState) -> list[Character]:
-    """Who is in a chapter. Its notes may leave out a title or a surname."""
-    people = (_known(state.characters, name, partial=True) for name in chapter.characters_in_scene)
-    return [person for person in people if person]
+    """Who is in a chapter. Its notes may leave out a title or a surname, or have two names for one person."""
+    people = (find_entry(state.characters, name, partial=True) for name in chapter.characters_in_scene)
+    return list({person.id: person for person in people if person}.values())
 
 
 def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> None:
-    """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on."""
+    """Add a chapter's people and places. Descriptions stay fixed and a person's status moves on.
+
+    What the reader has corrected stays, even if it is empty now.
+    """
     for entry in notes.characters:
-        person = _known(state.characters, entry["name"], partial=True)
+        person = find_entry(state.characters, entry["name"], partial=True)
         if person is None:
-            person = Character(id=_new_id(state.characters, entry["name"]), name=entry["name"])
+            person = Character(id=new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person
-        person.description = person.description or entry.get("description") or None
-        person.looks = person.looks or entry.get("looks") or None
-        person.status = entry.get("status") or person.status
+        _fill(person, entry, "description", "looks")
+        if entry.get("status"):
+            person.status = entry["status"]
+            person.corrected = [field for field in person.corrected if field != "status"]
         person.last_seen = chapter_number
     for entry in notes.locations:
-        place = _known(state.locations, entry["name"], partial=False)
+        place = find_entry(state.locations, entry["name"])
         if place is None:
-            place = Location(id=_new_id(state.locations, entry["name"]), name=entry["name"])
+            place = Location(id=new_id(state.locations, entry["name"]), name=entry["name"])
             state.locations[place.id] = place
-        place.description = place.description or entry.get("description") or None
+        _fill(place, entry, "description")
+
+
+def _fill(known: Character | Location, noted: dict[str, str], *fields: str) -> None:
+    for field in fields:
+        if field not in known.corrected:
+            setattr(known, field, getattr(known, field) or noted.get(field) or None)
 
 
 def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int) -> str:
@@ -91,10 +146,17 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
         return ""
     wanted = f"{wanted}\n{_recap(state.chapters[-1])}"
 
-    people = _within(_people(state), budget // 5)
-    places = _within(_places(state), budget // 10)
+    people = _people(state, budget // 5)
+    places = _places(state, budget // 10)
     latest = _latest_in_full(state.chapters, chapters_dir, budget // 2)
     earlier = state.chapters[: -len(latest)]
+    text = prose(chapters_dir, state.chapters[-1])
+    if len(latest) > 1:
+        heading = "Latest chapters in full"
+    elif text and text in latest[0]:
+        heading = "Previous chapter in full"
+    else:
+        heading = "How the previous chapter ended" if "[...]" in latest[0] else "Summary of the previous chapter"
     budget -= sum(len(part) for part in (*people, *places, *latest))
 
     recaps = _choose_recaps(earlier, wanted, budget)
@@ -106,35 +168,63 @@ def story_so_far(state: WorldState, chapters_dir: Path, wanted: str, budget: int
             section("Places", "\n".join(places)),
             section("Earlier chapters", "\n\n".join(recaps)),
             section("Passages from earlier chapters", "\n\n".join(passages)),
-            section("Latest chapters in full" if len(latest) > 1 else "Previous chapter in full", "\n\n".join(latest)),
+            section(heading, "\n\n".join(latest)),
         ]
     )
 
 
-def _short_names(person: Character, everyone: list[Character]) -> list[str]:
-    """The first and last word of a name, unless someone else shares it or it is only a title."""
-    words = person.name.split()
-    taken = {word.lower() for other in everyone if other is not person for word in other.name.split()}
-    return [word for word in {words[0], words[-1]} if word.lower().rstrip(".") not in TITLES and word.lower() not in taken]
+# Scripts that are written without spaces between the words
+UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 
 
-def _mentions(scene: str, state: WorldState) -> list[tuple[int, Character]]:
-    """Everyone with known looks who is in the scene, with the position after their name.
+def _pattern(name: str) -> str:
+    """Matches a name as a word of its own, but not in "Thorne's letter"."""
+    exact = re.escape(name)
+    # A single word in small letters is something else, such as "will" or "rose".
+    written = f"(?i:{exact})" if len(name.split()) > 1 else f"(?:{exact}|{re.escape(name.upper())})"
+    before = "" if re.match(f"[{UNSPACED}]", name) else r"(?<!\w)"
+    after = "" if re.search(f"[{UNSPACED}]$", name) else r"(?!\w)"
+    return f"{before}{written}{after}(?!['\u2019]s\\b)"
 
-    Someone's belongings do not count, since "Thorne's letter" does not put Thorne in the picture.
+
+def _names_in_text(person: Character, everyone: list[Character]) -> set[str]:
+    """What a text can call someone: their name, an earlier one, or the first or last word of those.
+
+    A single word does not count if someone else shares it, or if it is only a title or whose
+    relative they are, as in "Bryn's sister".
     """
+    names = [name for name in (person.name, *person.other_names) if name.strip()]
+    taken = {
+        word.lower()
+        for other in everyone
+        if other is not person
+        for name in (other.name, *other.other_names)
+        for word in name.split()
+    }
+    ends = {word for name in names for word in (name.split()[0], name.split()[-1])}
+    ends = {word for word in ends if not re.search(r"['\u2019]s?$", word)}
+    return {*names, *(word for word in ends if not _is_title(word) and word.lower() not in taken)}
+
+
+def _is_title(word: str) -> bool:
+    return word.lower().rstrip(".") in TITLES
+
+
+def _mentions(text: str, state: WorldState) -> list[tuple[int, Character]]:
+    """Everyone who is in a text, with the position after their name."""
     everyone = [person for person in state.characters.values() if person.name.strip()]
     found = []
     for person in everyone:
-        names = "|".join(re.escape(name) for name in [person.name, *_short_names(person, everyone)])
-        mention = re.search(rf"(?<!\w)(?:{names})(?!\w|['\u2019]s\b)", scene)
-        if person.looks and mention:
+        longest_first = sorted(_names_in_text(person, everyone), key=len, reverse=True)
+        mention = re.search("|".join(map(_pattern, longest_first)), text)
+        if mention:
             found.append((mention.end(), person))
     return sorted(found, key=lambda entry: entry[0])
 
 
 def people_in(scene: str, state: WorldState) -> list[Character]:
-    return [person for _, person in _mentions(scene, state)]
+    """Everyone in a scene whose looks are known."""
+    return [person for _, person in _mentions(scene, state) if person.looks]
 
 
 def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()) -> str:
@@ -146,65 +236,96 @@ def with_looks(scene: str, state: WorldState, pictured: Sequence[Character] = ()
     numbers = {person.id: number for number, person in enumerate(pictured, 1)}
     for end, person in reversed(_mentions(scene, state)):
         looks = (person.looks or "").strip().rstrip(".")
+        if not looks:
+            continue
         if person.id in numbers:
             looks = f"the person in image {numbers[person.id]}, {looks}"
         scene = f"{scene[:end]} ({looks}){scene[end:]}"
     return scene
 
 
-def keep_appearances(earlier: WorldState, now: WorldState) -> None:
-    """Give the people of an earlier or rewritten state the looks and portraits they have now.
-
-    In another version of a chapter their id can be someone else's, so the name has to match.
-    """
-    for person_id, person in earlier.characters.items():
-        same = {person_id: now.characters[person_id]} if person_id in now.characters else {}
-        latest = _known(same, person.name, partial=True) or _known(now.characters, person.name, partial=True)
-        if latest:
-            person.looks = latest.looks or person.looks
-            if latest.portrait:
-                person.portrait, person.previous_portrait = latest.portrait, latest.previous_portrait
-                person.previous_looks = latest.previous_looks
-
-
 def cuts_previous_chapter(state: WorldState, chapters_dir: Path, story: str) -> bool:
     """Whether story, made by story_so_far, leaves out some or all of the previous chapter."""
-    return bool(state.chapters) and _prose(chapters_dir, state.chapters[-1]) not in story
+    return bool(state.chapters) and prose(chapters_dir, state.chapters[-1]) not in story
 
 
 def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) -> list[str]:
     """The previous chapter, cut to its ending if it is long, and those before it that fit whole."""
     *before, previous = chapters[-FULL_CHAPTERS:]
-    text = _ending(_prose(chapters_dir, previous), budget)
-    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else _recap(previous)]
-    for chapter in reversed(before):
+    whole = prose(chapters_dir, previous)
+    text = _ending(whole, budget)
+    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else shortened(_recap(previous), max(budget, SHORTEST_RECAP))]
+    for chapter in reversed(before if text == whole else []):
         budget -= len(latest[0])
-        text = _prose(chapters_dir, chapter)
+        text = prose(chapters_dir, chapter)
         if not text or len(text) > budget:
             break
         latest.insert(0, f"Chapter {chapter.number}: {chapter.title}\n\n{text}")
     return latest
 
 
-def _people(state: WorldState) -> list[str]:
+def _people(state: WorldState, limit: int) -> list[str]:
     """One line per person, the most recently seen first."""
     lines = []
     for person in sorted(state.characters.values(), key=lambda person: person.last_seen or 0, reverse=True):
-        line = f"- {person.name}: {person.description or 'no description'}"
+        line = _described(person, limit)
         if person.looks:
-            line += f" Looks: {person.looks}"
+            line += f" Looks: {shortened(person.looks, limit // 6)}"
         if person.status:
-            line += f" After chapter {person.last_seen}: {person.status}"
+            # People from older worlds don't say when they were seen.
+            when = f"After chapter {person.last_seen}" if person.last_seen else "Now"
+            line += f" {when}: {shortened(person.status, limit // 6)}"
         lines.append(line)
-    return lines
+    return _that_fit(lines, limit)
 
 
-def _places(state: WorldState) -> list[str]:
-    return [f"- {place.name}: {place.description or 'no description'}" for place in reversed(state.locations.values())]
+def _places(state: WorldState, limit: int) -> list[str]:
+    return _that_fit([_described(place, limit) for place in reversed(state.locations.values())], limit)
+
+
+def known_people(state: WorldState, chapter: str, limit: int) -> str:
+    """The names and looks of everyone in a chapter, and of the others if they fit, the most recently seen first."""
+    here = {person.id for _, person in _mentions(chapter, state)}
+    everyone = sorted(
+        state.characters.values(), key=lambda person: (person.id in here, person.last_seen or 0), reverse=True
+    )
+    lines = [
+        f"- {with_other_names(person)}" + (f". Looks: {shortened(person.looks, limit // 6)}" if person.looks else "")
+        for person in everyone
+    ]
+    return "\n".join(_that_fit(lines, limit))
+
+
+def known_places(state: WorldState, chapter: str, limit: int) -> str:
+    text = chapter.casefold()
+    everywhere = sorted(reversed(state.locations.values()), key=lambda place: place.name.casefold() not in text)
+    return ", ".join(_that_fit([with_other_names(place) for place in everywhere], limit))
+
+
+def _described(entry: Character | Location, limit: int) -> str:
+    return f"- {with_other_names(entry)}: {shortened(entry.description or 'no description', limit // 6)}"
+
+
+def shortened(text: str, limit: int) -> str:
+    """The text, or as much of its start as fits."""
+    if len(text) <= limit:
+        return text
+    part = text[:limit]
+    start, _, word = part.rpartition(" ")
+    return f"{start if start and len(word) < LONGEST_WORD else part}..."
+
+
+def _that_fit(lines: list[str], limit: int) -> list[str]:
+    chosen = []
+    for line in lines:
+        if len(line) < limit:
+            chosen.append(line)
+            limit -= len(line) + 1
+    return chosen
 
 
 def _recap(chapter: Chapter) -> str:
-    lines = [f"Chapter {chapter.number}: {chapter.title}", chapter.ai_summary or chapter.summary or ""]
+    lines = [f"Chapter {chapter.number}: {chapter.title}", chapter.summary or ""]
     if chapter.chosen:
         lines.append(f"The reader then chose: {chapter.chosen.text}")
     return "\n".join(line for line in lines if line)
@@ -234,7 +355,7 @@ def _choose_passages(chapters: list[Chapter], chapters_dir: Path, wanted: str, b
     paragraphs = [
         f"Chapter {chapter.number}: {paragraph}"
         for chapter in chapters
-        for paragraph in _prose(chapters_dir, chapter).split("\n\n")
+        for paragraph in prose(chapters_dir, chapter).split("\n\n")
         if len(paragraph) > 80
     ]
     chosen = []
@@ -256,11 +377,11 @@ def _rank(texts: list[str], wanted: str) -> list[int]:
     return sorted((index for index, score in enumerate(scores) if score), key=lambda index: -scores[index])
 
 
-def _prose(chapters_dir: Path, chapter: Chapter) -> str:
+def prose(chapters_dir: Path, chapter: Chapter) -> str:
     """A saved chapter without its heading."""
     try:
         return without_title((chapters_dir / chapter.filename).read_text(encoding="utf-8"), chapter.title)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ""
 
 
@@ -279,19 +400,32 @@ def without_number(heading: str) -> str:
 
 
 def _ending(text: str, limit: int) -> str:
-    """The text, or as many of its last paragraphs as fit."""
+    """The text, or as much of its end as fits. Nothing if that would say less than a summary."""
     if len(text) <= limit:
         return text
-    kept = _within(reversed(re.split(r"\n+", text)), limit)
-    return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
+    return f"[...]\n\n{_last_part(text, limit)}" if limit >= SHORTEST_RECAP else ""
 
 
-def _within(texts, limit: int) -> list[str]:
-    """The first texts that fit in limit characters together."""
-    kept = []
-    for text in texts:
-        limit -= len(text)
-        if limit < 0:
+def without_middle(text: str, limit: int) -> str:
+    """The text, or its first paragraphs and as much of its end as fits."""
+    if len(text) <= limit:
+        return text
+    left_out = "[...]"
+    start, used = [], len(left_out) + 2
+    for paragraph in re.split(r"\n+", text):
+        if used + len(paragraph) + 2 > limit // 3:
             break
-        kept.append(text)
-    return kept
+        start.append(paragraph)
+        used += len(paragraph) + 2
+    return "\n\n".join([*start, left_out, _last_part(text, max(0, limit - used))])
+
+
+def _last_part(text: str, limit: int) -> str:
+    """The end of a text, from the start of a paragraph or at least of a word."""
+    part = text[len(text) - limit :]
+    # The last paragraphs can be a single line, or no more than the sign for another scene.
+    for gap, most in (("\n", min(limit // 2, limit - SHORTEST_PART)), (" ", LONGEST_WORD)):
+        cut_off, _, rest = part.partition(gap)
+        if rest and len(cut_off) < most:
+            return rest.strip()
+    return part

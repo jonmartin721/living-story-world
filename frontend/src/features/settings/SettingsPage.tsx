@@ -206,6 +206,9 @@ export function SettingsPage({
               ))}
             </select>
           </label>
+          <p className="note note--path">
+            Worlds are saved in {settings.worlds_folder}
+          </p>
         </>
       );
     if (section === "keys")
@@ -218,7 +221,7 @@ export function SettingsPage({
             <KeyField
               key={connection.id}
               connection={connection}
-              saved={!!settings[connection.status]}
+              settings={settings}
               onSave={save}
             />
           ))}
@@ -375,10 +378,9 @@ export function SettingsPage({
                 ...followServer,
                 [addressKey(provider)]: value,
                 // It may not have the model of the server before it.
-                ...(found &&
-                  !found.models.some(
-                    ({ id }) => id === settings.default_text_model,
-                  ) && { default_text_model: "" }),
+                ...(!found?.models.some(
+                  ({ id }) => id === settings.default_text_model,
+                ) && { default_text_model: "" }),
               })
             }
             onSave={change}
@@ -428,6 +430,14 @@ export function SettingsPage({
             </p>
           )}
           {content()}
+          <a
+            className="note link"
+            href="/licenses.txt"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Licenses
+          </a>
         </main>
       </div>
       {clearing && (
@@ -441,7 +451,8 @@ export function SettingsPage({
             )
           }
         >
-          Keys from an environment file come back after a restart.
+          {!!Object.keys(settings.key_variables).length &&
+            "Keys set in the environment stay."}
         </Confirmation>
       )}
     </Page>

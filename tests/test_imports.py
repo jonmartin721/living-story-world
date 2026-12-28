@@ -186,11 +186,6 @@ class TestRequiredPackages:
         import openai
         assert openai is not None
 
-    def test_rich_available(self):
-        """Test Rich is available."""
-        import rich
-        assert rich is not None
-
     def test_webview_available(self):
         """Test PyWebView is available."""
         import webview

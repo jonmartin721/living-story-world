@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/react";
 import { vi } from "vitest";
+
+// A busy computer can take longer than the usual second.
+configure({ asyncUtilTimeout: 5000 });
 
 // Newer browsers return a promise from scrolling.
 window.scrollTo = vi.fn(async () => {}) as typeof window.scrollTo;

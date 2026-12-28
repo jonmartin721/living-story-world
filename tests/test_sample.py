@@ -11,14 +11,14 @@ from PIL import Image
 
 from living_storyworld import sample
 from living_storyworld.sample import SAMPLE, add_sample
-from living_storyworld.storage import COPYING, WorldLock, delete_leftovers, get_current_world
+from living_storyworld.storage import WorldLock, copying_name, delete_leftovers, get_current_world
 from living_storyworld.webapp import app
 from living_storyworld.world import load_world
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    for module in ("sample", "storage", "api.worlds", "api.dependencies"):
+    for module in ("storage", "api.worlds", "api.dependencies"):
         monkeypatch.setattr(f"living_storyworld.{module}.WORLDS_DIR", tmp_path)
     monkeypatch.setattr("living_storyworld.storage.CURRENT_FILE", tmp_path / "current")
     return TestClient(app)
@@ -51,7 +51,7 @@ def test_the_page_shows_the_picture_and_its_colors(client):
     shown = client.get("/api/sample").json()
     picture = client.get(shown["picture"])
     assert picture.headers["content-type"] == "image/webp" and picture.content[8:12] == b"WEBP"
-    assert len(shown["colors"]["dark"]) == len(shown["colors"]["light"]) == 7
+    assert len(shown["colors"]["dark"]) == len(shown["colors"]["light"]) == 8
 
 
 def test_it_does_not_replace_a_world_with_the_same_name(client, tmp_path):
@@ -59,6 +59,20 @@ def test_it_does_not_replace_a_world_with_the_same_name(client, tmp_path):
     (tmp_path / first / "chapters/chapter-0001.md").write_text("Mine", encoding="utf-8")
     assert add_sample() == f"{first}-2"
     assert (tmp_path / first / "chapters/chapter-0001.md").read_text(encoding="utf-8") == "Mine"
+
+
+def test_a_world_with_the_same_name_that_comes_meanwhile_stays(client, tmp_path):
+    save = sample.Image.Image.save
+
+    def save_and_move_in(image, path, **options):
+        save(image, path, **options)
+        (tmp_path / "the-lantern-orchard" / "chapters").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "the-lantern-orchard" / "chapters" / "mine.md").write_text("Mine")
+
+    with patch.object(sample.Image.Image, "save", save_and_move_in):
+        assert client.post("/api/sample").status_code >= 400
+    assert worlds_in(tmp_path) == ["the-lantern-orchard"]
+    assert [path.name for path in (tmp_path / "the-lantern-orchard").rglob("*.*")] == ["mine.md"]
 
 
 def test_nothing_is_left_when_the_disk_is_full(client, tmp_path):
@@ -88,22 +102,22 @@ def test_a_picture_that_is_open_for_a_moment_does_not_stop_the_copy(client, tmp_
 
 
 def test_an_unfinished_copy_is_deleted_at_the_next_start(client, tmp_path):
-    (tmp_path / f"{COPYING}1" / "media").mkdir(parents=True)
+    (tmp_path / copying_name("lake") / "media").mkdir(parents=True)
+    (tmp_path / ".copying-backup").mkdir()
     assert client.get("/api/worlds").json() == []
     delete_leftovers()
-    assert worlds_in(tmp_path) == []
+    assert worlds_in(tmp_path) == [".copying-backup"]
 
 
 def test_a_second_copy_of_the_app_leaves_an_unfinished_copy_alone(client, tmp_path):
-    copy = tmp_path / f"{COPYING}the-lantern-orchard"
+    copy = tmp_path / copying_name("the-lantern-orchard")
     copy.mkdir()
     with WorldLock("the-lantern-orchard"):
         delete_leftovers()
         assert copy.exists()
-        answer = client.post("/api/sample")
-        assert answer.status_code == 409 and "Another program is changing this world" in answer.json()["detail"]
-    assert client.post("/api/sample").json() == {"slug": "the-lantern-orchard"}
-    assert worlds_in(tmp_path) == ["the-lantern-orchard"]
+        assert client.post("/api/sample").json() == {"slug": "the-lantern-orchard-2"}
+    delete_leftovers()
+    assert worlds_in(tmp_path) == ["the-lantern-orchard-2"]
 
 
 def test_the_download_stays_small():

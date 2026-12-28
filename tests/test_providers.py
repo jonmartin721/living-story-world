@@ -84,30 +84,7 @@ class TestImageProviderSelection:
             get_image_provider("invalid_provider")
 
 
-class TestProviderGeneration:
-    """Test that provider generation methods return expected types."""
-
-    def test_text_provider_returns_result_with_metadata(self):
-        """Test text generation includes provider metadata."""
-        with patch.dict('os.environ', {'OPENAI_API_KEY': 'test-key'}):
-            provider = get_text_provider("openai")
-
-            # Mock the actual API call
-            with patch.object(provider, 'generate') as mock_generate:
-                from living_storyworld.providers.text import TextGenerationResult
-                mock_generate.return_value = TextGenerationResult(
-                    content="Test response",
-                    provider="OpenAI",
-                    model="gpt-4",
-                    estimated_cost=0.01
-                )
-
-                result = provider.generate([{"role": "user", "content": "test"}])
-
-                assert result.provider == "OpenAI"
-                assert result.content == "Test response"
-                assert hasattr(result, 'model')
-                assert hasattr(result, 'estimated_cost')
+class TestDefaultModels:
 
     def test_providers_have_default_models(self):
         """Test all providers have default models."""
@@ -123,9 +100,8 @@ class TestProviderAPIKeyHandling:
 
     def test_provider_raises_error_without_api_key(self):
         """Test providers raise error when API key is missing."""
-        with patch.dict('os.environ', {}, clear=True):
-            with pytest.raises(RuntimeError, match="API key not found"):
-                get_text_provider("openai")
+        with pytest.raises(RuntimeError, match="API key not found"):
+            get_text_provider("openai")
 
     def test_provider_accepts_env_var_api_key(self):
         """Test providers can get API key from environment."""

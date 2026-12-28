@@ -3,22 +3,14 @@
 from __future__ import annotations
 
 import shutil
+from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
 
 from .palette import Palette, picture_palette
-from .storage import (
-    COPYING,
-    WORLDS_DIR,
-    WorldLock,
-    delete_folder,
-    free_slug,
-    read_json,
-    set_current_world,
-    when_free,
-)
+from .storage import new_world, read_json, set_current_world
 
 SAMPLE = Path(__file__).parent / "sample"
 SAMPLE_PICTURE = SAMPLE / "media" / "scenes" / "scene-0004-sample.webp"
@@ -35,20 +27,13 @@ def sample_palette() -> Palette:
 
 def add_sample() -> str:
     """Copy the story into the library, where it is a world like any other."""
-    slug = free_slug(read_json(SAMPLE / "config.json")["title"])
-    copy = WORLDS_DIR / f"{COPYING}{slug}"
-    # Locked, so that a second copy of the app does not delete it as a leftover.
-    with WorldLock(slug):
-        delete_folder(copy)
-        try:
-            shutil.copytree(SAMPLE, copy, ignore=shutil.ignore_patterns("*.webp"), copy_function=shutil.copyfile)
-            # They are WebP to keep the download small. A world has PNG pictures.
-            for picture in SAMPLE.rglob("*.webp"):
-                with Image.open(picture) as opened:
-                    opened.save((copy / picture.relative_to(SAMPLE)).with_suffix(".png"), compress_level=1)
-            when_free(lambda: copy.rename(WORLDS_DIR / slug))
-        except OSError:
-            delete_folder(copy)
-            raise
-    set_current_world(slug)
+    with new_world(read_json(SAMPLE / "config.json")["title"]) as (slug, folder):
+        pictures = shutil.ignore_patterns("*.webp")
+        shutil.copytree(SAMPLE, folder, ignore=pictures, copy_function=shutil.copyfile, dirs_exist_ok=True)
+        # They are WebP to keep the download small. A world has PNG pictures.
+        for picture in SAMPLE.rglob("*.webp"):
+            with Image.open(picture) as opened:
+                opened.save((folder / picture.relative_to(SAMPLE)).with_suffix(".png"), compress_level=1)
+    with suppress(OSError):
+        set_current_world(slug)
     return slug

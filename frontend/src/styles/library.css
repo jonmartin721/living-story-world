@@ -13,11 +13,15 @@
 }
 
 /* The picture that a page opens with. It fades into the page. */
+.picture,
+.hero {
+  --picture: max(300px, min(78vh, 54vw));
+}
+
 .picture {
   display: block;
   width: 100%;
-  height: min(78vh, 54vw);
-  min-height: 300px;
+  height: var(--picture);
   mask: linear-gradient(#000 52%, transparent 98%);
 }
 
@@ -35,23 +39,28 @@ h1 {
   text-wrap: balance;
 }
 
+/* The text is at the bottom of the picture. A long title makes room below instead of covering more of it. */
 .hero {
   position: relative;
+  display: grid;
+}
+
+.hero > .picture,
+.hero__text {
+  grid-area: 1 / 1;
 }
 
 .hero__text {
-  position: absolute;
-  right: 24px;
-  bottom: 26px;
-  left: 48px;
+  position: relative;
+  align-self: end;
+  margin: calc(var(--picture) * 0.66) 24px 26px 48px;
 }
 
 .hero--bare .hero__text {
-  position: static;
+  margin: 0;
   padding: 150px 24px 34px 48px;
 }
 
-/* A long title stays on the part of the picture that has faded. */
 .hero__text .small {
   font-size: clamp(30px, 3.2vw, 46px);
   line-height: 1.12;
@@ -187,8 +196,8 @@ h1 {
 }
 
 /* Leaves room for the model below on the first screen. */
-.first-run .picture {
-  height: min(100vh - 290px, 54vw);
+.first-run :is(.hero, .picture) {
+  --picture: max(300px, min(100vh - 290px, 54vw));
 }
 
 /* It always has the same title, on the darkest part of the picture. */
@@ -246,12 +255,16 @@ h1 {
     gap: 6px;
   }
 
+  .hero {
+    display: block;
+  }
+
   .picture {
-    height: 74vw;
+    --picture: max(300px, 74vw);
   }
 
   .first-run .picture {
-    height: 68vw;
+    --picture: max(300px, 68vw);
   }
 
   .first-run__model {
@@ -261,8 +274,6 @@ h1 {
 
   .hero__text,
   .hero--bare .hero__text {
-    position: relative;
-    inset: auto;
     margin: -52px 20px 0;
     padding: 0;
   }

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import re
 
+# What can follow the last point of a sentence.
+CLOSING_MARKS = "*_\"')\\]\u2019\u201d\u300b\u300d\u300f\uff09"
+# Chinese and Japanese have nothing between a sentence and the next one.
+WIDE_ENDING = rf"[\u3002\uff01\uff1f\uff61]+[{CLOSING_MARKS}]*"
 ABBREVIATIONS = ("mr", "mrs", "ms", "dr", "st", "prof", "capt", "lt", "sgt", "rev", "jr", "sr", "vs")
 
 

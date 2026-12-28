@@ -1,11 +1,12 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
-import type { SettingsUpdateRequest } from "../../api/types";
+import type { SettingsResponse, SettingsUpdateRequest } from "../../api/types";
 import type { Connection } from "./connections";
 
 export type SaveSettings = (change: SettingsUpdateRequest) => Promise<unknown>;
@@ -91,23 +92,28 @@ export function AddressField({
     setChecking(false);
   };
   const typed = useTyped(value, (address) => tryAddress(address.trim()));
+  const id = useId();
 
   return (
     <div className="field">
-      <label>
-        {label}
-        <span className="field__row">
-          <input type="url" spellCheck={false} disabled={checking} {...typed} />
-          <button
-            type="button"
-            className="button button--quiet"
-            disabled={checking}
-            onClick={() => void tryAddress(typed.value.trim())}
-          >
-            {checking ? "Checking" : "Check"}
-          </button>
-        </span>
-      </label>
+      <label htmlFor={id}>{label}</label>
+      <div className="field__row">
+        <input
+          id={id}
+          type="url"
+          spellCheck={false}
+          disabled={checking}
+          {...typed}
+        />
+        <button
+          type="button"
+          className="button button--quiet"
+          disabled={checking}
+          onClick={() => void tryAddress(typed.value.trim())}
+        >
+          {checking ? "Checking" : "Check"}
+        </button>
+      </div>
       {result.text && (
         <p
           className={result.failed ? "note note--warning" : "note"}
@@ -123,15 +129,18 @@ type SaveAddress = (address: string) => Promise<unknown>;
 
 export function KeyField({
   connection,
-  saved,
+  settings,
   onSave,
 }: {
   connection: Connection;
-  saved: boolean;
+  settings: SettingsResponse;
   onSave: SaveSettings;
 }) {
+  const variable = settings.key_variables[connection.id];
+  const saved = settings[connection.status];
   const [key, setKey] = useState("");
   const [error, setError] = useState("");
+  const id = useId();
   return (
     <form
       className="field"
@@ -146,27 +155,34 @@ export function KeyField({
         }
       }}
     >
-      <label>
-        {connection.name} API key
-        <span className="field__row">
-          <input
-            type="password"
-            autoComplete="new-password"
-            spellCheck={false}
-            maxLength={200}
-            placeholder={saved ? "Saved. Paste another to replace it" : ""}
-            value={key}
-            onChange={(event) => setKey(event.target.value)}
-          />
-          <button
-            type="submit"
-            className="button button--quiet"
-            disabled={!key.trim()}
-          >
-            Save key
-          </button>
-        </span>
-      </label>
+      <label htmlFor={id}>{connection.name} API key</label>
+      <div className="field__row">
+        <input
+          id={id}
+          type="password"
+          autoComplete="new-password"
+          spellCheck={false}
+          maxLength={200}
+          disabled={!!variable}
+          placeholder={
+            variable
+              ? `Set by ${variable}`
+              : saved
+                ? "Saved. Paste another to replace it"
+                : ""
+          }
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+        />
+        <button
+          type="submit"
+          className="button button--quiet"
+          aria-label={`Save key for ${connection.name}`}
+          disabled={!key.trim()}
+        >
+          Save key
+        </button>
+      </div>
       {error && (
         <p className="note note--warning" role="alert">
           {error}

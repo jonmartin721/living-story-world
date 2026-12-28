@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type {
   SettingsResponse,
+  WorldChanges,
   WorldDetail,
-  WorldInput,
 } from "../../api/types";
 import { Page } from "../../components/Page";
 import { Segments } from "../../components/Segments";
@@ -18,7 +18,7 @@ const named = (values: string[]) =>
 function initialValue(
   world: WorldDetail | undefined,
   settings: SettingsResponse,
-): WorldInput {
+): WorldChanges {
   const saved = world?.config;
   return {
     title: saved?.title ?? "",
@@ -47,12 +47,12 @@ export function WorldEditor({
   world?: WorldDetail;
   settings: SettingsResponse;
   /** write is whether to start with the first chapter. */
-  onSubmit: (value: WorldInput, write: boolean) => Promise<void>;
+  onSubmit: (value: WorldChanges, write: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [value, setValue] = useState(() => initialValue(world, settings));
   const [baseline] = useState(() => JSON.stringify(value));
-  const [beforeIdea, setBeforeIdea] = useState<WorldInput | null>(null);
+  const [beforeIdea, setBeforeIdea] = useState<WorldChanges | null>(null);
   const [isSample, setIsSample] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -66,9 +66,8 @@ export function WorldEditor({
   }, []);
   const guard = useUnsavedChanges(
     !saving && JSON.stringify(value) !== baseline,
-    onClose,
   );
-  const set = (change: Partial<WorldInput>) =>
+  const set = (change: Partial<WorldChanges>) =>
     setValue((before) => ({ ...before, ...change }));
 
   const latest = useRef(value);
@@ -86,7 +85,7 @@ export function WorldEditor({
       setBeforeIdea(now);
       // What was typed in the meantime stays.
       const unchanged = Object.entries(idea).filter(([name]) => {
-        const field = name as keyof WorldInput;
+        const field = name as keyof WorldChanges;
         return now[field] === value[field];
       });
       set(Object.fromEntries(unchanged));
@@ -128,7 +127,7 @@ export function WorldEditor({
   return (
     <Page
       title={world ? "Edit world" : "New world"}
-      onBack={guard.close}
+      onBack={() => guard.leave(onClose)}
       actions={
         !world && (
           <>

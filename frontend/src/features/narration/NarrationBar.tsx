@@ -1,8 +1,16 @@
-import { Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import {
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import type { SettingsResponse, Voice } from "../../api/types";
 import { IconButton } from "../../components/IconButton";
+import { Popover } from "../../components/Popover";
 import { readSaved, save } from "../../shared/storage";
 import type { Narrator } from "./narrator";
 import { findSentences, mark } from "./sentences";
@@ -97,6 +105,27 @@ export function NarrationBar({
   }, [narrator, title]);
 
   const time = Math.min(state.time, state.duration);
+  const voice = !!voices.length && (
+    <VoiceSelect
+      aria-label="Voice"
+      voices={voices}
+      value={settings.speech_voice}
+      onChange={onVoice}
+    />
+  );
+  const speedSelect = (
+    <select
+      aria-label="Speed"
+      value={speed}
+      onChange={(event) => setSpeed(Number(event.target.value))}
+    >
+      {speeds.map((value) => (
+        <option key={value} value={value}>
+          {value}x
+        </option>
+      ))}
+    </select>
+  );
   return (
     <section className="narration" aria-label="Narration">
       <IconButton
@@ -142,26 +171,31 @@ export function NarrationBar({
             onChange={(event) => narrator.seek(Number(event.target.value))}
           />
           <span className="narration__time">{clock(state.duration)}</span>
-          {!!voices.length && (
-            <VoiceSelect
-              className="narration__wide"
-              aria-label="Voice"
-              voices={voices}
-              value={settings.speech_voice}
-              onChange={onVoice}
-            />
-          )}
-          <select
-            aria-label="Speed"
-            value={speed}
-            onChange={(event) => setSpeed(Number(event.target.value))}
+          <span className="narration__wide narration__choices">
+            {voice}
+            {speedSelect}
+          </span>
+          {/* On a phone there is no room for all of it. */}
+          <Popover
+            label="Voice, speed and paragraphs"
+            className="popover--up popover--end narration__more"
+            button={<SlidersHorizontal />}
           >
-            {speeds.map((value) => (
-              <option key={value} value={value}>
-                {value}x
-              </option>
-            ))}
-          </select>
+            {() => (
+              <div className="menu">
+                <button type="button" onClick={() => narrator.skip(-1)}>
+                  <SkipBack />
+                  Previous paragraph
+                </button>
+                <button type="button" onClick={() => narrator.skip(1)}>
+                  <SkipForward />
+                  Next paragraph
+                </button>
+                {voice && <label>Voice {voice}</label>}
+                <label>Speed {speedSelect}</label>
+              </div>
+            )}
+          </Popover>
         </>
       )}
       <IconButton icon={X} label="Stop listening" onClick={onClose} />

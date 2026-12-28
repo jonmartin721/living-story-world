@@ -40,6 +40,7 @@ class Colors:
     soft: str  # Less important text
     glow: str  # What to click next
     on_glow: str
+    field: str  # Lines around what can be typed in or chosen
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ class Palette:
 
 
 def _linear(value: float) -> float:
+    """A share of the light of a screen from the value it is given, 0 to 1 each."""
     return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
 
 
@@ -87,15 +89,25 @@ def _rgb(lightness: float, chroma: float, hue: float) -> tuple[float, float, flo
         chroma *= 0.95
 
 
+def _screen(color: Lch) -> bytes:
+    """The color as a screen gets it: RGB, 0 to 255 each."""
+    values = (value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055 for value in _rgb(*color))
+    return bytes(round(value * 255) for value in values)
+
+
 def _hex(color: Lch) -> str:
-    values = [value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055 for value in _rgb(*color)]
-    return "#" + "".join(f"{round(value * 255):02x}" for value in values)
+    return f"#{_screen(color).hex()}"
+
+
+def _light(color: Lch) -> float:
+    red, green, blue = (_linear(value / 255) for value in _screen(color))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue + 0.05
 
 
 def _contrast(one: Lch, other: Lch) -> float:
     """The contrast ratio that the WCAG guidelines define."""
-    lights = sorted(0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05 for r, g, b in (_rgb(*one), _rgb(*other)))
-    return lights[1] / lights[0]
+    darker, lighter = sorted(map(_light, (one, other)))
+    return lighter / darker
 
 
 def _readable(color: Lch, behind: Lch, ratio: float) -> Lch:
@@ -121,15 +133,16 @@ def _colors(base: Lch, accent: Lch, dark: bool) -> Colors:
     edge: Lch = (steps[2], tint * 1.3, hue)
     ink = _readable((steps[3], tint * 0.3, hue), raised, 11)
     soft = _readable((steps[4], tint * 0.8, hue), raised, 5)
+    field = _readable(edge, raised, 3)
     if accent[1] < COLORFUL:
         # A picture in black and white
-        return Colors(*(_hex(color) for color in (ground, raised, edge, ink, soft, ink, ground)))
+        return Colors(*(_hex(color) for color in (ground, raised, edge, ink, soft, ink, ground, field)))
     lightness, vivid, hue = accent
     if not dark and YELLOW[0] < hue < YELLOW[1]:
         hue = YELLOW[0]  # Dark yellow looks like olive, dark orange still looks warm.
     glow = _readable((_between(0.8, lightness, 0.86) if dark else 0.5, vivid, hue), raised, 4.5)
     on_glow = _readable((0.2, 0.03, hue) if dark else (0.98, 0.01, hue), glow, 5)
-    return Colors(*(_hex(color) for color in (ground, raised, edge, ink, soft, glow, on_glow)))
+    return Colors(*(_hex(color) for color in (ground, raised, edge, ink, soft, glow, on_glow, field)))
 
 
 def make_palette(base: Lch, accent: Lch, brightness: float) -> Palette:

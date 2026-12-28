@@ -84,6 +84,27 @@ export type Character = {
   portrait?: string | null;
   previous_portrait?: string | null;
   status?: string | null;
+  /** The number of the last chapter they were in. */
+  last_seen?: number | null;
+  /** What they are called in what was written before the name was changed. */
+  other_names?: string[];
+};
+
+export type Place = {
+  id: string;
+  name: string;
+  description?: string | null;
+  other_names?: string[];
+};
+
+/** What the story keeps notes on. */
+export type EntryKind = "characters" | "locations";
+
+export type Correction = {
+  name?: string;
+  description?: string;
+  looks?: string;
+  status?: string;
 };
 
 export type WorldDetail = {
@@ -91,10 +112,7 @@ export type WorldDetail = {
   state: {
     next_chapter: number;
     characters: Record<string, Character>;
-    locations: Record<
-      string,
-      { id: string; name: string; description?: string | null }
-    >;
+    locations: Record<string, Place>;
   };
   chapters: ChapterSummary[];
   colors: Palette;
@@ -112,6 +130,10 @@ export type WorldInput = {
   memory?: string;
   authors_note?: string;
   world_instructions?: string;
+};
+
+/** A new world always starts with the models from Settings. */
+export type WorldChanges = WorldInput & {
   text_model?: string;
   image_model?: string;
 };
@@ -124,15 +146,17 @@ export type SettingsResponse = {
   has_gemini_key: boolean;
   has_local_key?: boolean;
   has_horde_key?: boolean;
+  /** The environment variable of each service whose key comes from one. */
+  key_variables: Record<string, string>;
   speech_base_url: string;
   speech_voice: string;
-  comfyui_base_url?: string;
+  comfyui_base_url: string;
   comfyui_workflow?: string;
   comfyui_prompt_node?: string;
   local_reasoning_effort?: string;
   local_context_tokens?: number;
-  ollama_base_url?: string;
-  local_base_url?: string;
+  ollama_base_url: string;
+  local_base_url: string;
   global_instructions?: string | null;
   default_style_pack: string;
   default_preset: string;
@@ -141,6 +165,7 @@ export type SettingsResponse = {
   reader_font_family: string;
   reader_font_size: string;
   reader_colors: string;
+  worlds_folder: string;
 };
 
 export type SettingsUpdateRequest = {
@@ -229,11 +254,21 @@ export type ChapterOptions = {
   chapter_length: "short" | "medium" | "long";
 };
 
+/** What writes and illustrates a chapter. The addresses are those of the reader's own servers. */
+export type Services = {
+  text_provider: string;
+  text_address: string;
+  image_provider: string;
+  image_address: string;
+};
+
 export type SearchHit = {
   kind: "world" | "chapter" | "person" | "place" | "text";
   slug: string;
   world: string;
   name: string;
+  /** Of a person or place. */
+  id?: string | null;
   /** For a person, the first one they are in. */
   chapter?: number | null;
   picture?: string | null;
@@ -245,6 +280,7 @@ export type JobProgress = {
     | "init"
     | "text"
     | "post-processing"
+    | "saving"
     | "image"
     | "complete"
     | "error";

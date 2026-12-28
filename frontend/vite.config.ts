@@ -10,6 +10,7 @@ export default defineConfig({
     assetsDir: "assets",
     // The app only loads fonts and scripts from its own address.
     assetsInlineLimit: 0,
+    license: { fileName: "licenses.md" },
   },
   test: {
     environment: "jsdom",

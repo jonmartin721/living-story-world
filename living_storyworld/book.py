@@ -19,6 +19,7 @@ from PIL import Image
 from .cover import DEFAULT_COLORS, TITLE_FONT, draw_cover, panel_colors, to_jpeg
 from .exceptions import LivingStoryworldError
 from .generator import find_chapter_scene_path
+from .language import RIGHT_TO_LEFT, language_of
 from .memory import without_title
 from .models import Chapter, WorldConfig, WorldState
 
@@ -49,7 +50,9 @@ class Book:
     id: str
     title: str
     premise: str
-    cover: bytes
+    language: str
+    # None when there is nothing to put on it. E-readers show the title then.
+    cover: Optional[bytes]
     # The picture on the cover and its colors, for the top of the web page.
     picture: Optional[bytes]
     colors: tuple[tuple[int, int, int], tuple[int, int, int]]
@@ -108,15 +111,17 @@ def read_chapters(base_dir: Path, state: WorldState) -> list[str]:
     return texts
 
 
-def book_cover(base_dir: Path, cfg: WorldConfig, state: WorldState, cover_chapter: Optional[int] = None) -> bytes:
+def book_cover(
+    base_dir: Path, cfg: WorldConfig, state: WorldState, cover_chapter: Optional[int] = None
+) -> Optional[bytes]:
     return draw_cover(cfg.title, _cover_picture(base_dir, state, cover_chapter))
 
 
 def read_book(
     base_dir: Path, cfg: WorldConfig, state: WorldState, cover_chapter: Optional[int] = None, characters: bool = True
 ) -> Book:
-    chapters = []
-    for chapter, text in zip(state.chapters, read_chapters(base_dir, state)):
+    chapters, texts = [], read_chapters(base_dir, state)
+    for chapter, text in zip(state.chapters, texts):
         scene, title = _scene(base_dir, chapter), chapter.title.strip() or f"Chapter {chapter.number}"
         chapters.append(BookChapter(title, _html(text, title), to_jpeg(scene) if scene else None))
     people = []
@@ -125,11 +130,17 @@ def read_book(
         people.append(Person(person.name, person.description or "", to_jpeg(portrait, 640) if portrait else None))
     people.sort(key=lambda person: not person.portrait)
     picture = _cover_picture(base_dir, state, cover_chapter)
+    first = state.chapters[0]
+    begun = min(
+        (version.generated_at for version in (first, *(other.chapter for other in first.other_versions))),
+        key=lambda time: time or "",
+    )
     return Book(
         # Stays the same, so that a newer copy replaces the older one in a library.
-        id=f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'{cfg.slug}/{state.chapters[0].generated_at}')}",
+        id=f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'{cfg.slug}/{begun}')}",
         title=cfg.title,
         premise=cfg.theme,
+        language=language_of("\n".join(texts)),
         cover=draw_cover(cfg.title, picture),
         picture=to_jpeg(picture) if picture else None,
         colors=panel_colors(picture) if picture else DEFAULT_COLORS,
@@ -140,7 +151,7 @@ def read_book(
 
 EPUB_STYLE = """
 body { margin: 0 5%; line-height: 1.5; overflow-wrap: break-word; }
-h1, h2, h3 { font-weight: normal; line-height: 1.2; text-align: left; hyphens: none; }
+h1, h2, h3 { font-weight: normal; line-height: 1.2; text-align: start; hyphens: none; }
 h1 { font-size: 2.2em; margin: 25% 0 0.6em; }
 h2 { font-size: 1.7em; margin: 2em 0 1em; }
 h3 { font-size: 1.2em; margin: 1.5em 0 0.5em; }
@@ -151,7 +162,7 @@ blockquote { margin: 1em 1.3em; }
 pre { white-space: pre-wrap; }
 figure { margin: 0 0 1.5em; text-align: center; }
 img { max-width: 100%; }
-nav ol { padding-left: 1.5em; }
+nav ol { padding-inline-start: 1.5em; }
 nav li { margin: 0.5em 0; }
 .cover { margin: 0; text-align: center; }
 .cover img { max-height: 100vh; }
@@ -162,7 +173,7 @@ nav li { margin: 0.5em 0; }
 
 _PAGE = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="en" xml:lang="en">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" {language}>
 <head><title>{title}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
 <body{attributes}>
 {body}
@@ -171,16 +182,23 @@ _PAGE = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
-def _page(title: str, body: str, attributes: str = "") -> str:
-    return _PAGE.format(title=_text(title), body=body, attributes=attributes)
-
-
 def make_epub(book: Book) -> bytes:
+    language = f'lang="{book.language}" xml:lang="{book.language}"'
+    direction = "rtl" if book.language in RIGHT_TO_LEFT else "ltr"
+
+    def make_page(title: str, body: str, attributes: str = "") -> str:
+        return _PAGE.format(
+            title=_text(title), body=body, attributes=attributes, language=f'{language} dir="{direction}"'
+        )
+
     pages: list[tuple[str, str, str]] = []
-    pictures = {"cover.jpg": book.cover}
-    pages.append(("cover", "Cover", _page("Cover", '<img src="cover.jpg" alt="Cover"/>', ' class="cover" epub:type="cover"')))
+    pictures = {}
+    if book.cover:
+        pictures["cover.jpg"] = book.cover
+        body = '<img src="cover.jpg" alt="Cover"/>'
+        pages.append(("cover", "Cover", make_page("Cover", body, ' class="cover" epub:type="cover"')))
     title = f"<h1>{_text(book.title)}</h1>\n<div class=\"premise\"><p>{_text(book.premise)}</p></div>"
-    pages.append(("title", "Title page", _page(book.title, title, ' epub:type="titlepage"')))
+    pages.append(("title", "Title page", make_page(book.title, title, ' epub:type="titlepage"')))
     for number, chapter in enumerate(book.chapters, 1):
         name, figure = f"chapter-{number:04d}", ""
         if chapter.picture:
@@ -188,7 +206,7 @@ def make_epub(book: Book) -> bytes:
             alt = f"Illustration for {_text(chapter.title)}"
             figure = f'<figure><img src="{name}.jpg" alt="{alt}"/></figure>\n'
         body = f"<h2>{_text(chapter.title)}</h2>\n{figure}{chapter.text}"
-        pages.append((name, chapter.title, _page(chapter.title, body, ' epub:type="chapter"')))
+        pages.append((name, chapter.title, make_page(chapter.title, body, ' epub:type="chapter"')))
     if book.people:
         body = "<h2>Characters</h2>\n"
         for number, person in enumerate(book.people, 1):
@@ -197,18 +215,19 @@ def make_epub(book: Book) -> bytes:
                 pictures[f"person-{number}.jpg"] = person.portrait
                 portrait = f'<img src="person-{number}.jpg" alt="{_text(person.name)}"/>'
             body += f'<div class="person">{portrait}<h3>{_text(person.name)}</h3><p>{_text(person.description)}</p></div>\n'
-        pages.append(("characters", "Characters", _page("Characters", body)))
+        pages.append(("characters", "Characters", make_page("Characters", body)))
 
-    links = "\n".join(f'<li><a href="{name}.xhtml">{_text(label)}</a></li>' for name, label, _ in pages[2:])
+    before = len(pages) - len(book.chapters) - bool(book.people)
+    links = "\n".join(f'<li><a href="{name}.xhtml">{_text(label)}</a></li>' for name, label, _ in pages[before:])
+    cover_link = '<li><a epub:type="cover" href="cover.xhtml">Cover</a></li>\n' if book.cover else ""
     contents = f"""<nav epub:type="toc" id="toc"><h2>Contents</h2><ol>
 {links}
 </ol></nav>
 <nav epub:type="landmarks" hidden=""><ol>
-<li><a epub:type="cover" href="cover.xhtml">Cover</a></li>
-<li><a epub:type="toc" href="contents.xhtml#toc">Contents</a></li>
+{cover_link}<li><a epub:type="toc" href="contents.xhtml#toc">Contents</a></li>
 <li><a epub:type="bodymatter" href="chapter-0001.xhtml">Start of the story</a></li>
 </ol></nav>"""
-    pages.insert(2, ("contents", "Contents", _page("Contents", contents)))
+    pages.insert(before, ("contents", "Contents", make_page("Contents", contents)))
 
     items = [
         f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"'
@@ -222,11 +241,11 @@ def make_epub(book: Book) -> bytes:
     lines = "\n".join(items)
     order = "\n".join(f'<itemref idref="{name}"/>' for name, _, _ in pages)
     package = f"""<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="en">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="{book.language}">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="book-id">{book.id}</dc:identifier>
 <dc:title>{_text(book.title)}</dc:title>
-<dc:language>en</dc:language>
+<dc:language>{book.language}</dc:language>
 <dc:description>{_text(book.premise) or "A story"}</dc:description>
 <meta property="dcterms:modified">{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>
 <meta property="schema:accessMode">textual</meta>
@@ -237,13 +256,13 @@ def make_epub(book: Book) -> bytes:
 <meta property="schema:accessibilityFeature">readingOrder</meta>
 <meta property="schema:accessibilityHazard">none</meta>
 <meta name="generator" content="Living Storyworld"/>
-<meta name="cover" content="cover-jpg"/>
+{'<meta name="cover" content="cover-jpg"/>' if book.cover else ""}
 </metadata>
 <manifest>
 <item id="style" href="style.css" media-type="text/css"/>
 {lines}
 </manifest>
-<spine>
+<spine page-progression-direction="{direction}">
 {order}
 </spine>
 </package>
@@ -296,7 +315,7 @@ figure { max-width: 60rem; margin: 2rem auto; }
 .text p, .text pre { margin: 0 0 1.3em; }
 .text pre { white-space: pre-wrap; font-size: 1rem; }
 .text hr { width: 6rem; margin: 2.5rem auto; border: 0; border-top: 1px solid var(--muted); }
-blockquote { margin: 0 0 1.3em; padding-left: 1.3rem; border-left: 1px solid var(--muted); }
+blockquote { margin: 0 0 1.3em; padding-inline-start: 1.3rem; border-inline-start: 1px solid var(--muted); }
 .people { padding-bottom: 5rem; }
 .people ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 2.5rem 2rem;
   max-width: 60rem; margin: 2rem auto 0; padding: 0 1.5rem; list-style: none; font-size: 1rem; line-height: 1.6; }
@@ -350,7 +369,7 @@ def make_html(book: Book) -> bytes:
             people += f"<li>{portrait}<h3>{_text(person.name)}</h3><p>{_text(person.description)}</p></li>\n"
         people = f'<section class="people" id="characters">\n<h2>Characters</h2>\n<ul>\n{people}</ul>\n</section>\n'
     page = f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{book.language}" dir="{'rtl' if book.language in RIGHT_TO_LEFT else 'ltr'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

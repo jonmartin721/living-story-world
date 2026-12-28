@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from living_storyworld.api import chapters, images, worlds
 from living_storyworld.api.world_operations import active_world_operations, world_operation
 from living_storyworld.models import Chapter
+from living_storyworld.settings import UserSettings
 from living_storyworld.world import load_world, save_world
 
 
@@ -62,14 +63,13 @@ async def test_generation_reservation_survives_disconnect_and_releases_after_fai
                 chapters.ChapterGenerateRequest(),
                 asyncio.Queue(),
                 "failed-job",
+                settings=UserSettings(),
             )
     assert cfg.slug not in active_world_operations
 
 
 @pytest.mark.asyncio
 async def test_a_model_override_remembers_its_provider_until_the_model_changes(stored_world, monkeypatch):
-    from living_storyworld.settings import UserSettings
-
     cfg, _, base = stored_world
     settings = UserSettings(text_provider="ollama")
     monkeypatch.setattr(worlds, "load_user_settings", lambda: settings)
@@ -90,6 +90,7 @@ async def test_a_model_override_remembers_its_provider_until_the_model_changes(s
 async def test_deleting_a_chapter_removes_every_image_made_for_it(stored_world):
     cfg, state, base = stored_world
     state.chapters = [Chapter(number=n, title=f"Chapter {n}", filename=f"chapter-000{n}.md") for n in (1, 2)]
+    state.chapters[0].scene_filename = "revisions/a/scene-0001-x.png"
     save_world(cfg.slug, cfg, state)
     scenes = base / "media" / "scenes"
     kept = scenes / "revisions" / "a" / "scene-0001-x.png"
@@ -101,9 +102,14 @@ async def test_deleting_a_chapter_removes_every_image_made_for_it(stored_world):
     for path in (kept, *removed):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"png")
+    (scenes / "revisions" / "c" / "Thumbs.db").write_bytes(b"")
+    (base / "chapters" / "chapter-0001.md").write_text("Rain")
+    state.chapters[1].filename = "Chapter-0001.md"  # The same file on Windows and macOS
+    save_world(cfg.slug, cfg, state)
     await chapters.delete_chapter(2, (cfg.slug, base))
+    assert (base / "chapters" / "chapter-0001.md").exists()
     assert [path for path in scenes.rglob("*.png")] == [kept]
-    assert [path.name for path in (scenes / "revisions").iterdir()] == ["a"]
+    assert sorted(path.name for path in (scenes / "revisions").iterdir()) == ["a", "c"]
 
 
 @pytest.mark.asyncio

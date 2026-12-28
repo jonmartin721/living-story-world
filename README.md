@@ -52,6 +52,8 @@ New characters get a portrait, and later pictures are drawn from it. If you don'
 
 Each chapter is written with the latest chapters in full, summaries and passages from older ones, and where every character is now. The app fits as much of that as your model can read, and warns you when it isn't enough.
 
+Small models get some of it wrong. In **People** you can correct what the app noted about a person, a place or a chapter, and turn two entries for the same person into one.
+
 ### You choose what happens next
 
 Chapters end with three choices. Click one, or write what happens next in your own words, and the next chapter starts. You can read along while it's written and stop it at any point.
@@ -132,7 +134,7 @@ You can look around first. Skip to step 2 and click **Read a sample** for a stor
 ollama pull muse-glimmer-1.5
 ```
 
-**2. Start the app.** Download it for [Windows](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-windows-x64.exe), [macOS](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-macos-arm64) (Apple silicon) or [Linux](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-linux-x64), put it in its own folder and start it there. Your worlds are saved next to it.
+**2. Start the app.** Download it for [Windows](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-windows-x64.exe), [macOS](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-macos-arm64) (Apple silicon) or [Linux](https://github.com/jonmartin721/living-story-world/releases/latest/download/LivingStoryworld-linux-x64), and put it in a folder of its own. Your worlds are saved next to it.
 
 <details>
 <summary>If your computer blocks it</summary>
@@ -226,15 +228,16 @@ After a restart, start it again with `docker start kokoro`. The app looks for it
 
 ```mermaid
 flowchart TB
-    choice([Your choice]) --> write[Write the chapter]
-    memory[(Story so far)] --> write
+    choice([Your choice]) --> plan[Plan the chapter]
+    memory[(Story so far)] --> plan
+    plan --> write[Write the chapter]
     write --> notes[Take notes]
     notes --> memory
     notes --> portraits[Draw new characters]
     portraits --> picture[Draw the scene]
 ```
 
-The model writes plain prose first, so you can read along. A second request reads the finished chapter and notes down what happened, who was there and what they look like. The chapter is saved before anything is drawn, so a failed picture never costs you the text. [Read more](docs/how-it-works.md)
+A chapter usually takes three requests to the model. The first one makes a short plan. The second one writes plain prose, so you can read along. The third one reads the finished chapter and notes down what happened, who was there and what they look like. The chapter is saved before anything is drawn, so a failed picture never costs you the text. [Read more](docs/how-it-works.md)
 
 **Built with** Python, FastAPI, React and TypeScript.
 
@@ -250,4 +253,4 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) co
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The interface includes open-source packages and fonts, and their licenses are in [licenses.md](living_storyworld/web/licenses.md). The downloads also list the ones of their Python packages, at the bottom of Settings.

@@ -14,6 +14,11 @@ const icons = {
   text: TextSearch,
 };
 
+const kinds: Partial<Record<SearchHit["kind"], string>> = {
+  person: "Person",
+  place: "Place",
+};
+
 const asHit = (world: WorldSummary): SearchHit => ({
   kind: "world",
   slug: world.slug,
@@ -132,7 +137,7 @@ export function SearchDialog({
           const Icon = icons[hit.kind];
           return (
             <li
-              key={`${hit.kind} ${hit.slug} ${hit.chapter} ${hit.name}`}
+              key={`${hit.kind} ${hit.slug} ${hit.chapter} ${hit.id ?? hit.name}`}
               id={`${id}-${index}`}
               role="option"
               aria-selected={index === active}
@@ -150,6 +155,9 @@ export function SearchDialog({
                 <span>
                   <Found text={hit.name} words={shown} />
                 </span>
+                {kinds[hit.kind] && (
+                  <span className="visually-hidden">{kinds[hit.kind]}</span>
+                )}
                 {hit.passage && (
                   <small>
                     <Found text={hit.passage} words={shown} />
@@ -167,9 +175,9 @@ export function SearchDialog({
 
 /** Text with the words that were searched for marked. */
 function Found({ text, words }: { text: string; words: string }) {
-  const start = words ? findWords(text, words) : -1;
-  if (start < 0) return text;
-  const end = start + words.length;
+  const found = findWords(text, words);
+  if (!found) return text;
+  const { start, end } = found;
   return (
     <>
       {text.slice(0, start)}

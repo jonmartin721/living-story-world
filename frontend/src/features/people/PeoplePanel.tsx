@@ -1,16 +1,23 @@
-import { Pencil, Undo2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { ChapterSummary, Character, WorldDetail } from "../../api/types";
+import { X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import type {
+  ChapterSummary,
+  Character,
+  Correction,
+  EntryKind,
+  Place,
+  WorldDetail,
+} from "../../api/types";
 import { IconButton } from "../../components/IconButton";
-import { portraitOf, smallPicture } from "../../shared/pictures";
 import type { Picture } from "../reader/PictureViewer";
-
-type Actions = {
-  /** Resolves to whether it worked. */
-  onDraw: (id: string, looks: string) => Promise<boolean>;
-  onPrevious: (id: string) => void;
-  onPicture: (picture: Picture) => void;
-};
+import {
+  CorrectionForm,
+  EditableHeading,
+  OtherNames,
+  TextForm,
+  useForms,
+} from "./CorrectionForm";
+import { PersonCard } from "./PersonCard";
 
 /** The people of a chapter, then everyone who has appeared up to it. */
 function peopleAt(world: WorldDetail, chapter: ChapterSummary | null) {
@@ -31,6 +38,7 @@ function peopleAt(world: WorldDetail, chapter: ChapterSummary | null) {
   };
 }
 
+/** The people, the places and what happens in a chapter, as the next chapters are told about them. */
 export function PeoplePanel({
   world,
   chapter,
@@ -39,46 +47,90 @@ export function PeoplePanel({
   busy,
   drawing,
   canDraw,
+  onDraw,
+  onPrevious,
+  onPicture,
+  onCorrect,
+  onJoin,
+  onForget,
+  onSummary,
   onClose,
-  ...actions
 }: {
   world: WorldDetail;
   chapter: ChapterSummary | null;
   /** Earlier chapters don't say what becomes of someone. */
   latest: boolean;
-  /** The person or place to show first. */
+  /** The person or place to show first, as in "locations/mill". */
   wanted?: string;
   busy: boolean;
   /** Whose portrait is being drawn. */
   drawing?: string;
   canDraw: boolean;
+  /** These resolve to whether it worked. */
+  onDraw: (id: string, looks: string) => Promise<boolean>;
+  onCorrect: (
+    kind: EntryKind,
+    id: string,
+    changes: Correction,
+  ) => Promise<boolean>;
+  onJoin: (
+    kind: EntryKind,
+    id: string,
+    into: string,
+    changes: Correction,
+  ) => Promise<boolean>;
+  onForget: (kind: EntryKind, id: string) => Promise<boolean>;
+  onSummary: (chapter: number, summary: string) => Promise<boolean>;
+  onPrevious: (id: string) => void;
+  onPicture: (picture: Picture) => void;
   onClose: () => void;
-} & Actions) {
+}) {
   const { here, others } = peopleAt(world, chapter);
+  const everyone = Object.values(world.state.characters).map((person) => ({
+    id: person.id,
+    name: person.name,
+    later: !here.includes(person) && !others.includes(person),
+  }));
   const places = Object.values(world.state.locations);
   const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = () => heading.current?.focus({ preventScroll: true });
   // On a phone the panel covers the page.
-  useEffect(() => heading.current!.focus({ preventScroll: true }), []);
+  useEffect(focusHeading, []);
   useEffect(() => {
-    const names = root.current!.querySelectorAll("h3, dt");
-    [...names]
-      .find((name) => name.textContent === wanted)
-      ?.scrollIntoView?.({ block: "center" });
+    const cards = root.current!.querySelectorAll<HTMLElement>("[data-entry]");
+    [...cards]
+      .find((card) => card.dataset.entry === wanted)
+      ?.scrollIntoView?.({ block: "start" });
   }, [wanted]);
-  const cards = (people: Character[]) =>
-    people.map((item) => (
-      <PersonCard
-        key={item.id}
-        person={item}
-        slug={world.config.slug}
-        status={latest}
-        busy={busy}
-        drawing={item.id === drawing}
-        canDraw={canDraw}
-        {...actions}
-      />
-    ));
+  /** For the card of a person or place, which is gone once it's joined or deleted. */
+  const corrections = (kind: EntryKind, id: string) => ({
+    onSave: (changes: Correction) => onCorrect(kind, id, changes),
+    onJoin: async (into: string, changes: Correction) => {
+      const joined = await onJoin(kind, id, into, changes);
+      if (joined) focusHeading();
+      return joined;
+    },
+    onForget: async () => {
+      if (await onForget(kind, id)) focusHeading();
+    },
+  });
+  const card = (item: Character) => (
+    <PersonCard
+      key={item.id}
+      person={item}
+      others={everyone.filter(({ id }) => id !== item.id)}
+      slug={world.config.slug}
+      status={latest}
+      busy={busy}
+      drawing={item.id === drawing}
+      canDraw={canDraw}
+      onDraw={(looks) => onDraw(item.id, looks)}
+      onPrevious={() => onPrevious(item.id)}
+      onPicture={onPicture}
+      {...corrections("characters", item.id)}
+    />
+  );
   return (
     <aside ref={root} className="people" aria-label="People">
       <header>
@@ -87,136 +139,125 @@ export function PeoplePanel({
         </h2>
         <IconButton icon={X} label="Close people" onClick={onClose} />
       </header>
-      {cards(here)}
-      {!!here.length && !!others.length && <h3>Not in this chapter</h3>}
-      {cards(others)}
+      {/* One list, so that a form stays open when its person moves to the other part. */}
+      {[
+        ...here.map(card),
+        !!here.length && !!others.length && <h3 key="">Not in this chapter</h3>,
+        ...others.map(card),
+      ]}
       {!here.length && !others.length && <p>Nobody has appeared yet.</p>}
       {!!places.length && (
-        <>
+        <section>
           <h2>Places</h2>
-          <dl>
-            {places.map((place) => (
-              <div key={place.id}>
-                <dt>{place.name}</dt>
-                {place.description && <dd>{place.description}</dd>}
-              </div>
-            ))}
-          </dl>
-        </>
+          {places.map((place) => (
+            <PlaceCard
+              key={place.id}
+              place={place}
+              others={places.filter((other) => other !== place)}
+              busy={busy}
+              {...corrections("locations", place.id)}
+            />
+          ))}
+        </section>
+      )}
+      {chapter && (
+        <Summary
+          key={chapter.number}
+          chapter={chapter}
+          busy={busy}
+          onSave={(summary) => onSummary(chapter.number, summary)}
+        />
       )}
     </aside>
   );
 }
 
-function PersonCard({
-  person,
-  slug,
-  status,
+function PlaceCard({
+  place,
+  others,
   busy,
-  drawing,
-  canDraw,
-  onDraw,
-  onPrevious,
-  onPicture,
+  onSave,
+  onJoin,
+  onForget,
 }: {
-  person: Character;
-  slug: string;
-  status: boolean;
+  place: Place;
+  others: Place[];
   busy: boolean;
-  drawing: boolean;
-  canDraw: boolean;
-} & Actions) {
-  const [looks, setLooks] = useState<string | null>(null);
-  const portrait = person.portrait && portraitOf(slug, person.portrait);
-  const editing = looks !== null;
-
+  onSave: (changes: Correction) => Promise<boolean>;
+  onJoin: (into: string, changes: Correction) => Promise<boolean>;
+  onForget: () => void;
+}) {
+  const form = useForms<"details">();
   return (
-    <article
-      className={`person ${editing ? "person--editing" : ""}`}
-      aria-busy={drawing}
-    >
-      {portrait && (
-        <button
-          type="button"
-          className="person__portrait"
-          aria-label={`Portrait of ${person.name}`}
-          onClick={() =>
-            onPicture({
-              address: portrait,
-              label: `Portrait of ${person.name}`,
-            })
-          }
-        >
-          <img src={smallPicture(portrait)} alt="" />
-          {drawing && <i className="spinner" />}
-        </button>
-      )}
+    <article className="person" data-entry={`locations/${place.id}`}>
       <div>
-        <h3>{person.name}</h3>
-        {person.description && <p>{person.description}</p>}
-        {status && person.status && <p>{person.status}</p>}
-        {!editing && canDraw && (
-          <div className="person__actions">
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              aria-label={`${portrait ? "New portrait" : "Draw portrait"} of ${person.name}`}
-              onClick={() => setLooks(person.looks ?? "")}
-            >
-              <Pencil />
-              {portrait ? "New portrait" : "Draw portrait"}
-            </button>
-            {person.previous_portrait && (
-              <IconButton
-                icon={Undo2}
-                label={`Previous portrait of ${person.name}`}
-                disabled={busy}
-                onClick={() => onPrevious(person.id)}
-              />
-            )}
-          </div>
+        <EditableHeading
+          label={`Edit ${place.name}`}
+          busy={busy}
+          {...form.opens("details")}
+        >
+          <h3>{place.name}</h3>
+        </EditableHeading>
+        {!form.open && (
+          <>
+            <OtherNames entry={place} />
+            {place.description && <p>{place.description}</p>}
+          </>
         )}
       </div>
-      {editing && (
-        <form
-          onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.stopPropagation();
-            if (!drawing) setLooks(null);
-          }}
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (await onDraw(person.id, looks)) setLooks(null);
-          }}
-        >
-          <label>
-            Looks
-            <textarea
-              autoFocus
-              required
-              rows={5}
-              maxLength={2000}
-              value={looks}
-              disabled={drawing}
-              onChange={(event) => setLooks(event.target.value)}
-            />
-          </label>
-          <div className="person__actions">
-            <button type="submit" className="button" disabled={busy}>
-              {drawing ? "Drawing" : "Draw"}
-            </button>
-            <button
-              type="button"
-              className="button button--quiet"
-              disabled={drawing}
-              onClick={() => setLooks(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
+      {form.open && (
+        <CorrectionForm
+          what="place"
+          labels={{ description: "Description" }}
+          entry={place}
+          others={others}
+          busy={busy}
+          onSave={onSave}
+          onJoin={onJoin}
+          onForget={onForget}
+          {...form.props}
+        />
       )}
+      {form.confirmation}
     </article>
+  );
+}
+
+function Summary({
+  chapter,
+  busy,
+  onSave,
+}: {
+  chapter: ChapterSummary;
+  busy: boolean;
+  onSave: (summary: string) => Promise<boolean>;
+}) {
+  const form = useForms<"details">();
+  const title = `Summary of chapter ${chapter.number}`;
+  return (
+    <section className="person">
+      <div>
+        <EditableHeading
+          label={`Edit the summary of chapter ${chapter.number}`}
+          busy={busy}
+          {...form.opens("details")}
+        >
+          <h2>{title}</h2>
+        </EditableHeading>
+        {!form.open && <p>{chapter.summary || "None yet"}</p>}
+      </div>
+      {form.open && (
+        <TextForm
+          label={<span className="visually-hidden">{title}</span>}
+          saved={chapter.summary ?? ""}
+          maxLength={10000}
+          action="Save"
+          busy={busy}
+          onSubmit={onSave}
+          {...form.props}
+        />
+      )}
+      {form.confirmation}
+    </section>
   );
 }

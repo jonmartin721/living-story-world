@@ -9,6 +9,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..config import STYLE_PACKS
+from ..presets import PRESETS
+from ..settings import UserSettings, load_user_settings
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +18,10 @@ router = APIRouter(prefix="/api/generate", tags=["generate"])
 
 executor = ThreadPoolExecutor(max_workers=2)
 MATURITY_LEVELS = ["general", "teen", "mature", "explicit"]
+
+
+class WorldRequest(BaseModel):
+    maturity_level: Literal["general", "teen", "mature", "explicit"] = "general"
 
 
 class WorldResponse(BaseModel):
@@ -27,7 +33,7 @@ class WorldResponse(BaseModel):
     is_sample: bool = False
 
 
-def _generate_random_world(maturity_level: str) -> dict:
+def _generate_random_world(maturity_level: str, settings: UserSettings) -> dict:
     """Generate a complete random world configuration using configured text provider"""
     try:
         import random
@@ -36,23 +42,7 @@ def _generate_random_world(maturity_level: str) -> dict:
         from ..generator import ask_for_json
 
         # Pre-select preset and style pack for guaranteed variety
-        presets = [
-            "cozy-adventure",
-            "noir-mystery",
-            "epic-fantasy",
-            "solarpunk-explorer",
-            "gothic-horror",
-            "space-opera",
-            "slice-of-life",
-            "cosmic-horror",
-            "cyberpunk-noir",
-            "whimsical-fairy-tale",
-            "post-apocalyptic",
-            "historical-intrigue",
-        ]
-
-        # Randomly select preset and style
-        selected_preset = random.choice(presets)
+        selected_preset = random.choice(list(PRESETS))
         selected_style = random.choice(list(STYLE_PACKS))
 
         # Add entropy to the prompt to force variation
@@ -99,7 +89,9 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
             "required": list(fields),
             "additionalProperties": False,
         }
-        world = ask_for_json(messages, schema, 0.9, lambda data: {name: str(data[name]) for name in fields})
+        world = ask_for_json(
+            messages, schema, 0.9, lambda data: {name: str(data[name]) for name in fields}, settings=settings
+        )
         return {
             **world,
             "style_pack": selected_style,
@@ -189,9 +181,11 @@ Make everything cohesive with the selected preset and engaging. Most concepts sh
         return {**random.choice(fitting), "is_sample": True}
 
 
-@router.get("/world", response_model=WorldResponse)
-async def generate_world(maturity_level: Literal["general", "teen", "mature", "explicit"] = "general"):
+@router.post("/world", response_model=WorldResponse)
+async def generate_world(request: WorldRequest):
     """Generate a complete random world configuration using AI, for the audience the reader chose"""
     loop = asyncio.get_event_loop()
-    world_data = await loop.run_in_executor(executor, _generate_random_world, maturity_level)
+    # It may have to wait, and Settings can change meanwhile.
+    settings = load_user_settings()
+    world_data = await loop.run_in_executor(executor, _generate_random_world, request.maturity_level, settings)
     return WorldResponse(**world_data)

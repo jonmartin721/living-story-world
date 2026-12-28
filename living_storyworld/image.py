@@ -1,25 +1,27 @@
 from __future__ import annotations
 
-import json
 import logging
 import re
 import shutil
 import tempfile
 import threading
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from .config import SCENE_FRAMING, STYLE_PACKS
-from .exceptions import GenerationStopped, handle_api_error
+from .exceptions import GenerationStopped, LivingStoryworldError, handle_api_error
+from .generator import resolve_image_model
 from .memory import people_in, with_looks
-from .models import Character, WorldState
-from .pictures import delete_small_copies, trim_paper
+from .models import Character, WorldConfig, WorldState
+from .pictures import delete_small_copies, scene_file, trim_paper
 from .providers import get_image_provider
 from .providers.catalog import IMAGE_PROVIDERS
 from .providers.image import ImageGenerationResult, ImageProvider
 from .settings import UserSettings, get_api_key_for_provider
-from .storage import delete_file, write_json
+from .storage import delete_file, make_folder
+from .world import save_world
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +35,14 @@ BELOW_THE_WAIST = re.compile(
 )
 
 
+class NothingToDraw(LivingStoryworldError):
+    """Pictures are off, there is no such chapter, or nothing says what its picture should show."""
+
+
 def _provider(settings: UserSettings) -> ImageProvider:
     name = settings.image_provider
+    if name == "none":
+        raise NothingToDraw("Illustrations are turned off", help_text="Choose what draws them in Settings")
     try:
         return get_image_provider(name, api_key=get_api_key_for_provider(name, settings), settings=settings)
     except Exception as exc:
@@ -42,6 +50,7 @@ def _provider(settings: UserSettings) -> ImageProvider:
 
 
 def _draw(
+    base_dir: Path,
     prompt: str,
     out: Path,
     model: str,
@@ -69,7 +78,7 @@ def _draw(
         )
         if stop and stop.is_set():
             raise GenerationStopped
-        out.parent.mkdir(parents=True, exist_ok=True)
+        make_folder(base_dir, out.parent)
         shutil.move(drawn, out)
     return result
 
@@ -102,33 +111,52 @@ def draw_portrait(
     person: Character,
     settings: UserSettings,
     stop: Optional[threading.Event] = None,
+    looks: Optional[str] = None,
 ) -> None:
-    """Draw a person from their looks and make it their portrait."""
+    """Draw a person from their looks, or give them new ones, and make it their portrait."""
     style = STYLE_PACKS.get(style_pack, STYLE_PACKS["storybook-ink"])
-    looks = _looks_above_the_waist((person.looks or "").strip().rstrip("."))
+    looks = looks or person.looks or ""
+    seen = _looks_above_the_waist(looks.strip().rstrip("."))
     prompt = (
-        f"{style} Close-up portrait, head and shoulders filling the frame. {looks}, facing the viewer. "
+        f"{style} Close-up portrait, head and shoulders filling the frame. {seen}, facing the viewer. "
         "Plain light background."
     )
     # Not after their id: in older worlds that can be anything the model wrote.
     name = f"{uuid.uuid4().hex}.png"
-    _draw(prompt, _portrait_path(base_dir, name), image_model, "3:4", settings, stop=stop)
-    person.previous_portrait, person.portrait = person.portrait, name
+    _draw(base_dir, prompt, _portrait_path(base_dir, name), image_model, "3:4", settings, stop=stop)
+    if person.portrait:
+        # The looks may have been corrected since it was drawn.
+        person.previous_portrait, person.previous_looks = person.portrait, person.drawn_from or person.looks
+    person.portrait, person.looks, person.drawn_from = name, looks, looks
 
 
-def delete_unused_portraits(base_dir: Path, state: WorldState) -> None:
-    # Someone may look different in another version of a chapter, or only be in that one.
+def delete_unused_pictures(base_dir: Path, state: WorldState) -> None:
+    """Delete the portraits and scenes that can't be brought back anymore."""
     versions = [version for chapter in state.chapters for version in chapter.other_versions]
-    used = {
-        name
-        for world in (state, *(WorldState.from_dict(version.after) for version in versions))
-        for person in world.characters.values()
-        for name in (person.portrait, person.previous_portrait)
-    }
+    # Someone may look different in another version of a chapter, or only be in that one.
+    people = [person for world in (state.entities(), *(v.after for v in versions)) for person in world["characters"].values()]
+    people += [person.to_dict() for person in state.absent_characters.values()]
+    used = {person.get(field) for person in people for field in ("portrait", "previous_portrait")}
     for path in (base_dir / "media" / "portraits").glob("*.png"):
         if path.name not in used:
-            delete_small_copies(base_dir, path.stem)
-            delete_file(path)
+            _delete_picture(base_dir, path)
+    used = {
+        name
+        for chapter in (*state.chapters, *(version.chapter for version in versions))
+        for name in (chapter.scene_filename, chapter.previous_scene)
+    }
+    scenes = base_dir / "media" / "scenes"
+    # Pictures without the number of a chapter were asked for on their own, so those stay.
+    for path in scenes.glob("revisions/*/scene-[0-9][0-9][0-9][0-9]-*.png"):
+        if path.relative_to(scenes).as_posix() not in used:
+            _delete_picture(base_dir, path)
+            with suppress(OSError):
+                path.parent.rmdir()
+
+
+def _delete_picture(base_dir: Path, path: Path) -> None:
+    delete_small_copies(base_dir, path.stem)
+    delete_file(path)
 
 
 def illustrate(
@@ -158,8 +186,13 @@ def illustrate(
                 on_portrait(person.name)
                 draw_portrait(base_dir, image_model, style_pack, person, settings, stop)
         on_portrait(None)
+        # A portrait from before their looks were corrected would show the old ones.
         with_portrait = [
-            person for person in people if person.portrait and _portrait_path(base_dir, person.portrait).exists()
+            person
+            for person in people
+            if person.portrait
+            and person.drawn_from in (None, person.looks)
+            and _portrait_path(base_dir, person.portrait).exists()
         ]
         pictured = with_portrait[:MAX_REFERENCES]
     prompt = with_looks(scene, state, pictured)
@@ -169,6 +202,7 @@ def illustrate(
     name = f"scene-{chapter_num:04d}-{drawing[:8]}.png" if chapter_num else f"scene-{drawing[:8]}.png"
     out = base_dir / "media" / "scenes" / "revisions" / drawing / name
     result = _draw(
+        base_dir,
         " ".join(filter(None, [style, SCENE_FRAMING.get(style_pack), prompt])),
         out,
         image_model,
@@ -181,30 +215,38 @@ def illustrate(
         trim_paper(out)
     except (OSError, ValueError, SyntaxError) as exc:
         logger.warning("Kept the edges of %s: %s", out.name, exc)
-    _append_media_index(
-        base_dir,
-        {
-            "type": "scene",
-            "chapter": chapter_num,
-            "file": out.relative_to(base_dir).as_posix(),
-            "prompt": prompt,
-            "style_pack": style_pack,
-            "aspect_ratio": "16:9",
-            "model": result.model,
-            "provider": result.provider,
-        },
-    )
     return ImageGenerationResult(out, result.provider, result.model, result.estimated_cost)
 
 
-def _append_media_index(base_dir: Path, entry: dict) -> None:
-    idx = base_dir / "media" / "index.json"
-    idx.parent.mkdir(parents=True, exist_ok=True)
-    data = []
-    if idx.exists():
-        try:
-            data = json.loads(idx.read_text(encoding="utf-8"))
-        except Exception:
-            data = []
-    data.append(entry)
-    write_json(idx, data)
+def redraw(
+    slug: str,
+    cfg: WorldConfig,
+    state: WorldState,
+    dirs: dict,
+    settings: UserSettings,
+    chapter_num: Optional[int] = None,
+    prompt: Optional[str] = None,
+) -> ImageGenerationResult:
+    """Draw a chapter's scene, or only a prompt, and save the world. The chapter's old picture can be brought back."""
+    base_dir = dirs["base"]
+    chapter = next((chapter for chapter in state.chapters if chapter.number == chapter_num), None)
+    if chapter_num is not None and not chapter:
+        raise NothingToDraw(f"There is no chapter {chapter_num}")
+    scene = prompt or (chapter and (chapter.image_prompt or chapter.scene_prompt))
+    if not scene:
+        raise NothingToDraw("There is no description of what to draw")
+    try:
+        result = illustrate(
+            base_dir, resolve_image_model(cfg, settings), cfg.style_pack, scene, state, settings, chapter_num
+        )
+        if chapter:
+            scenes = base_dir / "media" / "scenes"
+            replaced = scene_file(base_dir, slug, chapter)
+            chapter.previous_scene = replaced.relative_to(scenes).as_posix() if replaced else None
+            chapter.previous_image_model, chapter.image_model_used = chapter.image_model_used, result.model
+            chapter.scene_filename = result.image_path.relative_to(scenes).as_posix()
+    finally:
+        # Portraits that were finished are kept even if the scene was not.
+        save_world(slug, cfg, state, dirs)
+    delete_unused_pictures(base_dir, state)
+    return result

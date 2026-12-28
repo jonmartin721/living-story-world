@@ -1,5 +1,14 @@
 import { waitFor } from "@testing-library/react";
-import { addressOf, go, goBack, holdPage, routeAt, type Route } from "./useRoute";
+import {
+  addressOf,
+  go,
+  goBack,
+  holdPage,
+  leave,
+  letGoOfPage,
+  routeAt,
+  type Route,
+} from "./useRoute";
 
 const routes: [Route, string][] = [
   [{ page: "library" }, "#/"],
@@ -38,11 +47,11 @@ describe("a page that asks before it is left", () => {
     holdPage(ask);
   });
   afterEach(() => {
-    holdPage(null);
+    letGoOfPage();
     window.history.replaceState(null, "", hash || "#/");
   });
-  const leave = () => {
-    holdPage(null);
+  const answerYes = () => {
+    letGoOfPage();
     ask.mock.lastCall![0]();
   };
 
@@ -50,14 +59,14 @@ describe("a page that asks before it is left", () => {
     goBack();
     await waitFor(() => expect(ask).toHaveBeenCalled());
     expect(window.location.hash).toBe("#/new");
-    leave();
+    answerYes();
     await waitFor(() => expect(window.location.hash).toBe("#/"));
   });
 
   it("holds links to other pages", () => {
     go({ page: "settings" });
     expect(window.location.hash).toBe("#/new");
-    leave();
+    answerYes();
     expect(window.location.hash).toBe("#/settings");
   });
 });

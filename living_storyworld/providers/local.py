@@ -98,9 +98,21 @@ def _named_as_cloud(model_id: str) -> bool:
     return model_id.endswith(("-cloud", ":cloud"))
 
 
+def _without_tag(model_id: str) -> str:
+    """Ollama adds the usual tag to a name that has none."""
+    return model_id.removesuffix(":latest")
+
+
 def _writes_here(model_id: Any) -> bool:
     """Servers list the models they use for search next to the ones that write."""
     return isinstance(model_id, str) and "embed" not in model_id.lower() and not _named_as_cloud(model_id)
+
+
+def _gave_no_answer(error: requests.RequestException) -> bool:
+    """Whether a server may know more than it said. One that does not know a path says so."""
+    if isinstance(error, requests.HTTPError):
+        return error.response.status_code >= 500
+    return not isinstance(error, requests.exceptions.InvalidJSONError)
 
 
 class LocalProvider(OpenAICompatibleProvider):
@@ -115,6 +127,7 @@ class LocalProvider(OpenAICompatibleProvider):
     check_timeout: Union[float, tuple[float, float]] = 8
     _contexts: dict[str, int]
     _details: dict[str, dict]
+    _remote: dict[str, bool]
 
     def __init__(self, api_key=None, *, base_url=None, settings: Optional["UserSettings"] = None):
         from ..settings import get_api_key_for_provider, load_user_settings
@@ -128,6 +141,7 @@ class LocalProvider(OpenAICompatibleProvider):
         self.context_tokens = settings.local_context_tokens
         self._contexts = {}
         self._details = {}
+        self._remote = {}
 
     def request_options(self, model, temperature):
         if self._in_the_cloud(model):
@@ -159,12 +173,46 @@ class LocalProvider(OpenAICompatibleProvider):
                 self._details[model] = self._read("/api/show", json={"model": model})
             except requests.RequestException as exc:
                 logger.debug("%s does not say more about %s: %s", self.base_url, model, exc)
+                if _gave_no_answer(exc) and self._may_be_ollama(exc):
+                    raise
                 self._details[model] = {}
         return self._details[model]
 
+    def _may_be_ollama(self, error: requests.RequestException) -> bool:
+        """Whether Ollama can be the server that gave this error instead of saying where a model runs."""
+        root = self.base_url.removesuffix("/v1")
+        try:
+            return "Ollama is running" in requests.get(root, timeout=self.check_timeout, allow_redirects=False).text
+        except requests.RequestException:
+            # Its first page is slow or broken too. A server that knows no such path is another one.
+            return _gave_no_answer(error)
+
+    def _is_listed_as_remote(self, model: str, known: bool) -> bool:
+        """known is whether the server has said something about the model. If not, it has to have a list."""
+        try:
+            return _without_tag(model) in self._read_remote()
+        except requests.RequestException as exc:
+            if not known and self._may_be_ollama(exc):
+                raise
+            return False
+
     def _in_the_cloud(self, model: str) -> bool:
         """Whether Ollama passes the model's requests on to its own servers. A copy can have any name."""
-        return _named_as_cloud(model) or bool(self._ask_ollama(model).get("remote_host"))
+        if _named_as_cloud(model):
+            return True
+        try:
+            if model not in self._remote:
+                details = self._ask_ollama(model)
+                known = bool(details.get("details") or details.get("model_info"))
+                self._remote[model] = bool(details.get("remote_host")) or self._is_listed_as_remote(model, known)
+            return self._remote[model]
+        except requests.ConnectionError as exc:
+            raise self.explain(exc) from exc
+        except requests.RequestException as exc:
+            raise LivingStoryworldError(
+                f"{self.provider_name} did not say whether {model} runs on your computer or on Ollama's servers",
+                help_text="Nothing was sent to the model. Try again, or restart the server",
+            ) from exc
 
     def read_server(self) -> LocalServer:
         """The server's name and its models for writing."""
@@ -187,7 +235,25 @@ class LocalProvider(OpenAICompatibleProvider):
         name = OWNERS.get(str(owner), "")
         if not any(model.context_tokens for model in models):
             name = self._read_native_api(owner, models) or name
+        if not name:
+            models = self._without_remote(models)
         return self._server(name or "Model server", models)
+
+    def _without_remote(self, models: list[LocalModel]) -> list[LocalModel]:
+        """Only Ollama lists models that run somewhere else."""
+        try:
+            remote = self._read_remote()
+        except requests.RequestException as exc:
+            logger.debug("%s does not say where its models run: %s", self.base_url, exc)
+            return models
+        return [model for model in models if _without_tag(model.id) not in remote]
+
+    def _read_remote(self) -> set[str]:
+        """The models that Ollama lists as running on its own servers, without the usual tag."""
+        listed = self._read("/api/tags").get("models")
+        if not isinstance(listed, list):
+            raise requests.exceptions.InvalidJSONError("There is no list of models")
+        return {_without_tag(str(entry.get("name") or entry.get("model"))) for entry in _dicts(listed) if entry.get("remote_host")}
 
     def _server(self, name: str, models: list[LocalModel]) -> LocalServer:
         for model in models:
@@ -300,6 +366,9 @@ class OllamaProvider(LocalProvider):
     provider_id = "ollama"
     provider_name = "Ollama"
 
+    def _may_be_ollama(self, error):
+        return True
+
     def read_server(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
             for model, limit in zip(self._models, pool.map(self.context_limit, [model.id for model in self._models])):
@@ -311,12 +380,15 @@ class OllamaProvider(LocalProvider):
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
-        names = [entry.get("name") for entry in _dicts(listed) if not entry.get("remote_host")]
+        names = [entry.get("name") or entry.get("model") for entry in _dicts(listed) if not entry.get("remote_host")]
         return [LocalModel(name) for name in names if _writes_here(name)]
 
     def context_limit(self, model):
         """The size the model was made for. Ollama runs it with whatever size it is asked for."""
-        details = _dict(self._ask_ollama(model).get("model_info"))
+        try:
+            details = _dict(self._ask_ollama(model).get("model_info"))
+        except requests.RequestException:
+            return None
         return _tokens(details.get(f"{details.get('general.architecture')}.context_length"))
 
     def automatic_context(self, limit):
@@ -359,7 +431,7 @@ class OllamaProvider(LocalProvider):
                         raise LivingStoryworldError(f"Ollama reported an error: {update['error']}")
                     message = update.get("message", {})
                     reply += message.get("content", "")
-                    received += len(message.get("content", "")) + len(message.get("thinking") or "")
+                    received += max(1, len(message.get("content", "")) + len(message.get("thinking") or ""))
                     if received > LONGEST_REASONING:
                         raise endless_reply()
                     if update.get("done"):

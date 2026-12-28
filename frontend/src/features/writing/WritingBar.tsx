@@ -28,9 +28,13 @@ export function WritingBar({
   const [asking, setAsking] = useState(false);
   const [copied, setCopied] = useState<Failure | null>(null);
   const picture = stage === "image";
+  const saving = stage === "saving";
   const unfinished = stage === "text";
   const words = !!writer.draft && !picture;
-  useEffect(() => setAsking(false), [current?.slug, current?.number, picture]);
+  useEffect(
+    () => setAsking(false),
+    [current?.slug, current?.number, picture, saving],
+  );
 
   const stop = (keep: boolean) => {
     setAsking(false);
@@ -60,7 +64,7 @@ export function WritingBar({
           className={failure.unsaved ? "button button--quiet" : "button"}
           onClick={() => writer.start(failure.request!)}
         >
-          Try again
+          {failure.action ?? "Try again"}
         </button>
       )}
       {!isOutdated(failure) && (
@@ -150,7 +154,8 @@ export function WritingBar({
           />
         </span>
       ) : (
-        stage && (
+        stage &&
+        !saving && (
           <button
             type="button"
             className="button button--quiet"
@@ -174,7 +179,11 @@ export function WritingBar({
   );
   return (
     <>
-      {failed}
+      {failures.length > 0 && (
+        <div className="failures">
+          <div>{failed}</div>
+        </div>
+      )}
       {(working || waiting.length > 0) && (
         <div className="writing" role="group" aria-label="Writing">
           {working}

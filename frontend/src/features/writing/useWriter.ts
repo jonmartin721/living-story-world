@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { ChapterOptions, FinishedChapter } from "../../api/types";
+import { ServicesChanged } from "../../api/errors";
+import type {
+  ChapterOptions,
+  FinishedChapter,
+  Services,
+  SettingsResponse,
+} from "../../api/types";
 import { useEventStream } from "../../hooks/useEventStream";
 import { readSaved, save } from "../../shared/storage";
+import { newlyAway, servicesOf } from "../settings/services";
 
 const queueKey = "storyworld.queue";
 
@@ -10,16 +17,14 @@ export type WritingRequest = {
   slug: string;
   /** The chapter it writes. */
   number: number;
+  /** The file of the latest chapter at the time. It has to be the same one still. */
+  latest: string;
   /** The ones at the time. They can change while it waits. */
   options: ChapterOptions;
+  /** The only ones it may go to. Unless given, they are those in Settings at the time. */
+  services?: Services;
 } & (
-  | {
-      kind: "next";
-      /** The chapter it answers, 0 before the first one. */
-      after: number;
-      choice_id?: string;
-      own_choice?: string;
-    }
+  | { kind: "next"; choice_id?: string; own_choice?: string }
   | { kind: "rewrite"; change?: string }
 );
 
@@ -36,17 +41,21 @@ export type Failure = {
   message: string;
   /** Missing when the chapter is there, but something is wrong with it. */
   request?: WritingRequest;
+  /** What writes it after all. */
+  action?: string;
   /** The text of a chapter that could not be saved. */
   unsaved?: string;
 };
 
 /** Writes one chapter at a time. Requests made meanwhile wait for their turn. */
 export function useWriter({
+  settings,
   waiting,
   onSaved,
   onFinished,
   onFailed,
 }: {
+  settings: SettingsResponse | null;
   /** Something else has to be done before the next chapter. */
   waiting: boolean;
   /** The chapter can be read. Its picture may still be on its way. */
@@ -56,9 +65,15 @@ export function useWriter({
 }) {
   const [job, setJob] = useState<Job | null>(null);
   const [starting, setStarting] = useState<WritingRequest | null>(null);
-  // Kept when the page is loaded again.
-  const [queued, setQueued] = useState<WritingRequest[]>(
-    () => readSaved(queueKey, Array.isArray, () => sessionStorage) ?? [],
+  // Kept when the page is loaded again, but not from before 3.2, which didn't say where they may go.
+  const [queued, setQueued] = useState(() =>
+    (
+      readSaved<WritingRequest[]>(
+        queueKey,
+        Array.isArray,
+        () => sessionStorage,
+      ) ?? []
+    ).filter(({ services }) => services?.text_provider),
   );
   useEffect(() => save(queueKey, queued, () => sessionStorage), [queued]);
   const [failures, setFailures] = useState<Failure[]>([]);
@@ -92,27 +107,45 @@ export function useWriter({
   const stage = job ? (stream.progress?.stage ?? "init") : "";
   const number = stream.progress?.number ?? job?.number;
 
+  const send = (request: WritingRequest) => {
+    const { slug, latest, number, services } = request;
+    const options = { ...request.options, services };
+    return request.kind === "next"
+      ? api.startChapterGeneration(slug, latest, {
+          ...options,
+          choice_id: request.choice_id,
+          own_choice: request.own_choice,
+        })
+      : api.rerollChapter(slug, latest, number, {
+          ...options,
+          change: request.change,
+        });
+  };
+
   const launch = async (request: WritingRequest) => {
-    const { slug, options } = request;
+    const { slug, number } = request;
     setStarting(request);
     setSaved(false);
     setStoppedAt("");
     try {
-      const { job_id } =
-        request.kind === "next"
-          ? await api.startChapterGeneration(slug, {
-              ...options,
-              after: request.after,
-              choice_id: request.choice_id,
-              own_choice: request.own_choice,
-            })
-          : await api.rerollChapter(slug, request.number, {
-              ...options,
-              change: request.change,
-            });
-      setJob({ slug, id: job_id, number: request.number, request });
+      let started;
+      try {
+        started = await send(request);
+      } catch (reason) {
+        if (!(reason instanceof ServicesChanged)) throw reason;
+        const news = newlyAway(request.services!, reason.services);
+        request = { ...request, services: reason.services };
+        if (news) {
+          const message = `Settings changed since you asked for this chapter. It would now be ${news}.`;
+          fail({ slug, message, request, action: "Write it" });
+          return;
+        }
+        started = await send(request);
+      }
+      setJob({ slug, id: started.job_id, number, request });
     } catch (reason) {
-      fail({ slug, message: (reason as Error).message, request });
+      const { message } = reason as Error;
+      fail({ slug, message, request });
     } finally {
       setStarting(null);
     }
@@ -156,8 +189,20 @@ export function useWriter({
     stopping: !!stage && stoppedAt === stage,
     queued,
     failures,
-    start(request: WritingRequest) {
-      setFailures((all) => all.filter(({ slug }) => slug !== request.slug));
+    start(wanted: WritingRequest) {
+      const request = {
+        ...wanted,
+        services:
+          wanted.services ??
+          (settings ? servicesOf(settings, wanted.options) : undefined),
+      };
+      setFailures((all) =>
+        all.flatMap((failure) => {
+          if (failure.slug !== request.slug) return [failure];
+          // Its text would be lost, and the next one is different.
+          return failure.unsaved ? [{ ...failure, request: undefined }] : [];
+        }),
+      );
       if (job || starting || waiting) setQueued((all) => [...all, request]);
       else void launch(request);
     },
@@ -187,7 +232,11 @@ export function useWriter({
       if (!job) return;
       setStoppedAt(stage);
       try {
-        await api.stopChapterJob(job.slug, job.id, keep);
+        await api.stopChapterJob(
+          job.slug,
+          job.id,
+          stage === "image" ? { picture: true } : { keep },
+        );
       } catch (reason) {
         setStoppedAt("");
         throw reason;

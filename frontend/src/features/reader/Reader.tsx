@@ -12,6 +12,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   ChapterOptions,
   ChapterSummary,
+  Correction,
+  EntryKind,
   SettingsResponse,
   SettingsUpdateRequest,
   WorldDetail,
@@ -19,8 +21,9 @@ import type {
 import { Confirmation } from "../../components/Dialog";
 import { IconButton } from "../../components/IconButton";
 import { Link } from "../../components/Link";
-import { go } from "../../hooks/useRoute";
+import { go, leave } from "../../hooks/useRoute";
 import { isForPage } from "../../shared/keys";
+import { latestOf } from "../../shared/latest";
 import { PeoplePanel } from "../people/PeoplePanel";
 import { hasProviderKey } from "../settings/connections";
 import { ChapterOptionsRow } from "../writing/ChapterOptionsRow";
@@ -40,6 +43,19 @@ export type WorldActions = {
   previousPicture: (number: number) => void;
   drawPortrait: (id: string, looks: string) => Promise<boolean>;
   previousPortrait: (id: string) => void;
+  correct: (
+    kind: EntryKind,
+    id: string,
+    changes: Correction,
+  ) => Promise<boolean>;
+  join: (
+    kind: EntryKind,
+    id: string,
+    into: string,
+    changes: Correction,
+  ) => Promise<boolean>;
+  forget: (kind: EntryKind, id: string) => Promise<boolean>;
+  correctSummary: (number: number, summary: string) => Promise<boolean>;
   deleteChapter: (number: number) => void;
 };
 
@@ -64,6 +80,7 @@ export function Reader({
   busy,
   drawing,
   people,
+  covered,
   listening,
   actions,
   onReload,
@@ -90,6 +107,8 @@ export function Reader({
   /** Whose portrait is being drawn. */
   drawing?: string;
   people: { wanted?: string } | null;
+  /** Whether the people are on top of the page. */
+  covered: boolean;
   /** Whether the chapter is being read aloud. Undefined while the player is closed. */
   listening?: boolean;
   actions: WorldActions;
@@ -140,10 +159,11 @@ export function Reader({
   const working = busy || !!waiting || writer.current?.slug === slug;
   const canDraw = settings.image_provider !== "none";
 
-  const closePeople = () => {
-    onPeople(null);
-    peopleButton.current!.focus();
-  };
+  const closePeople = () =>
+    leave(() => {
+      onPeople(null);
+      peopleButton.current!.focus();
+    });
   const open = (item?: ChapterSummary) =>
     item && go({ page: "read", slug, chapter: item.number });
   const write = (
@@ -153,13 +173,19 @@ export function Reader({
   ) =>
     writer.start(
       request.kind === "rewrite"
-        ? { ...request, slug, options, number: number! }
+        ? {
+            ...request,
+            slug,
+            options,
+            latest: latestOf(world),
+            number: number!,
+          }
         : {
             ...request,
             slug,
             options,
+            latest: latestOf(world),
             number: world.state.next_chapter,
-            after: chapter?.number ?? 0,
           },
     );
 
@@ -167,9 +193,14 @@ export function Reader({
     const press = (event: KeyboardEvent) => {
       if (!isForPage(event)) return;
       // With Shift they select text.
-      if (event.key === "ArrowLeft" && !event.shiftKey) open(before);
-      if (event.key === "ArrowRight" && !event.shiftKey) open(after);
-      if (event.key === "Escape" && people) closePeople();
+      const turns = !covered && !event.shiftKey;
+      if (event.key === "ArrowLeft" && turns) open(before);
+      if (event.key === "ArrowRight" && turns) open(after);
+      if (event.key === "Escape" && people) {
+        // The same key would close the question that may come next.
+        event.preventDefault();
+        closePeople();
+      }
     };
     document.addEventListener("keydown", press);
     return () => document.removeEventListener("keydown", press);
@@ -339,7 +370,7 @@ export function Reader({
           label="People"
           className={people ? "pill pill--on" : "pill"}
           aria-pressed={!!people}
-          onClick={() => onPeople(people ? null : {})}
+          onClick={() => (people ? closePeople() : onPeople({}))}
         />
         <DisplayMenu settings={settings} onChange={onDisplay} />
         <IconButton
@@ -349,7 +380,7 @@ export function Reader({
           onClick={onSearch}
         />
       </header>
-      <main>{page}</main>
+      <main inert={covered}>{page}</main>
       {textError && (
         <div className="problem" role="alert">
           <p>{textError}</p>
@@ -370,6 +401,10 @@ export function Reader({
           onDraw={actions.drawPortrait}
           onPrevious={actions.previousPortrait}
           onPicture={setPicture}
+          onCorrect={actions.correct}
+          onJoin={actions.join}
+          onForget={actions.forget}
+          onSummary={actions.correctSummary}
           onClose={closePeople}
         />
       )}

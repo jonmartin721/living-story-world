@@ -10,10 +10,11 @@ import stat
 import sys
 import tempfile
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, TypeVar
+from typing import Any, Callable, Dict, Iterator, Optional, TypeVar
+from uuid import uuid4
 
 from .exceptions import LivingStoryworldError
 
@@ -29,31 +30,34 @@ def resolve_storage_root() -> Path:
     configured_root = os.environ.get("LIVING_STORYWORLD_ROOT")
     if configured_root:
         return Path(configured_root).expanduser().resolve()
-    if getattr(sys, "frozen", False):
-        return Path.cwd().resolve()
-    return Path(__file__).resolve().parent.parent
+    if not getattr(sys, "frozen", False):
+        return Path(__file__).resolve().parent.parent
+    # Next to the downloaded app. Up to 3.1 it was the folder the app was started from, often the home folder.
+    app, home = Path(sys.executable).resolve().parent, Path.home() / "Living Storyworld"
+    for folder in (app, Path.cwd().resolve(), Path.home(), home):
+        if any(folder.glob("worlds/[!.]*/world.json")):
+            return folder
+    return app if _can_write(app) else home
+
+
+def _can_write(folder: Path) -> bool:
+    """Try it, since os.access says yes to protected folders on Windows."""
+    try:
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
 
 
 ROOT = resolve_storage_root()
 WORLDS_DIR = ROOT / "worlds"
 CURRENT_FILE = ROOT / ".lsw_current"
-# Folders that are not worlds, or not any more
-DELETED = ".deleted-"
-COPYING = ".copying-"
+LOCKS = ".locks"
 
 
-def world_dirs(slug: str, *, create_new: bool = False) -> Dict[str, Path]:
+def world_dirs(slug: str) -> Dict[str, Path]:
     slug = validate_slug(slug)
     base = WORLDS_DIR / slug
-    if create_new:
-        try:
-            base.mkdir(parents=True)
-        except FileExistsError:
-            # Up to 2.2, a world that was read while it was deleted left its empty folders behind.
-            if any(path.is_file() for path in base.rglob("*")):
-                raise
-        (base / "chapters").mkdir(exist_ok=True)
-        (base / "media" / "scenes").mkdir(parents=True, exist_ok=True)
     return {
         "base": base,
         "chapters": base / "chapters",
@@ -78,7 +82,7 @@ class WorldLock:
 
     def __init__(self, slug: str) -> None:
         # Outside the world's folder, which Windows could not delete with an open file in it
-        self._path = WORLDS_DIR / ".locks" / validate_slug(slug)
+        self._path = WORLDS_DIR / LOCKS / validate_slug(slug)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._file = open(self._path, "ab")
         try:
@@ -114,6 +118,13 @@ def when_free(action: Callable[[], T]) -> T:
     return action()
 
 
+def make_folder(world: Path, folder: Path) -> None:
+    """Make a folder in a world, but not the world itself, which may have been deleted meanwhile."""
+    for part in folder.relative_to(world).parts:
+        world /= part
+        world.mkdir(exist_ok=True)
+
+
 def delete_file(path: Path) -> None:
     """Delete a file that nothing needs any more. One that is still open may stay."""
     try:
@@ -131,13 +142,25 @@ def delete_folder(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def deleted_name() -> str:
+    """What the folder of a deleted world is called until all of it is gone."""
+    return f".deleted-{uuid4().hex}"
+
+
+def copying_name(slug: str) -> str:
+    """What the folder of a world is called while it is being made or copied."""
+    return f".copying-{slug}-{uuid4().hex}"
+
+
 def delete_leftovers() -> None:
-    for folder in WORLDS_DIR.glob(f"{DELETED}*/"):
-        delete_folder(folder)
-    for folder in WORLDS_DIR.glob(f"{COPYING}*/"):
-        # Another copy of the app may still be filling it.
-        with suppress(WorldBusyError, ValueError), WorldLock(folder.name.removeprefix(COPYING)):
+    """Finish what was going on when the app last stopped. Similar names can be somebody's backups."""
+    for folder in WORLDS_DIR.glob(".*/"):
+        if re.fullmatch(r"\.deleted-[0-9a-f]{32}", folder.name):
             delete_folder(folder)
+        elif copy := re.fullmatch(r"\.copying-(.+)-[0-9a-f]{32}", folder.name):
+            # Another copy of the app may still be filling it.
+            with suppress(WorldBusyError, ValueError), WorldLock(copy[1]):
+                delete_folder(folder)
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -215,13 +238,44 @@ def slugify(value: str) -> str:
     return value
 
 
-def free_slug(title: str) -> str:
-    """A folder name for a new world. Titles can be long, alike or in a script that slugify drops."""
-    base = slugify(title[:80])
-    number, slug = 2, base
-    while (WORLDS_DIR / slug).exists():
-        slug, number = f"{base}-{number}", number + 1
-    return slug
+@contextmanager
+def new_world(title: str, slug: Optional[str] = None) -> Iterator[tuple[str, Path]]:
+    """The name of a new world, which nobody else gets, and a folder to make it in.
+
+    The folder gets that name once it is complete. If a world has come in its place by then, that one stays.
+    """
+    # Titles can be long, alike or in a script that slugify drops.
+    name = base = validate_slug(slug) if slug else slugify(title[:80])
+    number = 2
+    while not _claim(name):
+        if slug:
+            raise FileExistsError(f"{slug} is or was the name of another world")
+        name, number = f"{base}-{number}", number + 1
+    folder = WORLDS_DIR / copying_name(name)
+    try:
+        with WorldLock(name):
+            folder.mkdir()
+            yield name, folder
+            when_free(lambda: folder.rename(WORLDS_DIR / name))
+    except BaseException:
+        delete_folder(folder)
+        delete_file(WORLDS_DIR / LOCKS / name)
+        raise
+
+
+def _claim(name: str) -> bool:
+    """Take the name of a folder, unless a world has or had it.
+
+    A page that still shows a deleted world would change a new one with its name.
+    """
+    (WORLDS_DIR / LOCKS).mkdir(parents=True, exist_ok=True)
+    if (WORLDS_DIR / name).exists():
+        return False
+    try:
+        (WORLDS_DIR / LOCKS / name).touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
 
 
 def validate_slug(slug: str) -> str:
@@ -250,10 +304,11 @@ def set_current_world(slug: str) -> None:
 
 def forget_current_world(slug: str) -> None:
     if get_current_world() == slug:
-        CURRENT_FILE.unlink(missing_ok=True)
+        delete_file(CURRENT_FILE)
 
 
 def get_current_world() -> Optional[str]:
-    if CURRENT_FILE.exists():
+    try:
         return read_text(CURRENT_FILE).strip() or None
-    return None
+    except (OSError, UnicodeDecodeError):
+        return None

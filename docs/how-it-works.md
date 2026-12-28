@@ -30,9 +30,34 @@ The app adds as much of the story as fits the model's context size, in this orde
 
 The search for related chapters and passages runs on your computer and doesn't need an embedding model.
 
+Models get things wrong when they take these notes, so you can correct them in **People**:
+
+| Request | What it does |
+| --- | --- |
+| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person |
+| `PUT /api/worlds/{slug}/locations/{id}` with `{"name":"...","description":"..."}` | Changes a place |
+| `POST /api/worlds/{slug}/characters/{id}/join` or `/locations/{id}/join` with `{"into":"..."}` | Makes two entries one. The second keeps its details and gets the ones it has none of. `"changes":{...}` corrects the first one before that, in the same step |
+| `DELETE /api/worlds/{slug}/characters/{id}` or `/locations/{id}` | Removes a person with their portrait, or a place |
+| `PUT /api/worlds/{slug}/chapters/{number}/summary` with `{"summary":"..."}` | Replaces the summary of a chapter |
+
+An old page must not undo what a newer one did, so two things are checked first:
+
+- **The latest chapter.** Every chapter and version has a file name of its own, and `?latest=<filename>` says which one the page shows last. If it isn't the latest one anymore, the app refuses with a 409. That goes for these requests and for deleting a chapter and choosing a version. Writing and rewriting start a job first, and that ends with the error. Leave `latest` empty for a world without chapters. A request without `latest` is refused too, since it comes from a page of an older version
+- **The text itself.** A correction can include what the page has now, as in `"shown":{"description":"..."}`. If that field is different by then, nothing changes. The body of a `DELETE` takes the same fields and `other_names`, which tells whether someone was joined into them, and `join` takes them as `into_shown` for the second entry
+
+For the same reason, the folder name of a deleted world isn't given to a new one.
+
+What you've corrected is marked, so later chapters don't change it. Only a person's status moves on when they appear again. A new name isn't put into the chapters and notes that are already written. The app remembers the old one instead, so "Tomas" in a chapter still leads to Anton, and tells the model to write Anton from now on. Without that instruction, models go on with the name they find in the latest chapters.
+
+Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again. Someone you've corrected who isn't in the version you choose is set aside in `world.json`, for the next version or chapter they are in.
+
+Between versions, people and places only count as the same if the notes have the same name for them, also after you've changed it. If one version has Tomas and another has Captain Tomas, a correction to the first doesn't change the second, and neither does deleting him.
+
+A new name is refused if another person or place has it, or had it in earlier chapters. It's also refused if a version of a chapter has both that person and somebody else with the name, because they couldn't be told apart there. The same goes for the name that's left when you join two entries.
+
 ## Writing a chapter
 
-Every chapter takes three requests:
+A chapter usually takes three requests. A rewrite with a change you asked for has no plan, and the notes are asked for a second time if they can't be used:
 
 1. **A plan.** Five lines the reader doesn't see: what the main character wants, who is in the way, what happens, what the reader learns and what changes. Without it, models tend to hint at events instead of letting them happen
 2. **The chapter.** Prose only, so the model can concentrate on the story and the reader can follow along. The instructions include a short sample passage, because models follow an example better than a list of rules
@@ -54,7 +79,7 @@ The server is asked to enforce that shape where it supports JSON schemas. If the
 
 Only the latest chapter can be rewritten, because later ones build on it. The model gets the chapter as it is now and your note on what should change. Without a note, it starts over from the same choice.
 
-The replaced version stays in `world.json`, together with the people and places as they were after it. Going back to a version puts those back too, so the next chapter continues from the version you chose. Portraits and edited looks are the exception: they always stay as they are now.
+The replaced version stays in `world.json`, together with the people and places as they were after it. Going back to a version puts those back too, so the next chapter continues from the version you chose. Portraits, edited looks and your other corrections are the exception: they always stay as they are now.
 
 ## Progress streaming
 
@@ -62,10 +87,10 @@ Chapters are streamed with Server-Sent Events. If the connection drops, the page
 
 | Request | Response |
 | --- | --- |
-| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. With `"after":3`, it's refused unless chapter 3 is the last one |
-| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"..."}`; `stopped` means it was stopped before it was saved |
+| `POST /api/worlds/{slug}/chapters?latest=` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. For a world with chapters, `latest` is the file name of its latest one. The job stays with the services Settings has at that moment. With `"services":{"text_provider":"local","text_address":"...","image_provider":"none"}` nothing starts if Settings has others, and the 409 says which |
+| `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"...","unsaved":"..."}`, with the text of a chapter that couldn't be saved; `stopped` means it was stopped before it was saved |
 | `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, `stopped`, or `error`) plus progress, chapter, and error fields |
-| `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Stops the job. Once the chapter is saved, this skips its illustration |
+| `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Discards the chapter, or ends it there with `{"keep":true}`. From the moment it's saved, that's refused. `{"picture":true}` skips its illustration |
 
 Listen with `addEventListener("progress", ...)` and `addEventListener("complete", ...)`, rather than `onmessage`, because the stream uses named events. The React [useEventStream hook](../frontend/src/hooks/useEventStream.ts) handles terminal events and status recovery.
 
@@ -105,7 +130,7 @@ A book is put together from the saved chapters and pictures each time you downlo
 | `GET /api/worlds/{slug}/export/epub` | The book as an EPUB, or with `html` instead of `epub` as a web page |
 | `GET /api/worlds/{slug}/export/cover` | The cover, as a JPEG picture |
 
-Both take `cover_chapter`, the number of the chapter whose illustration goes on the cover. Without it, the latest one is used. The panel under the picture gets a dark shade of the color that stands out in it. The title font only has Latin letters, so a title in another alphabet is left off the cover. `characters=false` leaves out the characters at the end of the book.
+Both take `cover_chapter`, the number of the chapter whose illustration goes on the cover. Without it, the latest one is used. The panel under the picture gets a dark shade of the color that stands out in it. The title font only has Latin letters, so a title in another alphabet gets a font of your system. Arabic, Hebrew, Thai and Indian titles are left off the cover, and without a picture the book has none. The language of the book is guessed from its text. `characters=false` leaves out the characters at the end of the book.
 
 ## Search
 
@@ -149,8 +174,7 @@ worlds/<slug>/
     ├── scenes/          # Scene illustrations (PNG)
     ├── portraits/       # Character portraits (PNG)
     ├── narration/       # Recordings of chapters read aloud (MP3)
-    ├── small/           # Small copies of the pictures (JPEG)
-    └── index.json       # Media metadata registry
+    └── small/           # Small copies of the pictures (JPEG)
 ```
 
 ## Design decisions

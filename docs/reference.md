@@ -47,7 +47,7 @@ The app only uses the service you selected, even when a key for another one is s
 
 Local writing needs no cloud key. For optional hosted services, add a key in **Settings**, under **API keys**; the browser is only told whether a key is saved. Keys are stored in plain text in `~/.config/living_storyworld/config.json` (or `$XDG_CONFIG_HOME/living_storyworld/config.json`). The app tries to limit who can read that file, but the keys aren't encrypted.
 
-If your local OpenAI-compatible server requires a key, save it under **API keys** or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one.
+If your local OpenAI-compatible server requires a key, save it under **API keys** or set `LOCAL_API_KEY`. A key set in the environment is used before a saved one, and Settings shows which variable it comes from.
 
 Worlds use the model chosen in Settings. To give one world its own model, open **Edit world** and then **More details**. That override is only used with providers that offer the model, so switching providers in Settings never sends a model name to the wrong service. If a Gemini model has been retired, the app says so and doesn't switch models for you.
 
@@ -70,37 +70,33 @@ Each one tells the model what kind of things happen in the story.
 
 ## Command line
 
+The command line comes with the source, not with the downloads. It uses the same worlds and settings as the app, so you can write in one and read in the other. The services you choose have to be running, with a model loaded or the ComfyUI files in place. Run it from the `living-story-world` folder:
+
 ```bash
-# New world (--image-model overrides the one in Settings)
-python3 -m living_storyworld.cli init \
-  --title "World Name" \
-  --theme "Theme description" \
-  --style storybook-ink
+# What writes and what draws. Without options, this only shows it.
+python -m living_storyworld setup --text-provider ollama --image-provider comfyui
 
-# Chapter generation (--preset changes the story type for this chapter)
-python3 -m living_storyworld.cli chapter \
-  --world world-slug \
-  --preset cozy-adventure
+# A new world becomes the current one, which the other commands use
+python -m living_storyworld init --title "The Blue Door" --theme "A hotel with one room too many"
 
-# Scene image generation
-python3 -m living_storyworld.cli image scene \
-  --world world-slug \
-  --chapter 1
+# A chapter and its picture. From the second one on, say what happens next
+python -m living_storyworld chapter
+python -m living_storyworld chapter --choice 2
 
-# Export as an EPUB, or as a web page with --format html
-python3 -m living_storyworld.cli export \
-  --world world-slug \
-  --output book.epub
+# Another picture for a chapter
+python -m living_storyworld image scene --chapter 1
 
-# Configuration management
-python3 -m living_storyworld.cli setup
+# A book, as .epub or .html
+python -m living_storyworld export --output blue-door.epub
 
-# Launch web interface
-python3 -m living_storyworld.cli web --no-browser --port 8001
-
-# Launch the desktop app
-python3 -m living_storyworld.cli desktop
+# Your current world, and going on with another one
+python -m living_storyworld info
+python -m living_storyworld use the-blue-door
 ```
+
+`--choice` takes the number of a choice, `random`, or your own words in quotes. A script can always add `--choice random`: it does nothing when there is nothing to choose. For a world without choices, add `--no-choices` to `init`.
+
+`python -m living_storyworld --help` lists every command, and `--help` after a command lists its options. A setup that uses a hosted service asks for its API key.
 
 ## Security
 
