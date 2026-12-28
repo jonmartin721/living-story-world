@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from typing import Optional
 
@@ -49,7 +50,9 @@ def trim_paper(picture: Path) -> None:
     left, right, top, bottom = margin(columns), margin(columns[::-1]), margin(rows), margin(rows[::-1])
     # A bright sky only touches some of the sides, and snow goes on for longer than paper does.
     if min(left, right, top, bottom) > 0 and max(left, right) * 8 <= width and max(top, bottom) * 8 <= height:
-        image.crop((left, top, width - right, height - bottom)).save(picture)
+        data = BytesIO()
+        image.crop((left, top, width - right, height - bottom)).save(data, "PNG")
+        write_bytes(picture, data.getvalue())
 
 
 def small_copy(base_dir: Path, picture: Path) -> Path:
