@@ -11,6 +11,7 @@ from typing import Callable, Optional, TypeVar
 from uuid import uuid4
 
 from .chapter_text import CLOSING_MARKS, WIDE_ENDING, ends_with_abbreviation, without_comments
+from .corrections import bring_back
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
 from .memory import (
     UNSPACED,
@@ -456,6 +457,7 @@ def persist_generated_chapter(
         summary=notes.summary,
         image_prompt=notes.image_prompt,
         characters_in_scene=[entry["name"] for entry in notes.characters],
+    bring_back(state, entity_context, chapter_number)
         choices=list(notes.choices),
         text_model_used=draft.text_model_used,
         entity_context=entity_context,

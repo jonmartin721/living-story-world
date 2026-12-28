@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, AsyncIterator, NamedTuple, Optional
+from typing import Annotated, AsyncIterator, NamedTuple, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -32,6 +32,7 @@ class Shown(BaseModel):
     description: Optional[str] = None
     looks: Optional[str] = None
     status: Optional[str] = None
+    other_names: Optional[list[str]] = None  # Has more once another one was joined with it
 
 
 class PlaceCorrection(BaseModel):
@@ -140,8 +141,8 @@ def _entry(state: WorldState, kind: Kind, entry_id: str) -> Entry:
     return entry
 
 
-def _refuse_other(now: Optional[str], shown: Optional[str]) -> None:
-    if (now or "") != (shown or ""):
+def _refuse_other(now: Union[str, list[str], None], shown: Union[str, list[str], None]) -> None:
+    if (now or None) != (shown or None):
         raise HTTPException(status_code=409, detail="This was changed somewhere else in the meantime. Take a look, then try again.")
 
 

@@ -59,9 +59,18 @@ describe("api client", () => {
       name: "Mara",
       looks: "tall",
     };
-    world.state.characters.bryn = { id: "bryn", name: "Bryn" };
+    world.state.characters.bryn = {
+      id: "bryn",
+      name: "Bryn",
+      other_names: ["Olin"],
+    };
     world.state.locations.mill = { id: "mill", name: "The Mill" };
-    const nothing = { description: null, looks: null, status: null };
+    const nothing = {
+      description: null,
+      looks: null,
+      status: null,
+      other_names: null,
+    };
     const changes = { looks: "short", status: "at sea" };
     await api.correctEntry(world, "characters", "mara/vell", changes);
     await api.joinEntries(world, "characters", "mara/vell", "bryn", {});
@@ -83,7 +92,7 @@ describe("api client", () => {
         `${mara}/join?latest=chapter-0002.md`,
         {
           into: "bryn",
-          into_shown: { ...nothing, name: "Bryn" },
+          into_shown: { ...nothing, name: "Bryn", other_names: ["Olin"] },
           changes: { shown: { ...nothing, name: "Mara", looks: "tall" } },
         },
       ],

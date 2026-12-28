@@ -252,6 +252,44 @@ class TestForget:
         assert list(version.after["characters"]) == ["tomas-green", "captain-tomas"]
         assert version.chapter.characters_in_scene == ["Tomas Green", "Captain Tomas"]
 
+    def test_someone_who_could_be_two_people_now_stays(self):
+        """Ids only have the letters a to z, so the first of the two has the id that was taken before."""
+        one, *two = "\u674e", "\u674e \u660e", "\u674e \u534e"
+        apart = after(1, Character(id="world", name=one))
+        people = [Character(id=id, name=name) for id, name in zip(("world", "world-2"), two)]
+        state = story(*people, chapters=[chapter(1, *two, versions=[apart])])
+        forget(state, "characters", "world")
+        (version,) = state.chapters[0].other_versions
+        assert [item["name"] for item in version.after["characters"].values()] == [one]
+        assert version.chapter.characters_in_scene == [one]
+
+    @pytest.mark.parametrize("renamed", [False, True])
+    def test_both_of_two_joined_people_are_found_in_another_version(self, renamed):
+        apart = after(1, person("Captain Tomas"), person("Lea Smith"))
+
+        def joined():
+            state = story(person("Tomas"), person("Lea"), chapters=[chapter(1, "Tomas", "Lea", versions=[apart])])
+            join(state, "characters", "tomas", "lea")
+            if renamed:
+                correct(state, "characters", "lea", {"name": "Nora"})
+            return state
+
+        state = joined()
+        use_version(state, 1)
+        assert names(state) == ["Nora" if renamed else "Lea"]
+        state = joined()
+        forget(state, "characters", "lea")
+        use_version(state, 1)
+        assert names(state) == [] and state.chapters[0].characters_in_scene == []
+
+    def test_two_people_are_not_both_taken_for_one_half_of_a_join(self):
+        two = after(1, person("Tomas Green"), person("Captain Tomas"))
+        state = story(person("Tomas"), person("Lea"), chapters=[chapter(1, "Tomas", "Lea", versions=[two])])
+        join(state, "characters", "tomas", "lea")
+        forget(state, "characters", "lea")
+        use_version(state, 1)
+        assert names(state) == ["Tomas Green", "Captain Tomas"]
+
     def test_an_entry_without_a_name_can_be_forgotten(self):
         nobody = Character(id="x", name="")
         state = story(nobody, chapters=[chapter(1, before=entities(nobody))])
@@ -423,6 +461,17 @@ class TestApi:
         assert send("POST", "characters/tomas/join", into="ines", into_shown=now).status_code == 204
         assert send("DELETE", "characters/ines", **now).status_code == 204
         assert not load_world("harbor")[1].characters
+
+    @pytest.mark.parametrize("kind", ["characters", "locations"])
+    def test_a_join_from_another_page_is_not_deleted(self, send, stored_world, kind):
+        cfg, state, _ = load_world("harbor")
+        state.locations = {name: Location(id=name, name=name.title()) for name in ("tomas", "ines")}
+        save_world("harbor", cfg, state)
+        before = {"name": "Ines", "description": "Old", "other_names": []}
+        assert send("PUT", f"{kind}/ines", description="Old").status_code == 204
+        assert send("POST", f"{kind}/tomas/join", into="ines", into_shown=before).status_code == 204
+        assert send("DELETE", f"{kind}/ines", **before).status_code == 409
+        assert send("DELETE", f"{kind}/ines", **{**before, "other_names": ["Tomas"]}).status_code == 204
 
     def test_two_entries_are_only_joined_on_request(self, send):
         refused = send("PUT", "characters/tomas", name="Ines")

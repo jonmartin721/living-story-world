@@ -79,12 +79,19 @@ function shown(
   world: WorldDetail,
   kind: EntryKind,
   id: string,
-  fields: string[] = ["name", "description", "looks", "status"],
+  fields: string[] = [
+    "name",
+    "description",
+    "looks",
+    "status",
+    "other_names",
+  ],
 ) {
-  const entry: { [field in keyof Correction]?: string | null } =
-    world.state[kind][id];
+  const entry = new Map<string, unknown>(
+    Object.entries(world.state[kind][id]),
+  );
   return Object.fromEntries(
-    fields.map((field) => [field, entry[field as keyof Correction] ?? null]),
+    fields.map((field) => [field, entry.get(field) ?? null]),
   );
 }
 

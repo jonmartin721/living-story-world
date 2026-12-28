@@ -42,6 +42,11 @@ def _is_part_of(short: str, full: str) -> bool:
 
 def same_name(one: str, other: str) -> bool:
     """Whether two names are the same apart from capitals, articles and the order of the words."""
+def may_be(one: str, other: str) -> bool:
+    """Whether one of the names only leaves out a surname or title of the other."""
+    return _is_part_of(one, other) or _is_part_of(other, one)
+
+
     words = set(_words(one)), set(_words(other))
     if any(words):
         return words[0] == words[1]
@@ -61,7 +66,7 @@ def find_entry(entries: dict, name: str, *, partial: bool = False):
     similar = [
         entry
         for entry in entries.values()
-        if any(_is_part_of(name, known) or _is_part_of(known, name) for known in (entry.name, *entry.other_names))
+        if any(may_be(name, known) for known in (entry.name, *entry.other_names))
     ]
     return similar[0] if len(similar) == 1 else None
 

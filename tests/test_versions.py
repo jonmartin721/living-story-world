@@ -302,6 +302,32 @@ class TestVersions:
         assert told == ["A smuggler"]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("person, place", [("Tomas", "Port"), ("Anton", "Hill")])
+    async def test_who_comes_back_in_the_next_chapter_has_their_corrections(self, client, stored_world, person, place):
+        slug = stored_world[0].slug
+        world, first = f"/api/worlds/{slug}", notes("Tomas")
+        first.locations = [{"name": "Port"}]
+        await write(slug, "Tomas waits.", first)
+        client.put(f"{world}/characters/tomas", json={"name": "Anton", "description": "A baker"})
+        client.put(f"{world}/locations/port", json={"name": "Hill", "description": "A cliff"})
+        await write(slug, "Lea waits.", notes("Lea"), rewrite=1)
+        again = notes(person)
+        again.locations = [{"name": place, "description": "New"}]
+        await write(slug, f"{person} arrives.", again, own_choice="Wait")
+
+        def corrected():
+            state = load_world(slug)[1]
+            entries = [*state.characters.values(), *state.locations.values()]
+            return [(entry.name, entry.description, entry.other_names) for entry in entries if entry.name != "Lea"]
+
+        both = [("Anton", "A baker", ["Tomas"]), ("Hill", "A cliff", ["Port"])]
+        assert corrected() == both and load_world(slug)[1].absent_characters == {}
+        client.delete(f"{world}/chapters/2")
+        assert corrected() == []
+        assert client.put(f"{world}/chapters/1/version", json={"version": 1}).status_code == 200
+        assert corrected() == both
+
+    @pytest.mark.asyncio
     async def test_corrections_are_gone_with_the_last_chapter_they_were_about(self, client, stored_world):
         slug = stored_world[0].slug
         chapters = f"/api/worlds/{slug}/chapters"
