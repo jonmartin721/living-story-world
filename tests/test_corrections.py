@@ -295,6 +295,18 @@ class TestForget:
         assert names(WorldState.from_dict(version.after)) == ["Mary Jane", "Mary Green"]
         assert version.chapter.characters_in_scene == ["Mary Jane", "Mary Green"]
 
+    def test_someone_with_the_first_name_of_somebody_who_was_joined_stays(self):
+        others = after(1, person("Tomas Black"), person("Tomas Green"))
+        state = story(person("Tomas"), person("The Pilot"), chapters=[chapter(1, "Tomas", "The Pilot", versions=[others])])
+        join(state, "characters", "the-pilot", "tomas")
+        correct(state, "characters", "tomas", {"name": "Tomas Black"})
+        earlier = WorldState.from_dict(others.after)
+        keep_corrections(earlier, state, 1)
+        assert names(earlier) == ["Tomas Black", "Tomas Green"]
+        forget(state, "characters", "tomas")
+        (version,) = state.chapters[0].other_versions
+        assert names(WorldState.from_dict(version.after)) == ["Tomas Green"]
+
     def test_two_people_are_not_both_taken_for_one_half_of_a_join(self):
         two = after(1, person("Tomas Green"), person("Captain Tomas"))
         state = story(person("Tomas"), person("Lea"), chapters=[chapter(1, "Tomas", "Lea", versions=[two])])
@@ -352,7 +364,8 @@ class TestKeep:
             rewritten = story(person(name, description="Ines's nephew"))
             keep_corrections(rewritten, now, 1)
             (anton,) = rewritten.characters.values()
-            assert (anton.name, anton.description, anton.other_names) == ("Anton", None, ["Tomas"])
+            written = ["Tomas", *([name] if name == "Captain Tomas" else [])]
+            assert (anton.name, anton.description, anton.other_names) == ("Anton", None, written)
             assert set(anton.corrected) == {"name", "description"}
 
     def test_a_place_with_a_similar_name_is_another_one(self):

@@ -335,6 +335,8 @@ class TestVersions:
         client.put(f"{world}/characters/tomas", json={"name": "Anton", "description": "A baker"})
         await write(slug, "Two wait.", notes("Captain Tomas", "Tomas Green"), rewrite=1)
         await write(slug, "A pilot arrives.", notes("Tomas Black"), own_choice="Wait")
+        await write(slug, "Nobody comes.", notes("Lea"), rewrite=2)
+        client.put(f"{world}/chapters/2/version", json={"version": 1})
         pilot = load_world(slug)[1].characters["tomas-black"]
         assert (pilot.name, pilot.description, pilot.other_names) == ("Tomas Black", None, [])
         client.delete(f"{world}/characters/tomas-black")
@@ -342,6 +344,42 @@ class TestVersions:
         client.put(f"{world}/chapters/1/version", json={"version": 1})
         (anton,) = load_world(slug)[1].characters.values()
         assert (anton.name, anton.description) == ("Anton", "A baker")
+
+    @pytest.mark.asyncio
+    async def test_two_people_do_not_become_the_halves_of_an_older_join(self, client, stored_world):
+        slug = stored_world[0].slug
+        world = f"/api/worlds/{slug}"
+        await write(slug, "Both wait.", notes("Mary", "Jane"))
+        client.post(f"{world}/characters/mary/join", json={"into": "jane"})
+        await write(slug, "Lea waits.", notes("Lea"), rewrite=1)
+        await write(slug, "Two arrive.", notes("Mary Green", "Jane Doe"), own_choice="Wait")
+        await write(slug, "Rob arrives.", notes("Rob"), rewrite=2)
+        client.put(f"{world}/chapters/2/version", json={"version": 1})
+        assert [person.name for person in load_world(slug)[1].characters.values()] == ["Lea", "Mary Green", "Jane Doe"]
+
+    @pytest.mark.asyncio
+    async def test_the_same_name_goes_before_a_similar_one(self, client, stored_world):
+        slug = stored_world[0].slug
+        world = f"/api/worlds/{slug}"
+        await write(slug, "Jane waits.", notes("Jane"))
+        client.put(f"{world}/characters/jane", json={"description": "A baker"})
+        await write(slug, "Lea waits.", notes("Lea"), rewrite=1)
+        await write(slug, "Jane Doe arrives.", notes("Jane Doe"), own_choice="Wait")
+        client.put(f"{world}/characters/jane-doe", json={"name": "Nora"})
+        await write(slug, "Jane arrives.", notes("Jane"), rewrite=2)
+        _, jane = load_world(slug)[1].characters.values()
+        assert (jane.name, jane.description) == ("Jane", "A baker")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("found", [("Tomas", "Captain Tomas"), ("Captain Tomas", "Tomas")])
+    async def test_the_order_of_the_notes_makes_no_difference(self, client, stored_world, found):
+        slug = stored_world[0].slug
+        await write(slug, "Tomas waits.", notes("Captain Tomas"))
+        client.put(f"/api/worlds/{slug}/characters/captain-tomas", json={"name": "Anton", "looks": "An eye patch"})
+        await write(slug, "Lea waits.", notes("Lea"), rewrite=1)
+        await write(slug, "Tomas arrives.", notes(*found), own_choice="Wait")
+        _, anton = load_world(slug)[1].characters.values()
+        assert (anton.name, anton.looks) == ("Anton", "An eye patch")
 
     @pytest.mark.asyncio
     async def test_corrections_are_gone_with_the_last_chapter_they_were_about(self, client, stored_world):

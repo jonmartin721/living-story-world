@@ -459,8 +459,8 @@ def persist_generated_chapter(
     chapter_number: int,
 ) -> Chapter:
     entity_context = state.entities()
+    bring_back(state, notes, chapter_number)
     remember(state, notes, chapter_number)
-    bring_back(state, entity_context, chapter_number)
 
     chapters_dir = base_dir / "chapters"
     # Every chapter and version has a name of its own, which tells them apart on a page that is out of date.
