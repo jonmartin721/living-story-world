@@ -35,6 +35,8 @@ Living Storyworld writes an illustrated story one chapter at a time. You decide 
   <sub>One chapter with its illustration, sped up. It took 48 seconds with Muse Glimmer 1.5 30B on a 32 GB graphics card.</sub>
 </p>
 
+https://github.com/user-attachments/assets/f5c724b2-7fde-4249-aff3-cf1baee77312
+
 ## What it does
 
 ### Characters keep their faces
