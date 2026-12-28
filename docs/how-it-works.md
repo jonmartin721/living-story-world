@@ -34,7 +34,7 @@ Models get things wrong when they take these notes, so you can correct them in *
 
 | Request | What it does |
 | --- | --- |
-| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person. A name that someone else has, or had in earlier chapters, is refused |
+| `PUT /api/worlds/{slug}/characters/{id}` with any of `{"name":"...","description":"...","looks":"...","status":"..."}` | Changes a person |
 | `PUT /api/worlds/{slug}/locations/{id}` with `{"name":"...","description":"..."}` | Changes a place |
 | `POST /api/worlds/{slug}/characters/{id}/join` or `/locations/{id}/join` with `{"into":"..."}` | Makes two entries one. The second keeps its details and gets the ones it has none of. `"changes":{...}` corrects the first one before that, in the same step |
 | `DELETE /api/worlds/{slug}/characters/{id}` or `/locations/{id}` | Removes a person with their portrait, or a place |
@@ -52,6 +52,8 @@ What you've corrected is marked, so later chapters don't change it. Only a perso
 Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again. Someone you've corrected who isn't in the version you choose is set aside in `world.json`, for the next version or chapter they are in.
 
 Between versions, people and places only count as the same if the notes have the same name for them, also after you've changed it. If one version has Tomas and another has Captain Tomas, a correction to the first doesn't change the second, and neither does deleting him.
+
+A new name is refused if another person or place has it, or had it in earlier chapters. It's also refused if a version of a chapter has both that person and somebody else with the name, because they couldn't be told apart there. The same goes for the name that's left when you join two entries.
 
 ## Writing a chapter
 

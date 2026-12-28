@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from living_storyworld.api.world_operations import world_operation
-from living_storyworld.corrections import NameTakenError, correct, forget, join, keep_corrections
+from living_storyworld.corrections import NameTakenError, bring_back, correct, forget, join, keep_corrections
 from living_storyworld.memory import people_in, people_of, remember, story_so_far
 from living_storyworld.models import Chapter, ChapterNotes, ChapterVersion, Character, Location, WorldConfig, WorldState
 from living_storyworld.prompts import Revision, chapter_messages, plan_messages
@@ -140,6 +140,25 @@ class TestCorrect:
             correct(state, "characters", "the-baker", {"name": "ines"})
         assert state.to_dict() == before
 
+    @pytest.mark.parametrize("kind", ["characters", "locations"])
+    def test_a_name_is_refused_if_another_version_would_have_it_twice(self, kind):
+        def cards(*names):
+            made = [person(name) if kind == "characters" else Location(id=name.lower(), name=name) for name in names]
+            return WorldState(**{kind: {card.id: card for card in made}})
+
+        state = cards("Nora", "Olin")
+        state.chapters.append(chapter(1, versions=[ChapterVersion(chapter(1), cards("Nora", "Ada").entities())]))
+        before = state.to_dict()
+        with pytest.raises(NameTakenError, match="Another version of a chapter has both Nora and Ada. Choose another name."):
+            correct(state, kind, "nora", {"name": "Ada"})
+        assert state.to_dict() == before
+        # Olin isn't in the other version. Once he and Nora are one, he would be.
+        correct(state, kind, "olin", {"name": "Ada"})
+        before = state.to_dict()
+        with pytest.raises(NameTakenError, match="has both Nora and Ada"):
+            join(state, kind, "nora", "olin")
+        assert state.to_dict() == before
+
     def test_someone_without_a_name_can_get_one(self):
         state = story(Character(id="x", name=""), chapters=[chapter(1)])
         correct(state, "characters", "x", {"name": "Mara"})
@@ -246,18 +265,21 @@ class TestForget:
         use_version(state, 1)
         assert names(state) == state.chapters[0].characters_in_scene == ["Tomas"]
 
-    @pytest.mark.parametrize("undone", [False, True])
-    def test_a_new_name_does_not_join_two_people_in_another_version(self, undone):
-        places = [Location(id="hall", name="The Hall"), Location(id="cafe", name="The Cafe")]
-        both = after(1, person("Ada", description="A pilot"), person("Nora"), places=places)
-        state = story(person("Nora"), places=places[1:], chapters=[chapter(1, "Nora", versions=[both])])
-        for kind, key, old, new in (("characters", "nora", "Nora", "Ada"), ("locations", "cafe", "The Cafe", "The Hall")):
-            for name in (new, old) if undone else (new,):
-                correct(state, kind, key, {"name": name})
-            forget(state, kind, key)
-        use_version(state, 1)
-        assert [(item.name, item.description) for item in state.characters.values()] == [("Ada", "A pilot")]
-        assert state.chapters[0].characters_in_scene == ["Ada"] and list(state.locations) == ["hall"]
+    def test_a_short_name_is_not_about_somebody_else_then(self):
+        ada, ben = person("Ada Stone"), person("Ben Stone")
+        chapters = [chapter(1, "Stone", "Ben Stone", versions=[after(1, ada, ben, cast=["Stone", "Ada Stone"])])]
+        state = story(ada, ben, chapters=chapters)
+        forget(state, "characters", "ada-stone")
+        assert state.chapters[0].characters_in_scene == ["Ben Stone"]
+        assert state.chapters[0].other_versions[0].chapter.characters_in_scene == []
+
+    def test_a_short_name_from_before_they_were_in_the_story_stays(self):
+        jane, mary = person("Jane Doe"), person("Mary Jane")
+        chapters = [chapter(1, "Jane"), chapter(2, "Jane", before=entities(jane)), chapter(3, before=entities(jane, mary))]
+        state = story(jane, mary, chapters=chapters)
+        forget(state, "characters", "mary-jane")
+        assert [item.characters_in_scene for item in state.chapters] == [["Jane"], [], []]
+        assert [item.name for item in people_of(state.chapters[0], state)] == ["Jane Doe"]
 
     def test_a_relative_in_another_version_stays_whatever_the_new_name_is(self):
         ben = after(1, person("Ben Stone", portrait="ben.png"))
@@ -292,21 +314,19 @@ class TestForget:
         assert [item["name"] for item in version.after["characters"].values()] == [one]
         assert version.chapter.characters_in_scene == [one]
 
-    @pytest.mark.parametrize("renamed", [False, True])
-    def test_both_of_two_joined_people_are_found_in_another_version(self, renamed):
+    @pytest.mark.parametrize("name", ["Lea", "Mira"])
+    def test_both_of_two_joined_people_are_found_in_another_version(self, name):
         apart = after(1, person("Tomas"), person("Lea"), person("Nora", description="A cook"))
 
         def joined():
             state = story(person("Tomas"), person("Lea"), chapters=[chapter(1, "Tomas", "Lea", versions=[apart])])
             join(state, "characters", "tomas", "lea")
-            if renamed:
-                correct(state, "characters", "lea", {"name": "Nora"})
+            correct(state, "characters", "lea", {"name": name})
             return state
 
         state = joined()
         use_version(state, 1)
-        # They only get a name that nobody else has there.
-        assert [(item.name, item.description) for item in state.characters.values()] == [("Lea", None), ("Nora", "A cook")]
+        assert [(item.name, item.description) for item in state.characters.values()] == [(name, None), ("Nora", "A cook")]
         state = joined()
         forget(state, "characters", "lea")
         use_version(state, 1)
@@ -495,6 +515,31 @@ class TestKeep:
         assert [item.description for item in earlier.characters.values()] == ["Her uncle", "A smuggler"]
 
 
+    @pytest.mark.parametrize("cast", [("Nora", "Ada"), ("Ada", "Nora")])
+    def test_somebody_else_keeps_their_name(self, cast):
+        """A rename like this is refused now."""
+        now = story(person("Nora", noted_as=["Nora"], corrected=["name"]), person("Ada", description="A pilot"))
+        now.characters["nora"].name = "Ada"
+        now.absent_characters["ada"] = now.characters.pop("ada")
+        now.absent_characters["ada"].corrected = ["description"]
+        earlier = story(*map(person, cast))
+        keep_corrections(earlier, now, 1)
+        assert [(item.name, item.description) for item in earlier.characters.values()] == [
+            (name, "A pilot" if name == "Ada" else None) for name in cast
+        ]
+
+    def test_all_names_of_someone_who_was_joined_come_back(self):
+        """The name they have now is taken by somebody else here."""
+        june = person("June", other_names=["Mira", "The Captain"], noted_as=["Mira", "The Captain"], corrected=["name"], joined=True)
+        state = story(person("June", description="A cook"))
+        state.absent_characters["mira"] = june
+        for number, name in enumerate(("The Captain", "Mira"), 2):
+            notes = ChapterNotes(characters=[{"name": name, "status": f"In chapter {number}"}])
+            bring_back(state, notes, number)
+            remember(state, notes, number)
+        assert [(item.name, item.status) for item in state.characters.values()] == [("June", None), ("The Captain", "In chapter 3")]
+
+
 class TestApi:
     @pytest.fixture
     def send(self, stored_world, monkeypatch):
@@ -566,6 +611,16 @@ class TestApi:
         assert send("POST", "characters/ines/join", into="ines").status_code == 400
         assert send("POST", "locations/mill/join", into="ines").status_code == 404
         assert send("POST", "characters/tomas/join", into="ines").status_code == 404
+
+    def test_a_join_says_why_the_name_is_refused(self, send):
+        cfg, state, _ = load_world("harbor")
+        state.chapters[0].other_versions = [after(1, person("Ines"), person("Ada"))]
+        save_world("harbor", cfg, state)
+        assert send("PUT", "characters/tomas", name="Ada").status_code == 204
+        before = load_world("harbor")[1].to_dict()
+        answer = send("POST", "characters/ines/join", into="tomas")
+        assert answer.status_code == 409 and "has both Ines and Ada" in answer.json()["detail"]
+        assert load_world("harbor")[1].to_dict() == before
 
     def test_joining_changes_everything_or_nothing(self, send, stored_world):
         changes = {"status": "at sea", "shown": {"status": None}}

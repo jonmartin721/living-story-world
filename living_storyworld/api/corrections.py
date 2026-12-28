@@ -129,7 +129,10 @@ async def _changing(page: Page) -> AsyncIterator[WorldState]:
             check_latest(state, page.latest)
         except StoryChangedError as exc:
             raise HTTPException(status_code=409, detail=exc.explain()) from exc
-        yield state
+        try:
+            yield state
+        except NameTakenError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         await run_in_threadpool(save_world, page.slug, cfg, state, dirs)
         await run_in_threadpool(delete_unused_pictures, dirs["base"], state)
 
@@ -161,10 +164,7 @@ def _change(state: WorldState, kind: Kind, entry_id: str, request: PlaceCorrecti
     if changes.get("name") == "":
         raise HTTPException(status_code=400, detail="Enter a name.")
     _refuse_changed(_entry(state, kind, entry_id), request.shown)
-    try:
-        correct(state, kind, entry_id, {field: value or None for field, value in changes.items()})
-    except NameTakenError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    correct(state, kind, entry_id, {field: value or None for field, value in changes.items()})
 
 
 async def _join(page: Page, kind: Kind, entry_id: str, request: JoinPlaces) -> None:

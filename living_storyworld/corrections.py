@@ -23,13 +23,7 @@ KINDS: tuple[Kind, ...] = ("characters", "locations")
 
 
 class NameTakenError(ValueError):
-    def __init__(self, other: Entry, name: str) -> None:
-        if same_name(other.name, name):
-            reason = f"{other.name} already exists. Choose another name, or join the two."
-        else:
-            # The old chapters would be about both.
-            reason = f"Earlier chapters call {other.name} {name}. Choose another name."
-        super().__init__(reason)
+    """Somebody else has the name, here or in another version of a chapter."""
 
 
 def correct(state: WorldState, kind: Kind, key: str, changes: dict[str, Optional[str]]) -> None:
@@ -40,8 +34,13 @@ def correct(state: WorldState, kind: Kind, key: str, changes: dict[str, Optional
     if name := changes.get("name"):
         hidden = (other for other in getattr(state, f"absent_{kind}").values() if not same_name(other.name, name))
         for other in (*entries.values(), *hidden):
-            if other is not entry and find_entry({"": other}, name):
-                raise NameTakenError(other, name)
+            if other is entry or not find_entry({"": other}, name):
+                continue
+            if same_name(other.name, name):
+                raise NameTakenError(f"{other.name} already exists. Choose another name, or join the two.")
+            # The old chapters would be about both.
+            raise NameTakenError(f"Earlier chapters call {other.name} {name}. Choose another name.")
+        _refuse_name_of_another(state, kind, name, entry)
         if kind == "characters":
             _spell_out_casts(state)
         entry.other_names = [other for other in _used_names(state, kind, entry) if other != name]
@@ -58,6 +57,7 @@ def join(state: WorldState, kind: Kind, key: str, into: str) -> None:
     """Make two entries for the same person or place one. The second keeps its details."""
     entries: Entries = getattr(state, kind)
     kept, other = entries[into], entries[key]
+    _refuse_name_of_another(state, kind, kept.name, kept, other)
     if kind == "characters":
         _spell_out_casts(state)
     kept.other_names = _unique([*kept.other_names, *_used_names(state, kind, other)])
@@ -78,8 +78,15 @@ def forget(state: WorldState, kind: Kind, key: str) -> None:
     absent: Entries = getattr(state, f"absent_{kind}")
     entry = entries[key]
     if kind == "characters":
-        for chapter, mentions in _casts_with(state, entry):
-            chapter.characters_in_scene = [mention for mention in chapter.characters_in_scene if mention not in mentions]
+        for chapter, people, others in _casts_with(state, entry):
+            if _is_before(chapter, state, entry):
+                continue
+            # Without them, a short name could suddenly be about somebody else.
+            chapter.characters_in_scene = [
+                mention
+                for mention in chapter.characters_in_scene
+                if find_entry(people, mention, partial=True) is find_entry(others, mention, partial=True)
+            ]
     for stored in _copies(state, kind):
         for stored_key in _keys_of(entry, stored, entries, absent):
             del stored[stored_key]
@@ -113,7 +120,7 @@ def bring_back(state: WorldState, notes: ChapterNotes, chapter: int) -> None:
                 continue
             del absent[next(key for key, entry in absent.items() if entry is aside)]
             back = type(aside)(id=new_id(entries, name), name=name)
-            _apply(back, aside, chapter, name_is_free=not find_entry(entries, aside.name))
+            _apply(back, aside, chapter, [other for entry in entries.values() for other in _names(entry)])
             entries[back.id] = back
 
 
@@ -144,16 +151,17 @@ def _keep(entries: Entries, latest: Entries, aside: Entries, chapter: int) -> se
             corrected[key] = entry
         else:
             _merge(entries[first], entries.pop(key))
-    taken = [entry.name for key, entry in entries.items() if key not in corrected]
+    renamed = [key for key, entry in corrected.items() if "name" in entry.corrected]
+    names = {key: _names(entry) for key, entry in entries.items() if key not in renamed}
     for key, entry in corrected.items():
-        name_is_free = not any(same_name(entry.name, name) for name in taken)
-        _apply(entries[key], entry, chapter, name_is_free)
-        taken.append(entries[key].name)
+        _apply(entries[key], entry, chapter, [name for other in names if other != key for name in names[other]])
+        names[key] = _names(entries[key])
     return {id(entry) for entry in corrected.values()}
 
 
-def _apply(entry: Entry, now: Entry, chapter: int, name_is_free: bool) -> None:
-    fields = [field for field in now.corrected if field != "name" or name_is_free]
+def _apply(entry: Entry, now: Entry, chapter: int, taken: list[str]) -> None:
+    """Give an entry the corrections there are now, but none of the names that others have there."""
+    fields = [field for field in now.corrected if field != "name" or not _is_in(now.name, taken)]
     if isinstance(entry, Character) and isinstance(now, Character):
         entry.looks = now.looks or entry.looks
         if now.portrait or now.joined:
@@ -161,10 +169,10 @@ def _apply(entry: Entry, now: Entry, chapter: int, name_is_free: bool) -> None:
             entry.previous_portrait, entry.previous_looks = now.previous_portrait, now.previous_looks
         if entry.last_seen != now.last_seen or (now.last_seen or 0) >= chapter:
             fields = [field for field in fields if field != "status"]
-    if "name" in fields:
-        entry.other_names = _unique([*entry.other_names, *now.other_names])
     for field in fields:
         setattr(entry, field, getattr(now, field))
+    earlier = [name for name in (*entry.other_names, *now.other_names) if name != entry.name and not _is_in(name, taken)]
+    entry.other_names = _unique(earlier)
     entry.corrected = _unique([*entry.corrected, *fields])
     entry.noted_as = now.noted_as or entry.noted_as
     entry.joined = entry.joined or now.joined
@@ -182,6 +190,25 @@ def _merge(kept: Entry, other: Entry) -> None:
         kept.corrected = [field for field in kept.corrected if field != "status"]
         kept.corrected += [field for field in other.corrected if field == "status"]
     kept.last_seen = max(kept.last_seen or 0, other.last_seen or 0) or None
+
+
+def _refuse_name_of_another(state: WorldState, kind: Kind, name: str, *owners: Entry) -> None:
+    """Refuse a name that would be for two people or places in a version of a chapter that has them both."""
+    entries, absent = getattr(state, kind), getattr(state, f"absent_{kind}")
+    for stored in _copies(state, kind):
+        theirs = [key for owner in owners for key in _keys_of(owner, stored, entries, absent)]
+        others = [item for key, item in stored.items() if key not in theirs]
+        if theirs and any(_is_in(name, [item["name"], *item.get("other_names", ())]) for item in others):
+            both = f"{stored[theirs[0]]['name']} and {name}"
+            raise NameTakenError(f"Another version of a chapter has both {both}. Choose another name.")
+
+
+def _names(entry: Entry) -> list[str]:
+    return [entry.name, *entry.other_names]
+
+
+def _is_in(name: str, names: Iterable[str]) -> bool:
+    return any(same_name(name, other) for other in names)
 
 
 def _noted_as(entry: Union[Entry, dict]) -> list[str]:
@@ -208,7 +235,7 @@ def _now(key: str, stored: Union[Entry, dict], entries: Mapping[str, Entry]) -> 
     names, same = _noted_as(stored), entries.get(key)
     if same and _noted_as(same) == names:
         return same
-    found = [entry for entry in entries.values() if any(same_name(one, other) for one in names for other in _noted_as(entry))]
+    found = [entry for entry in entries.values() if any(_is_in(name, _noted_as(entry)) for name in names)]
     return same if any(entry is same for entry in found) else next(iter(found), None)
 
 
@@ -232,17 +259,27 @@ def _used_names(state: WorldState, kind: Kind, entry: Entry) -> list[str]:
     written = _noted_as(entry)
     written += [stored[key]["name"] for stored in _copies(state, kind) for key in _keys_of(entry, stored, entries, absent)]
     if isinstance(entry, Character):
-        written += [mention for _, mentions in _casts_with(state, entry) for mention in mentions]
-    given = "name" in entry.corrected and not any(same_name(entry.name, name) for name in written)
+        for chapter, people, others in _casts_with(state, entry):
+            found = {mention: find_entry(people, mention, partial=True) for mention in chapter.characters_in_scene}
+            theirs = [person for key, person in people.items() if key not in others]
+            written += [mention for mention, person in found.items() if person in theirs]
+    given = "name" in entry.corrected and not _is_in(entry.name, written)
     return _unique([*entry.other_names, *([] if given else [entry.name])])
 
 
-def _casts_with(state: WorldState, entry: Entry) -> Iterator[tuple[Chapter, set[str]]]:
-    """Every chapter and other version, with the names in its cast that are about someone."""
+def _casts_with(state: WorldState, entry: Entry) -> Iterator[tuple[Chapter, dict[str, Character], dict[str, Character]]]:
+    """Every chapter and other version with the people its cast is about, and the same without someone."""
     for chapter, people in _casts(state):
-        them = [people[key] for key in _keys_of(entry, people, state.characters, state.absent_characters)]
-        found = {mention: find_entry(people, mention, partial=True) for mention in chapter.characters_in_scene}
-        yield chapter, {mention for mention, person in found.items() if any(person is one for one in them)}
+        theirs = _keys_of(entry, people, state.characters, state.absent_characters)
+        yield chapter, people, {key: person for key, person in people.items() if key not in theirs}
+
+
+def _is_before(chapter: Chapter, state: WorldState, entry: Entry) -> bool:
+    """Whether someone was not in the story yet after a chapter. The next one has who was."""
+    then = [later.entity_context for one, later in zip(state.chapters, state.chapters[1:]) if one is chapter]
+    if not then or then[0] is None:
+        return False
+    return not _keys_of(entry, then[0].get("characters", {}), state.characters, state.absent_characters)
 
 
 def _casts(state: WorldState) -> Iterator[tuple[Chapter, dict[str, Character]]]:
