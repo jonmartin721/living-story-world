@@ -146,6 +146,7 @@ class TestRemember:
             ("A", "Agent A", True),
             ("The Baker", "An", False),
             ("An old woman", "An", False),
+            ("An Old Woman", "An", False),
             ("A guard", "A", False),
             ("Hollis Finch", "Hollis", True),
             ("Hollis", "Hollis of the Orchard", True),
@@ -206,20 +207,23 @@ class TestRemember:
             "Alice Bennett": "Alice Bennett is here.",
         }
 
-    @pytest.mark.parametrize("before", ["Dr Anne Stone", "Dr Stone"])
-    @pytest.mark.parametrize("reverse", [False, True])
-    def test_somebody_new_with_the_first_name_from_a_correction_is_somebody_else(self, before, reverse):
-        anna = Character(id="anne", name="Anna", other_names=["Dr Anne Stone"])
-        state = WorldState(characters={anna.id: anna})
-        found = [{"name": name, "status": f"{name} is here."} for name in (before, "Anna Reed")]
-        remember(state, ChapterNotes(characters=found[::-1] if reverse else found), 2)
-        assert {person.name: person.status for person in state.characters.values()} == {
-            "Anna": f"{before} is here.",
-            "Anna Reed": "Anna Reed is here.",
-        }
-        # Without her earlier name in the notes, more than the new one is still her.
-        remember(state, ChapterNotes(characters=[{"name": "Captain Anna"}]), 3)
-        assert (len(state.characters), anna.last_seen) == (2, 3)
+    @pytest.mark.parametrize(
+        "earlier, now, seen, same",
+        [
+            ("Dr Anne Stone", "Anna", "Anna Reed", False),
+            ("Dr Anne Stone", "Anna", "Anna Stone", True),
+            ("Dr Anne Stone", "Anna", "Captain Anna", True),
+            ("Ben Stone", "Stone", "Ada Stone", False),
+            ("Ben Stone", "Stone", "Dr Ben Stone", True),
+            ("Anne Gray", "Anne Lee", "Dr Anne Lee", True),
+            ("The Captain", "Anna", "Anna Reed", True),
+        ],
+    )
+    def test_a_new_name_can_only_get_the_surname_they_had(self, earlier, now, seen, same):
+        person = Character(id="known", name=now, other_names=[earlier], noted_as=[earlier])
+        state = WorldState(characters={person.id: person})
+        remember(state, ChapterNotes(characters=[{"name": seen}]), 2)
+        assert [item.name for item in state.characters.values()] == [now, *([] if same else [seen])]
 
     @pytest.mark.parametrize("found", [["Ada Stone", "Stone"], ["Stone", "Ada Stone"]])
     def test_a_name_can_get_shorter_and_longer_in_the_same_chapter(self, found):
@@ -323,10 +327,6 @@ def test_languages_without_spaces_get_less_of_the_story(story, tmp_path, monkeyp
     assert japanese < 8192 < longest(FILLER)
 
 
-def test_people_from_older_worlds_still_load():
-    old = {"characters": {"bryn": {"id": "bryn", "name": "Bryn", "description": "A lamplighter."}}}
-    person = WorldState.from_dict(json.loads(json.dumps(old))).characters["bryn"]
-    assert (person.status, person.last_seen) == (None, None)
 def test_the_status_of_people_from_older_worlds_is_what_is_true_now(tmp_path):
     """They don't say which chapter they were last in."""
     bryn = Character(id="bryn", name="Bryn", description="A lamplighter.", status="at sea")
@@ -334,6 +334,10 @@ def test_the_status_of_people_from_older_worlds_is_what_is_true_now(tmp_path):
     assert "- Bryn: A lamplighter. Now: at sea\n" in story_so_far(state, tmp_path, "", 4_000)
 
 
+def test_people_from_older_worlds_still_load():
+    old = {"characters": {"bryn": {"id": "bryn", "name": "Bryn", "description": "A lamplighter."}}}
+    person = WorldState.from_dict(json.loads(json.dumps(old))).characters["bryn"]
+    assert (person.status, person.last_seen) == (None, None)
 
 
 def test_long_chapter_with_single_line_breaks_still_gives_its_ending(story, tmp_path):

@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
@@ -49,7 +48,7 @@ def _is_part_of(short: str, full: str) -> bool:
     own = re.split(r"\sof\s", re.sub(r".*(?:['\u2019]s|s['\u2019])\s", "", full))[0]
     first, _, rest = own.partition(" ")
     # An Nguyen can be An, but an old woman can't.
-    if first.casefold() in ARTICLES and rest[:1].islower():
+    if first.casefold() in ARTICLES and (rest[:1].islower() or _is_title(rest.split(" ")[0])):
         own = rest
     words = set(_words(short))
     return bool(words) and words != set(_words(full)) and words <= set(_all_words(own))
@@ -59,8 +58,13 @@ def _is_similar(entry: Character | Location, name: str) -> bool:
     """Whether a name only leaves out or adds a surname or title.
 
     Nothing can be added to an earlier name: Ada Stone, who was Stone before a correction, is not Ben Stone.
+    If there is a surname among the earlier ones, no other can be added to the name they have now: Anna, who
+    was Anne Stone, is not Anna Reed.
     """
-    return _is_part_of(entry.name, name) or any(_is_part_of(name, known) for known in (entry.name, *entry.other_names))
+    if not _is_part_of(entry.name, name):
+        return any(_is_part_of(name, known) for known in (entry.name, *entry.other_names))
+    earlier = [set(_words(known)) - TITLES for known in (*entry.other_names, *entry.noted_as)]
+    return all(len(words) < 2 for words in earlier) or set(_words(name)) - TITLES <= set(_words(entry.name)).union(*earlier)
 
 
 def same_name(one: str, other: str) -> bool:
@@ -107,12 +111,8 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
 
     What the reader has corrected stays, even if it is empty now.
     """
-    renamed = [person for person in state.characters.values() if not person.joined and _is_noted_as_before(person, notes)]
     for entry in notes.characters:
         person = find_entry(state.characters, entry["name"], partial=True)
-        if person in renamed and not find_entry({"": person}, entry["name"]) and _is_part_of(person.name, entry["name"]):
-            # Dr Anne Stone, who the reader calls Anna, isn't Anna Reed as well.
-            person = None
         if person is None:
             person = Character(id=new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person
@@ -127,15 +127,6 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
             place = Location(id=new_id(state.locations, entry["name"]), name=entry["name"])
             state.locations[place.id] = place
         _fill(place, entry, "description")
-
-
-def _is_noted_as_before(person: Character, notes: ChapterNotes) -> bool:
-    """Whether the notes have someone by a name they only had before a correction."""
-    now = replace(person, other_names=[], noted_as=[])
-    return any(
-        find_entry({"": person}, entry["name"], partial=True) and not find_entry({"": now}, entry["name"], partial=True)
-        for entry in notes.characters
-    )
 
 
 def _fill(known: Character | Location, noted: dict[str, str], *fields: str) -> None:
