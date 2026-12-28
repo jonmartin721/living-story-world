@@ -14,7 +14,7 @@ from typing import Iterator, Optional
 from .chapter_text import CLOSING_MARKS, WIDE_ENDING, ends_with_abbreviation, paragraphs
 from .exceptions import LivingStoryworldError
 from .models import WorldState
-from .providers.speech import SpeechProvider, is_recording
+from .providers.speech import HEADER, SpeechProvider, is_recording
 from .settings import UserSettings
 from .storage import make_folder, read_json, write_bytes, write_json
 
@@ -127,7 +127,7 @@ def narration_dir(base_dir: Path, filename: str) -> Path:
 def _is_recorded(audio: Path) -> bool:
     try:
         with audio.open("rb") as file:
-            return is_recording(file.read(4))
+            return is_recording(file.read(HEADER + 1))
     except OSError:
         return False
 

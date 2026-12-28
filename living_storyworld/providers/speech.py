@@ -53,9 +53,14 @@ class Speech:
     words: list[tuple[str, float]] = field(default_factory=list)
 
 
+# In bytes. A file with only this much has no sound in it.
+HEADER = 10
+
+
 def is_recording(data: bytes) -> bool:
     """Whether data begins like a sound file. Some servers send another kind than the one they are asked for."""
-    return data.startswith((b"ID3", b"RIFF", b"OggS", b"fLaC")) or (data[:1] == b"\xff" and data[1:2] >= b"\xe0")
+    known = data.startswith((b"ID3", b"RIFF", b"OggS", b"fLaC")) or (data[:1] == b"\xff" and data[1:2] >= b"\xe0")
+    return known and len(data) > HEADER
 
 
 def _kokoro_voice(voice_id: str) -> Optional[Voice]:

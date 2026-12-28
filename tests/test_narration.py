@@ -13,7 +13,7 @@ from living_storyworld.exceptions import LivingStoryworldError
 from living_storyworld.models import Chapter
 from living_storyworld.narration import PART_LENGTH, sentence_starts, split_chapter, split_sentences
 from living_storyworld.providers import discovery
-from living_storyworld.providers.speech import SpeechProvider
+from living_storyworld.providers.speech import SpeechProvider, is_recording
 from living_storyworld.settings import UserSettings
 from living_storyworld.webapp import app
 from living_storyworld.world import save_world
@@ -161,6 +161,7 @@ class TestSpeechServer:
         speech_server.kokoro = False
         speech = SpeechProvider(speech_server.url).speak("Hi there.", "af_heart")
         assert speech.audio == b"ID3 plain Hi there." and speech.words == []
+        assert not is_recording(b"ID3") and not is_recording(b"ID3\x04\x00\x00\x00\x00\x00\x00")
 
     def test_american_voices_say_the_end_of_written(self, speech_server):
         text = "It was written. Martin's captain said ‘certain’, and the ten of them had written it on cotton"
