@@ -6,7 +6,7 @@ import pytest
 
 from living_storyworld import generator
 from living_storyworld.generator import write_chapter
-from living_storyworld.memory import remember, story_so_far, with_looks, without_middle
+from living_storyworld.memory import remember, shortened, story_so_far, with_looks, without_middle
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, WorldConfig, WorldState
 from living_storyworld.providers.local import LocalProvider
 from living_storyworld.providers.text import TextGenerationResult
@@ -110,6 +110,11 @@ def test_a_summary_without_spaces_is_not_cut_down_to_its_title(story, tmp_path):
     assert summary[:300] in text and summary not in text
 
 
+def test_a_short_piece_without_spaces_is_not_empty():
+    assert shortened("\u8d64\u3044\u9aea\u306e\u5973\u6027" * 9, 20) == ("\u8d64\u3044\u9aea\u306e\u5973\u6027" * 4)[:20] + "..."
+    assert shortened("A tall woman with red hair", 20) == "A tall woman with..."
+
+
 @pytest.mark.parametrize(
     "text, ending",
     [
@@ -122,7 +127,7 @@ def test_a_summary_without_spaces_is_not_cut_down_to_its_title(story, tmp_path):
 def test_the_ending_of_a_long_paragraph_is_kept(text, ending):
     cut = without_middle(text, 300)
     assert cut.startswith("[...]\n\n") and cut.endswith(ending)
-    assert 150 < len(cut) <= 300
+    assert 250 < len(cut) <= 300
     assert len(without_middle(text, 0)) < 10
 
 

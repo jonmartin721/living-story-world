@@ -14,6 +14,7 @@ from .chapter_text import CLOSING_MARKS, WIDE_ENDING, ends_with_abbreviation, wi
 from .corrections import bring_back
 from .exceptions import GenerationStopped, LivingStoryworldError, describe_error, handle_api_error
 from .memory import (
+    SHORTEST_PART,
     UNSPACED,
     cuts_previous_chapter,
     known_people,
@@ -21,6 +22,7 @@ from .memory import (
     people_of,
     prose,
     remember,
+    shortened,
     story_so_far,
     without_middle,
     without_number,
@@ -50,11 +52,11 @@ HALF_TOKENS = re.compile("[\u0370-\u0dff]")
 PLAN_TOKENS = 550
 # Without room for this many, there is no point in asking for a chapter.
 SHORTEST_REPLY_TOKENS = 500
+# With less of the story so far, the next chapter would not go on with it. A shorter plan is no help.
+SHORTEST_STORY_TOKENS = 100
 NOTES_TOKENS = 1200
 # Room for the people and places in the notes, however long the chapter is.
 KNOWN_CHARACTERS = 1500
-# With less of a chapter to read, a model would make up its notes.
-SHORTEST_PART = 200
 # A model that repeats itself may never stop. Chapters can be three times as long as asked for.
 LONGEST_REPLY = 40_000
 LONGEST_CHAPTER = 8
@@ -242,10 +244,10 @@ def write_chapter(
     words = expected_words(chapter_length, revision)
     # Without the story so far and the plan, which are made to fit in the rest.
     needed = _prompt_tokens(prompt("", plan="-"))
-    if needed + SHORTEST_REPLY_TOKENS > context:
+    least = needed + SHORTEST_REPLY_TOKENS + (SHORTEST_STORY_TOKENS if state.chapters else 0)
+    if least > context:
         raise LivingStoryworldError(
-            f"This needs a context size of more than {needed + SHORTEST_REPLY_TOKENS:,.0f} tokens, and the model runs "
-            f"with {context:,}",
+            f"This needs a context size of more than {least:,.0f} tokens, and the model runs with {context:,}",
             help_text="Shorten the world's lore, notes and instructions, or give the model more context",
         )
     # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
@@ -255,12 +257,13 @@ def write_chapter(
     room = context - needed - reply - _reasoning_tokens(settings, context) - PLAN_TOKENS
     tell = partial(story_so_far, state, chapters_dir, "\n".join(filter(None, wanted)))
     story = _fitting(tell, _characters(room, like=previous), room)
-    # Even without room, the story so far has a few lines about the previous chapter.
-    room = context - SHORTEST_REPLY_TOKENS - _prompt_tokens(prompt(story, plan="-"))
-    if room < 0:
-        story, room = "", context - SHORTEST_REPLY_TOKENS - needed
+    room = context - SHORTEST_REPLY_TOKENS - needed
+    if _tokens(story) > room:
+        # It has a few lines about the previous chapter even without room for them.
+        story = f"{_fitting(partial(shortened, story.strip()), len(story), room)}\n\n"
+    room -= _tokens(story)
     plan = ""
-    if not revision:
+    if not revision and room > SHORTEST_STORY_TOKENS:
         # The plan is not shown, but writing it can be stopped.
         unseen = _up_to(LONGEST_REPLY, on_text and (lambda _: on_text("")))
         planning = plan_messages(cfg, state, story, focus, settings.global_instructions)

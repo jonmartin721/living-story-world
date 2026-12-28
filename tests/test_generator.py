@@ -338,6 +338,26 @@ class TestWriteChapter:
             assert generator._prompt_tokens(messages) + generator.SHORTEST_REPLY_TOKENS <= context
         assert part["plan"] * 5 in requests[1][1]["content"]
 
+    @pytest.mark.parametrize("context", [2048, 4096, 8192])
+    def test_the_writer_always_knows_some_of_the_story(self, model, tmp_path, context):
+        one = Chapter(number=1, title="One", filename="1.md", summary="The lighthouse keeper is Anna. " * 11)
+        state = WorldState(next_chapter=2, chapters=[one])
+        model.context_for.return_value = context
+        asked, lore = 0, "A lone boat. "
+        for length in range(50, context // 4, 3):
+            model.replies = ["Anna leaves.", "# Two\n\nAnna rows out."]
+            before = len(model.requests)
+            try:
+                write_chapter(tmp_path, world(memory=lore * length), state)
+            except LivingStoryworldError as exc:
+                assert "needs a context size" in str(exc) and len(model.requests) == before
+                break
+            for request in model.requests[before:]:
+                assert "The lighthouse keeper is Anna. The" in request["messages"][1]["content"]
+                assert generator._prompt_tokens(request["messages"]) + generator.SHORTEST_REPLY_TOKENS <= context
+            asked = length
+        assert asked and length > asked
+
     def test_the_context_size_is_the_one_of_the_worlds_own_model(self, model):
         model.settings.default_text_model = "everyday-model"
         model.replies = ["# One\n\nRain."]
@@ -387,6 +407,7 @@ class TestTakeNotes:
         [
             (2048, "Bryn climbed up to the lantern and saw the water rise. " * 2, "Bryn"),
             (2048, "Bryn climbed up to the lantern and saw the water rise. " * 60, "Bryn"),
+            (2048, "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002" * 35, "Bryn"),
             (3072, "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002" * 14, "\u6d77\u6597\u6625\u4e00"),
             (3072, "Bryn climbed up to the lantern and saw the water rise. " * 2, "\u6d77\u6597\u6625\u4e00"),
         ],

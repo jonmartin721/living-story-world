@@ -18,6 +18,8 @@ RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
 # In characters, for the previous chapter
 SHORTEST_RECAP = 400
+# In characters. With less of a chapter to read, a model would make up its notes.
+SHORTEST_PART = 200
 # In characters. More without a space is a text in a language that has none.
 LONGEST_WORD = 40
 TITLES = set(
@@ -235,7 +237,7 @@ def _latest_in_full(chapters: list[Chapter], chapters_dir: Path, budget: int) ->
     *before, previous = chapters[-FULL_CHAPTERS:]
     whole = prose(chapters_dir, previous)
     text = _ending(whole, budget)
-    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else _shortened(_recap(previous), max(budget, SHORTEST_RECAP))]
+    latest = [f"Chapter {previous.number}: {previous.title}\n\n{text}" if text else shortened(_recap(previous), max(budget, SHORTEST_RECAP))]
     for chapter in reversed(before if text == whole else []):
         budget -= len(latest[0])
         text = prose(chapters_dir, chapter)
@@ -251,9 +253,9 @@ def _people(state: WorldState, limit: int) -> list[str]:
     for person in sorted(state.characters.values(), key=lambda person: person.last_seen or 0, reverse=True):
         line = _described(person, limit)
         if person.looks:
-            line += f" Looks: {_shortened(person.looks, limit // 6)}"
+            line += f" Looks: {shortened(person.looks, limit // 6)}"
         if person.status:
-            line += f" After chapter {person.last_seen}: {_shortened(person.status, limit // 6)}"
+            line += f" After chapter {person.last_seen}: {shortened(person.status, limit // 6)}"
         lines.append(line)
     return _that_fit(lines, limit)
 
@@ -269,7 +271,7 @@ def known_people(state: WorldState, chapter: str, limit: int) -> str:
         state.characters.values(), key=lambda person: (person.id in here, person.last_seen or 0), reverse=True
     )
     lines = [
-        f"- {with_other_names(person)}" + (f". Looks: {_shortened(person.looks, limit // 6)}" if person.looks else "")
+        f"- {with_other_names(person)}" + (f". Looks: {shortened(person.looks, limit // 6)}" if person.looks else "")
         for person in everyone
     ]
     return "\n".join(_that_fit(lines, limit))
@@ -282,15 +284,16 @@ def known_places(state: WorldState, chapter: str, limit: int) -> str:
 
 
 def _described(entry: Character | Location, limit: int) -> str:
-    return f"- {with_other_names(entry)}: {_shortened(entry.description or 'no description', limit // 6)}"
+    return f"- {with_other_names(entry)}: {shortened(entry.description or 'no description', limit // 6)}"
 
 
-def _shortened(text: str, limit: int) -> str:
-    """One long description must not leave the others without a place."""
+def shortened(text: str, limit: int) -> str:
+    """The text, or as much of its start as fits."""
     if len(text) <= limit:
         return text
-    start, _, word = text[:limit].rpartition(" ")
-    return f"{start if len(word) < LONGEST_WORD else text[:limit]}..."
+    part = text[:limit]
+    start, _, word = part.rpartition(" ")
+    return f"{start if start and len(word) < LONGEST_WORD else part}..."
 
 
 def _that_fit(lines: list[str], limit: int) -> list[str]:
@@ -388,21 +391,22 @@ def without_middle(text: str, limit: int) -> str:
     """The text, or its first paragraphs and as much of its end as fits."""
     if len(text) <= limit:
         return text
-    start, room = [], limit // 3
+    left_out = "[...]"
+    start, used = [], len(left_out) + 2
     for paragraph in re.split(r"\n+", text):
-        room -= len(paragraph) + 2
-        if room < 0:
+        if used + len(paragraph) + 2 > limit // 3:
             break
         start.append(paragraph)
-    return "\n\n".join([*start, "[...]", _last_part(text, limit - limit // 3)])
+        used += len(paragraph) + 2
+    return "\n\n".join([*start, left_out, _last_part(text, max(0, limit - used))])
 
 
 def _last_part(text: str, limit: int) -> str:
     """The end of a text, from the start of a paragraph or at least of a word."""
     part = text[len(text) - limit :]
     # The last paragraphs can be a single line, or no more than the sign for another scene.
-    for gap, most in (("\n", limit // 2), (" ", LONGEST_WORD)):
+    for gap, most in (("\n", min(limit // 2, limit - SHORTEST_PART)), (" ", LONGEST_WORD)):
         cut_off, _, rest = part.partition(gap)
-        if len(cut_off) < most:
+        if rest and len(cut_off) < most:
             return rest.strip()
     return part
