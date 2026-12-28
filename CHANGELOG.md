@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-28
+
 ### Fixed
 - **New picture** and **New portrait** ask before they use a service outside your network that was chosen in another window, as chapters already did. Changing the text size or the voice no longer makes a window use that service without asking
 - Once you agree to another service, the app doesn't ask again for every chapter from that window
@@ -222,7 +224,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/jonmartin721/living-story-world/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/jonmartin721/living-story-world/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jonmartin721/living-story-world/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jonmartin721/living-story-world/compare/v3.0.0...v3.0.1
