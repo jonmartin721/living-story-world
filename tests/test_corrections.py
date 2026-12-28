@@ -149,7 +149,7 @@ class TestCorrect:
         state = cards("Nora", "Olin")
         state.chapters.append(chapter(1, versions=[ChapterVersion(chapter(1), cards("Nora", "Ada").entities())]))
         before = state.to_dict()
-        with pytest.raises(NameTakenError, match="Another version of a chapter has both Nora and Ada. Choose another name."):
+        with pytest.raises(NameTakenError, match="Another version of chapter 1 has both Nora and Ada. Choose another name."):
             correct(state, kind, "nora", {"name": "Ada"})
         assert state.to_dict() == before
         # Olin isn't in the other version. Once he and Nora are one, he would be.
@@ -273,13 +273,44 @@ class TestForget:
         assert state.chapters[0].characters_in_scene == ["Ben Stone"]
         assert state.chapters[0].other_versions[0].chapter.characters_in_scene == []
 
-    def test_a_short_name_from_before_they_were_in_the_story_stays(self):
+    @pytest.mark.parametrize("captain, into", [(False, None), (True, "mary-jane"), (True, "the-captain")])
+    def test_a_short_name_from_before_they_were_in_the_story_stays(self, captain, into):
+        """The first chapter is from an older version, which didn't store who was there."""
         jane, mary = person("Jane Doe"), person("Mary Jane")
-        chapters = [chapter(1, "Jane"), chapter(2, "Jane", before=entities(jane)), chapter(3, before=entities(jane, mary))]
-        state = story(jane, mary, chapters=chapters)
-        forget(state, "characters", "mary-jane")
-        assert [item.characters_in_scene for item in state.chapters] == [["Jane"], [], []]
-        assert [item.name for item in people_of(state.chapters[0], state)] == ["Jane Doe"]
+        earlier = [person("The Captain")] if captain else []
+        chapters = [
+            chapter(1, "Jane"),
+            chapter(2, "Jane"),
+            chapter(3, "Mary Jane", before=entities(jane, *earlier)),
+            chapter(4, "Mary Jane", before=entities(jane, *earlier, mary)),
+        ]
+        state = story(jane, *earlier, mary, chapters=chapters)
+        if into:
+            join(state, "characters", "mary-jane" if into == "the-captain" else "the-captain", into)
+        forget(state, "characters", into or "mary-jane")
+        assert [[item.name for item in people_of(one, state)] for one in state.chapters] == [["Jane Doe"], ["Jane Doe"], [], []]
+
+    def test_nobody_else_leaves_an_earlier_cast(self):
+        """Mary was taken for Mary Green in the first chapter, and has a card of her own since the second."""
+        green, mary, lea = person("Mary Green"), person("Mary"), person("Lea")
+        chapters = [chapter(1, "Mary Green", "Mary", "Lea"), chapter(2, "Mary", before=entities(green, lea))]
+        for change in (
+            lambda state: forget(state, "characters", "mary-green"),
+            lambda state: correct(state, "characters", "mary-green", {"name": "Nora"}),
+            lambda state: join(state, "characters", "lea", "mary-green"),
+        ):
+            state = story(green, lea, mary, chapters=chapters)
+            change(state)
+            assert "Mary" in [item.name for item in people_of(state.chapters[0], state)]
+
+    def test_a_short_name_goes_with_who_it_was_about(self):
+        """Nobody can tell anymore from the people there are now."""
+        ada, ben, cal = (person(f"{name} Stone") for name in ("Ada", "Ben", "Cal"))
+        chapters = [chapter(1, "Ada Stone"), chapter(2, "Stone", before=entities(ada)), chapter(3, "Ben Stone", before=entities(ada))]
+        state = story(ada, ben, cal, chapters=[*chapters, chapter(4, "Cal Stone", before=entities(ada, ben))])
+        forget(state, "characters", "ada-stone")
+        forget(state, "characters", "ben-stone")
+        assert [item.characters_in_scene for item in state.chapters] == [[], [], [], ["Cal Stone"]]
 
     def test_a_relative_in_another_version_stays_whatever_the_new_name_is(self):
         ben = after(1, person("Ben Stone", portrait="ben.png"))
@@ -527,6 +558,31 @@ class TestKeep:
         assert [(item.name, item.description) for item in earlier.characters.values()] == [
             (name, "A pilot" if name == "Ada" else None) for name in cast
         ]
+
+    @pytest.mark.parametrize("kind", ["characters", "locations"])
+    @pytest.mark.parametrize("found", [("Mira", "Ava"), ("Ava", "Mira")])
+    def test_a_name_from_two_versions_is_only_for_one_of_them(self, kind, found):
+        """The reader has called both Bea, each in a version without the other."""
+        make = person if kind == "characters" else lambda name, **details: Location(id=name.lower(), name=name, **details)
+        mira, ava = (make("Bea", other_names=[name], noted_as=[name], corrected=["name"]) for name in ("Mira", "Ava"))
+        now = WorldState(**{kind: {"ava": ava}, f"absent_{kind}": {"mira": mira}})
+        rewritten = WorldState()
+        keep_corrections(rewritten, now, 1)
+        notes = ChapterNotes(**{kind: [{"name": name} for name in found]})
+        bring_back(rewritten, notes, 1)
+        remember(rewritten, notes, 1)
+        keep_corrections(rewritten, now, 1)
+        assert [item.name for item in getattr(rewritten, kind).values()] == ["Bea", found[1]]
+
+    @pytest.mark.parametrize("kind", ["characters", "locations"])
+    def test_a_name_that_is_free_again_leads_to_who_had_it(self, kind):
+        make = person if kind == "characters" else lambda name, **details: Location(id=name.lower(), name=name, **details)
+        captain = make("The Captain", noted_as=["Mira", "The Captain"], corrected=["name"], joined=True)
+        state = WorldState(**{kind: {"captain": captain, "ada": make("Mira", noted_as=["Ada"], other_names=["Ada"])}})
+        notes = ChapterNotes(**{kind: [{"name": "Mira", "description": "A sailor"}]})
+        forget(state, kind, "ada")
+        remember(state, notes, 2)
+        assert [(item.name, item.description) for item in getattr(state, kind).values()] == [("The Captain", "A sailor")]
 
     def test_all_names_of_someone_who_was_joined_come_back(self):
         """The name they have now is taken by somebody else here."""
