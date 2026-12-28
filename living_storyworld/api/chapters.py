@@ -24,9 +24,11 @@ from ..pictures import delete_small_copies
 from ..settings import UserSettings, load_user_settings
 from ..storage import WORLDS_DIR, delete_file, read_text, validate_slug
 from ..versions import use_version
-from ..world import StoryChangedError, check_latest, load_world, save_world
+from ..world import load_world, save_world
 from .chapter_progress import ChapterProgress
-from .dependencies import Latest, get_validated_world_slug, load_world_async
+from .dependencies import get_validated_world_slug, load_world_async
+from .pages import Latest, refuse_old_page
+from .services import Services, refuse_other_services, services_of
 from .world_operations import active_world_operations, release_world, reserve_world, world_operation
 
 router = APIRouter(prefix="/api/worlds/{slug}/chapters", tags=["chapters"])
@@ -35,15 +37,6 @@ executor = ThreadPoolExecutor(max_workers=4)
 active_jobs: Dict[str, ChapterProgress] = {}
 _JOB_TTL = 600
 _MAX_FINISHED_JOBS = 100
-
-
-class Services(BaseModel):
-    """What writes and illustrates a chapter. The addresses are those of your own servers."""
-
-    text_provider: str
-    text_address: str = ""
-    image_provider: str = "none"
-    image_address: str = ""
 
 
 class ChapterOptions(BaseModel):
@@ -76,16 +69,6 @@ class VersionRequest(BaseModel):
     version: int = Field(..., ge=1)
 
 
-def _services(settings: UserSettings, request: ChapterOptions) -> Services:
-    text, image = settings.text_provider, "none" if request.no_images else settings.image_provider
-    return Services(
-        text_provider=text,
-        text_address=getattr(settings, f"{text}_base_url", ""),
-        image_provider=image,
-        image_address=getattr(settings, f"{image}_base_url", ""),
-    )
-
-
 async def _start_job(
     slug: str, request: ChapterOptions, latest: Optional[str], chapter_num: Optional[int] = None
 ) -> dict:
@@ -99,10 +82,8 @@ async def _start_job(
 
     # The services are those of this moment, even if Settings change before the job gets going.
     settings = await run_in_threadpool(load_user_settings)
-    services = _services(settings, request)
-    if request.services and request.services != services:
-        error = "Settings changed since this chapter was asked for."
-        raise HTTPException(status_code=409, detail={"error": error, "services": services.model_dump()})
+    services = services_of(settings, request.no_images)
+    refuse_other_services(services, request.services, "Settings changed since this chapter was asked for.")
     job_id = str(uuid.uuid4())
     reserve_world(slug, job_id)
     _prune_jobs()
@@ -267,7 +248,7 @@ async def choose_version(
     slug, _ = world_info
     with world_operation(slug):
         cfg, state, dirs = await load_world_async(slug)
-        _refuse_old_page(state, latest)
+        refuse_old_page(state, latest)
         if not state.chapters or state.chapters[-1].number != chapter_num:
             raise HTTPException(
                 status_code=409, detail="Only the latest chapter's version can be changed. Later chapters depend on it."
@@ -301,7 +282,7 @@ async def delete_chapter(
 async def _delete_chapter(slug: str, chapter_num: int, latest: Optional[str]) -> dict:
     loop = asyncio.get_event_loop()
     cfg, state, dirs = await loop.run_in_executor(executor, load_world, slug)
-    _refuse_old_page(state, latest)
+    refuse_old_page(state, latest)
 
     chapter_index = None
     chapter = None
@@ -339,13 +320,6 @@ async def _delete_chapter(slug: str, chapter_num: int, latest: Optional[str]) ->
     await loop.run_in_executor(executor, delete_unused_pictures, dirs["base"], state)
     await loop.run_in_executor(executor, delete_unused_narration, dirs["base"], state)
     return {"success": True, "message": f"Chapter {chapter_num} deleted"}
-
-
-def _refuse_old_page(state: WorldState, latest: Optional[str]) -> None:
-    try:
-        check_latest(state, latest)
-    except StoryChangedError as exc:
-        raise HTTPException(status_code=409, detail=exc.explain()) from exc
 
 
 def _files(*chapters: Chapter) -> set[str]:
