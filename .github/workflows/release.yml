@@ -104,9 +104,10 @@ jobs:
             timeout 60 google-chrome --headless --no-sandbox --virtual-time-budget=10000 --dump-dom http://127.0.0.1:8001/ > page.html
             grep -q "The Lantern Orchard" page.html
             # The Linux build has no window toolkit, so it opens the browser instead.
-            sed -i "/Failed to start webview/d" app.log
+            sed -i "/Failed to start webview/d; / - pywebview - ERROR - /d" app.log
           fi
-          if grep "ERROR" app.log; then exit 1; fi
+          # That browser writes its own errors to the same log.
+          if grep -E "^ERROR| - (ERROR|CRITICAL) - " app.log; then exit 1; fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
