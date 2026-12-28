@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-27
+
 ### Added
 - Correct what the story remembers. In **People** you can change or delete a person or a place, join two entries for the same person, and rewrite the summary of a chapter. The next chapters are written with your corrections, and they stay when you rewrite a chapter or go back to a version
 - The command line can choose the service that writes and the one that draws, pick what happens next, and set the story type of a new world
@@ -212,7 +214,8 @@ Local models can now write and illustrate a whole story, so this version is buil
 - Initial tagged release
 - Pre-built executables for Linux, macOS, and Windows
 
-[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.1.0...HEAD
+[Unreleased]: https://github.com/jonmartin721/living-story-world/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/jonmartin721/living-story-world/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/jonmartin721/living-story-world/compare/v3.0.1...v3.1.0
 [3.0.1]: https://github.com/jonmartin721/living-story-world/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/jonmartin721/living-story-world/compare/v2.2.0...v3.0.0
