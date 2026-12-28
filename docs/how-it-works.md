@@ -42,14 +42,14 @@ Models get things wrong when they take these notes, so you can correct them in *
 
 An old page must not undo what a newer one did, so two things are checked first:
 
-- **The latest chapter.** Every chapter and version has a file name of its own, and `?latest=<filename>` says which one the page shows last. If it isn't the latest one anymore, the app refuses with a 409. That goes for these requests and for writing, rewriting, deleting and choosing a version. Leave `latest` empty for a world without chapters. A request without `latest` is refused too, since it comes from a page of an older version
-- **The text itself.** A correction can include what the page has now, as in `"shown":{"description":"..."}`. If that field is different by then, nothing changes. The body of a `DELETE` takes the same fields, and `join` takes them as `into_shown` for the second entry
+- **The latest chapter.** Every chapter and version has a file name of its own, and `?latest=<filename>` says which one the page shows last. If it isn't the latest one anymore, the app refuses with a 409. That goes for these requests and for deleting a chapter and choosing a version. Writing and rewriting start a job first, and that ends with the error. Leave `latest` empty for a world without chapters. A request without `latest` is refused too, since it comes from a page of an older version
+- **The text itself.** A correction can include what the page has now, as in `"shown":{"description":"..."}`. If that field is different by then, nothing changes. The body of a `DELETE` takes the same fields and `other_names`, which tells whether someone was joined into them, and `join` takes them as `into_shown` for the second entry
 
 For the same reason, the folder name of a deleted world isn't given to a new one.
 
 What you've corrected is marked, so later chapters don't change it. Only a person's status moves on when they appear again. A new name isn't put into the chapters and notes that are already written. The app remembers the old one instead, so "Tomas" in a chapter still leads to Anton, and tells the model to write Anton from now on. Without that instruction, models go on with the name they find in the latest chapters.
 
-Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again. Someone you've corrected who isn't in the version you choose is set aside in `world.json`, for the next version they are in.
+Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again. Someone you've corrected who isn't in the version you choose is set aside in `world.json`, for the next version or chapter they are in.
 
 ## Writing a chapter
 
@@ -83,7 +83,7 @@ Chapters are streamed with Server-Sent Events. If the connection drops, the page
 
 | Request | Response |
 | --- | --- |
-| `POST /api/worlds/{slug}/chapters` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. It stays with the services Settings has at that moment. With `"services":{"text_provider":"local","text_address":"...","image_provider":"none"}` nothing starts if Settings has others, and the 409 says which |
+| `POST /api/worlds/{slug}/chapters?latest=` with `{"chapter_length":"medium","no_images":true}` | `{"job_id":"..."}` starts one generation job. For a world with chapters, `latest` is the file name of its latest one. The job stays with the services Settings has at that moment. With `"services":{"text_provider":"local","text_address":"...","image_provider":"none"}` nothing starts if Settings has others, and the 409 says which |
 | `GET /api/worlds/{slug}/chapters/stream/{job_id}` | Named SSE events: `progress` has the stage, percent, and message; `draft` has new chapter text; `complete` has the chapter; `error` has `{"error":"...","unsaved":"..."}`, with the text of a chapter that couldn't be saved; `stopped` means it was stopped before it was saved |
 | `GET /api/worlds/{slug}/chapters/jobs/{job_id}` | Job status (`running`, `complete`, `stopped`, or `error`) plus progress, chapter, and error fields |
 | `POST /api/worlds/{slug}/chapters/jobs/{job_id}/stop` | Discards the chapter, or ends it there with `{"keep":true}`. From the moment it's saved, that's refused. `{"picture":true}` skips its illustration |

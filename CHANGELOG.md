@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A picture that is drawn again on the command line can be undone in the app. Asking for one for a chapter that doesn't exist no longer draws anything
 - A page that was left open can no longer change or delete a newer chapter, or a new world with the name of a deleted one. After an update, it asks you to reload it
 - When a chapter can't be saved, its text really can be copied now, and it stays there when you try again. The command line shows it
-- A chapter is written and illustrated by the services you had when you asked for it. If Settings changed meanwhile, also in another window, the app asks before it sends the chapter to another service outside your network
+- A chapter is written and illustrated by the services you had when you asked for it. If Settings changed meanwhile, also in another window, the app asks before it sends the chapter to another service outside your network. It also asks when you try a chapter again
+- Chapters that were still waiting when you update from an older version aren't written by themselves, because they don't say which service they were for
 - A chapter can no longer be saved after you chose to discard it. Once it's being saved, there's no **Stop** button
 - Two copies of the app that make a world with the same name at the same moment no longer damage each other's
 - Folders you made yourself in `worlds`, such as `.deleted-backup`, are no longer cleaned up with the app's own leftovers
@@ -60,6 +61,7 @@ The interface:
 - **Join**, **Delete** and **Discard** are readable in the light colors
 - Very long titles no longer go behind the buttons at the top of the library
 - A message no longer covers the menu for text and colors
+- On a small screen, the number and arrow keys no longer choose or turn anything on the page behind **People**
 - Search marks words such as "Straße" when you look for "strasse"
 - Screen readers read the fields in Settings without the text of the button beside them
 
