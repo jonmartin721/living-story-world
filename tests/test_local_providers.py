@@ -460,6 +460,11 @@ def test_cloud_models_are_not_offered(model_server, pages, server):
     assert [model.id for model in server(base_url=url).read_server().models] == ["installed-model"]
 
 
+def test_a_model_may_be_listed_without_a_name(model_server, pages):
+    pages["/api/tags"] = {"models": [{"model": "my-writer:latest"}, {"model": "remote:cloud"}, {}]}
+    assert [model.id for model in OllamaProvider(base_url=model_server[0]).read_server().models] == ["my-writer:latest"]
+
+
 def test_settings_catalog_and_local_discovery_do_not_return_secrets(model_server):
     url, _ = model_server
     client = TestClient(app)

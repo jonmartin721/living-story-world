@@ -380,7 +380,7 @@ class OllamaProvider(LocalProvider):
         listed = self._read("/api/tags").get("models")
         if not isinstance(listed, list):
             raise LivingStoryworldError(f"Ollama is not at {self.base_url}")
-        names = [entry.get("name") for entry in _dicts(listed) if not entry.get("remote_host")]
+        names = [entry.get("name") or entry.get("model") for entry in _dicts(listed) if not entry.get("remote_host")]
         return [LocalModel(name) for name in names if _writes_here(name)]
 
     def context_limit(self, model):
