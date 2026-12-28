@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
@@ -26,12 +27,13 @@ TITLES = set(
     "the a an mr mrs ms miss dr sir lady lord dame old young little big king queen prince princess captain "
     "professor father mother brother sister uncle aunt master madam saint".split()
 )
+ARTICLES = {"a", "an", "the"}
 
 
 def _words(text: str) -> list[str]:
     words = _all_words(text)
     # An is a name too.
-    return [word for word in words if word not in {"a", "an", "the"}] or words
+    return [word for word in words if word not in ARTICLES] or words
 
 
 def _all_words(text: str) -> list[str]:
@@ -45,6 +47,10 @@ def _is_part_of(short: str, full: str) -> bool:
     of Bryn" are somebody else.
     """
     own = re.split(r"\sof\s", re.sub(r".*(?:['\u2019]s|s['\u2019])\s", "", full))[0]
+    first, _, rest = own.partition(" ")
+    # An Nguyen can be An, but an old woman can't.
+    if first.casefold() in ARTICLES and rest[:1].islower():
+        own = rest
     words = set(_words(short))
     return bool(words) and words != set(_words(full)) and words <= set(_all_words(own))
 
@@ -70,9 +76,12 @@ def find_entry(entries: dict, name: str, *, partial: bool = False):
 
     partial also accepts a missing surname or title.
     """
-    exact = [entry for entry in entries.values() if same_name(entry.name, name)] or [
-        entry for entry in entries.values() if any(same_name(other, name) for other in entry.other_names)
-    ]
+    exact = (
+        [entry for entry in entries.values() if same_name(entry.name, name)]
+        or [entry for entry in entries.values() if any(same_name(other, name) for other in entry.other_names)]
+        # A name from the notes isn't among the others while somebody else has it.
+        or [entry for entry in entries.values() if any(same_name(noted, name) for noted in entry.noted_as)]
+    )
     if exact or not partial:
         return exact[0] if exact else None
     similar = [entry for entry in entries.values() if _is_similar(entry, name)]
@@ -98,8 +107,12 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
 
     What the reader has corrected stays, even if it is empty now.
     """
+    renamed = [person for person in state.characters.values() if not person.joined and _is_noted_as_before(person, notes)]
     for entry in notes.characters:
         person = find_entry(state.characters, entry["name"], partial=True)
+        if person in renamed and not find_entry({"": person}, entry["name"]) and _is_part_of(person.name, entry["name"]):
+            # Dr Anne Stone, who the reader calls Anna, isn't Anna Reed as well.
+            person = None
         if person is None:
             person = Character(id=new_id(state.characters, entry["name"]), name=entry["name"])
             state.characters[person.id] = person
@@ -114,6 +127,15 @@ def remember(state: WorldState, notes: ChapterNotes, chapter_number: int) -> Non
             place = Location(id=new_id(state.locations, entry["name"]), name=entry["name"])
             state.locations[place.id] = place
         _fill(place, entry, "description")
+
+
+def _is_noted_as_before(person: Character, notes: ChapterNotes) -> bool:
+    """Whether the notes have someone by a name they only had before a correction."""
+    now = replace(person, other_names=[], noted_as=[])
+    return any(
+        find_entry({"": person}, entry["name"], partial=True) and not find_entry({"": now}, entry["name"], partial=True)
+        for entry in notes.characters
+    )
 
 
 def _fill(known: Character | Location, noted: dict[str, str], *fields: str) -> None:

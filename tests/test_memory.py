@@ -145,6 +145,8 @@ class TestRemember:
             ("An Nguyen", "An", True),
             ("A", "Agent A", True),
             ("The Baker", "An", False),
+            ("An old woman", "An", False),
+            ("A guard", "A", False),
             ("Hollis Finch", "Hollis", True),
             ("Hollis", "Hollis of the Orchard", True),
             ("Hollis's mother", "Mother", True),
@@ -203,6 +205,21 @@ class TestRemember:
             "Alicia": "Alicia Cole is here." if len(found) > 1 else "At home",
             "Alice Bennett": "Alice Bennett is here.",
         }
+
+    @pytest.mark.parametrize("before", ["Dr Anne Stone", "Dr Stone"])
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_somebody_new_with_the_first_name_from_a_correction_is_somebody_else(self, before, reverse):
+        anna = Character(id="anne", name="Anna", other_names=["Dr Anne Stone"])
+        state = WorldState(characters={anna.id: anna})
+        found = [{"name": name, "status": f"{name} is here."} for name in (before, "Anna Reed")]
+        remember(state, ChapterNotes(characters=found[::-1] if reverse else found), 2)
+        assert {person.name: person.status for person in state.characters.values()} == {
+            "Anna": f"{before} is here.",
+            "Anna Reed": "Anna Reed is here.",
+        }
+        # Without her earlier name in the notes, more than the new one is still her.
+        remember(state, ChapterNotes(characters=[{"name": "Captain Anna"}]), 3)
+        assert (len(state.characters), anna.last_seen) == (2, 3)
 
     @pytest.mark.parametrize("found", [["Ada Stone", "Stone"], ["Stone", "Ada Stone"]])
     def test_a_name_can_get_shorter_and_longer_in_the_same_chapter(self, found):
