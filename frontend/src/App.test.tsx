@@ -538,6 +538,32 @@ describe("writing", () => {
     await waitFor(() => expect(FakeStream.all).toHaveLength(1));
   });
 
+  it("asks before another try goes to another service", async () => {
+    await start();
+    await act(async () =>
+      FakeStream.latest.emit("error", { error: "The server stopped" }),
+    );
+    // In another window
+    saved = { ...saved, text_provider: "gemini" };
+    click("button", "Text and colors");
+    await act(async () => click("radio", "Large"));
+    click("button", "Try again");
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "It would now be written by Google Gemini.",
+      ),
+    );
+    expect(FakeStream.all).toHaveLength(1);
+    click("button", "Write it");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(2));
+    // It was already asked about.
+    await act(async () =>
+      FakeStream.latest.emit("error", { error: "The key is wrong" }),
+    );
+    click("button", "Try again");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(3));
+  });
+
   it("does not ask about another server at home", async () => {
     saved = { ...saved, text_provider: "local" };
     details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
@@ -672,11 +698,15 @@ describe("writing", () => {
   });
 
   it("keeps a waiting choice when the page is loaded again", async () => {
-    const options = { no_images: true, chapter_length: "long" };
-    const request = { kind: "next", slug: "Harbor", number: 3, latest: "chapter-0002.md" };
+    const options = { no_images: true, chapter_length: "long" } as const;
+    const request = { kind: "next", slug: "Harbor", number: 3, latest: "chapter-0002.md", options };
     sessionStorage.setItem(
       "storyworld.queue",
-      JSON.stringify([{ ...request, options }]),
+      JSON.stringify([
+        { ...request, services: servicesOf(saved, options) },
+        // From version 3.1
+        { ...request, slug: "Forest" },
+      ]),
     );
     worlds = [summary("Harbor", { writing: true }), summary("Forest")];
     vi.mocked(api.getCurrentChapterJob).mockResolvedValue(running(2, "image"));

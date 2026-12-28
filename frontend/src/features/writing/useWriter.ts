@@ -47,10 +47,6 @@ export type Failure = {
   unsaved?: string;
 };
 
-/** With the services in Settings by then. */
-const again = (request?: WritingRequest) =>
-  request && { ...request, services: undefined };
-
 /** Writes one chapter at a time. Requests made meanwhile wait for their turn. */
 export function useWriter({
   settings,
@@ -69,9 +65,15 @@ export function useWriter({
 }) {
   const [job, setJob] = useState<Job | null>(null);
   const [starting, setStarting] = useState<WritingRequest | null>(null);
-  // Kept when the page is loaded again.
-  const [queued, setQueued] = useState<WritingRequest[]>(
-    () => readSaved(queueKey, Array.isArray, () => sessionStorage) ?? [],
+  // Kept when the page is loaded again, but not from before 3.2, which didn't say where they may go.
+  const [queued, setQueued] = useState(() =>
+    (
+      readSaved<WritingRequest[]>(
+        queueKey,
+        Array.isArray,
+        () => sessionStorage,
+      ) ?? []
+    ).filter(({ services }) => services?.text_provider),
   );
   useEffect(() => save(queueKey, queued, () => sessionStorage), [queued]);
   const [failures, setFailures] = useState<Failure[]>([]);
@@ -93,7 +95,7 @@ export function useWriter({
       onError: async (message, unsaved) => {
         const { slug, request } = job!;
         await onFailed(slug);
-        fail({ slug, message, request: again(request), unsaved });
+        fail({ slug, message, request, unsaved });
         setJob(null);
       },
       onStopped: () => {
@@ -131,19 +133,19 @@ export function useWriter({
         started = await send(request);
       } catch (reason) {
         if (!(reason instanceof ServicesChanged)) throw reason;
-        const now = { ...request, services: reason.services };
-        const news = newlyAway(request.services!, now.services);
+        const news = newlyAway(request.services!, reason.services);
+        request = { ...request, services: reason.services };
         if (news) {
           const message = `Settings changed since you asked for this chapter. It would now be ${news}.`;
-          fail({ slug, message, request: now, action: "Write it" });
+          fail({ slug, message, request, action: "Write it" });
           return;
         }
-        started = await send(now);
+        started = await send(request);
       }
       setJob({ slug, id: started.job_id, number, request });
     } catch (reason) {
       const { message } = reason as Error;
-      fail({ slug, message, request: again(request) });
+      fail({ slug, message, request });
     } finally {
       setStarting(null);
     }
