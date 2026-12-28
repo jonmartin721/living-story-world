@@ -34,15 +34,22 @@ export function servicesOf(
   };
 }
 
+/** What draws outside the reader's network now, but not before, or nothing. */
+export function newPainter(before: Services, now: Services) {
+  const painter = away(now.image_provider, now.image_address);
+  return painter === away(before.image_provider, before.image_address)
+    ? ""
+    : painter;
+}
+
 /** What a chapter would now leave the reader's network for, but not before, such as "written by OpenAI". */
 export function newlyAway(before: Services, now: Services) {
   const writer = away(now.text_provider, now.text_address);
-  const painter = away(now.image_provider, now.image_address);
+  const painter = newPainter(before, now);
   const parts = [];
   if (writer && writer !== away(before.text_provider, before.text_address))
     parts.push(["written", writer]);
-  if (painter && painter !== away(before.image_provider, before.image_address))
-    parts.push(["illustrated", painter]);
+  if (painter) parts.push(["illustrated", painter]);
   if (parts.length === 2 && writer === painter)
     return `written and illustrated by ${writer}`;
   return parts.map(([done, service]) => `${done} by ${service}`).join(" and ");

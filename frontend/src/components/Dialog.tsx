@@ -72,6 +72,7 @@ export function Confirmation({
   children,
   action,
   keep = "Cancel",
+  harmless = false,
   onConfirm,
   onClose,
 }: {
@@ -79,6 +80,8 @@ export function Confirmation({
   children?: ReactNode;
   action: string;
   keep?: string;
+  /** Nothing is lost by it. */
+  harmless?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -91,10 +94,10 @@ export function Confirmation({
         </button>
         <button
           type="button"
-          className="button button--danger"
+          className={harmless ? "button" : "button button--danger"}
           onClick={() => {
-            onClose();
             onConfirm();
+            onClose();
           }}
         >
           {action}

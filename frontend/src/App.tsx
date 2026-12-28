@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api/client";
+import { ServicesChanged } from "./api/errors";
 import type {
   ChapterOptions,
   ChapterSummary,
@@ -7,6 +8,7 @@ import type {
   FinishedChapter,
   Sample,
   SearchHit,
+  Services,
   SettingsResponse,
   SettingsUpdateRequest,
   WorldDetail,
@@ -21,6 +23,11 @@ import { useNarration } from "./features/narration/useNarration";
 import { draftOf, Reader, type WorldActions } from "./features/reader/Reader";
 import { placeSaved } from "./features/reader/readingPlace";
 import { SearchDialog } from "./features/search/SearchDialog";
+import {
+  newlyAway,
+  newPainter,
+  servicesOf,
+} from "./features/settings/services";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { useFirstServer } from "./features/settings/useFirstServer";
 import { ExportDialog } from "./features/worlds/ExportDialog";
@@ -81,12 +88,14 @@ export function App() {
   const [searching, setSearching] = useState(false);
   const [exporting, setExporting] = useState<WorldDetail | null>(null);
   const [deleting, setDeleting] = useState<WorldSummary | null>(null);
+  // A picture that would go to another service than when this page was opened.
+  const [question, setQuestion] = useState<{
+    painter: string;
+    answer: (yes: boolean) => void;
+  } | null>(null);
   // The chapter to show from its end.
   const [endOf, setEndOf] = useState<number>();
-  const { world, text, error: worldError, reload, setWorld } = useWorld(
-    slug,
-    number,
-  );
+  const { world, text, error: worldError, reload } = useWorld(slug, number);
   const titleOf = (wanted: string) =>
     worlds?.find((item) => item.slug === wanted)?.title ??
     (world?.config.slug === wanted ? world.config.title : wanted);
@@ -110,11 +119,29 @@ export function App() {
   useEffect(load, []);
   useEffect(() => {
     if (route.page === "library" && worlds) void loadWorlds().catch(fail);
+    // They can have been changed in another window.
+    if (route.page === "settings" && settings) void loadSettings().catch(fail);
   }, [route.page]);
 
+  const loadSettings = async (wanted = (_: SettingsResponse) => true) => {
+    const turn = lastChange.current;
+    const now = await api.getSettings();
+    // A later change is already on the page.
+    if (turn === lastChange.current && wanted(now)) setSettings(now);
+  };
+  /** Takes over what Settings has by now, if there's nothing else in it to ask about. */
+  const agreeTo = async (services: Partial<Services>) => {
+    const known = servicesOf(settings!, usualOptions);
+    const agreed = { ...known, ...services };
+    if (JSON.stringify(agreed) !== JSON.stringify(known))
+      await loadSettings(
+        (now) => !newlyAway(agreed, servicesOf(now, usualOptions)),
+      );
+  };
   const writer = useWriter({
     settings,
     waiting: !looked || !!tasks.length,
+    onServices: (services) => void agreeTo(services).catch(fail),
     onSaved: async (saved, chapter) => {
       if (saved === slug) await reload(chapter);
       await loadWorlds().catch(fail);
@@ -264,7 +291,10 @@ export function App() {
   }, []);
 
   /** Shows a change at once, and takes it back if it can't be saved. */
-  const changeSettings = async (change: SettingsUpdateRequest) => {
+  const changeSettings = async (
+    change: SettingsUpdateRequest,
+    onSettingsPage = false,
+  ) => {
     const turn = ++lastChange.current;
     setSettings((before) => before && { ...before, ...change });
     try {
@@ -273,8 +303,15 @@ export function App() {
         narrator?.changeVoice();
     } finally {
       const saved = await api.getSettings();
+      // Only the Settings page shows what else is different by now, such as another service.
+      const news = onSettingsPage
+        ? saved
+        : Object.fromEntries(
+            Object.entries(saved).filter(([field]) => field in change),
+          );
       // A later change is already on the page.
-      if (turn === lastChange.current) setSettings(saved);
+      if (turn === lastChange.current)
+        setSettings((before) => before && { ...before, ...news });
     }
   };
 
@@ -295,8 +332,7 @@ export function App() {
   const perform = async (work: Task, run: () => Promise<unknown>) => {
     setTasks((all) => [...all, work]);
     try {
-      await run();
-      return true;
+      return (await run()) !== false;
     } catch (error) {
       fail(error);
       return false;
@@ -304,33 +340,14 @@ export function App() {
       setTasks((all) => all.filter((item) => item !== work));
     }
   };
-  const changePerson = (
-    label: string,
-    person: string,
-    run: () => ReturnType<typeof api.drawPortrait>,
-  ) =>
-    perform({ slug: slug!, label, person }, async () => {
-      const changed = await run();
-      setWorld((open) =>
-        open && open.config.slug === slug
-          ? {
-              ...open,
-              state: {
-                ...open.state,
-                characters: { ...open.state.characters, [changed.id]: changed },
-              },
-            }
-          : open,
-      );
-    });
   const change = (
-    label: string,
+    work: Omit<Task, "slug">,
     run: () => Promise<unknown>,
     chapterNumber?: number,
   ) =>
-    perform({ slug: slug!, label }, async () => {
+    perform({ slug: slug!, ...work }, async () => {
       try {
-        await run();
+        return await run();
       } finally {
         // When it failed, something else may have changed the world.
         await reload(chapterNumber);
@@ -340,27 +357,51 @@ export function App() {
     label: string,
     chapterNumber: number,
     run: () => Promise<unknown>,
-  ) => void change(label, run, chapterNumber);
-  const changeNotes = (run: () => Promise<unknown>) => change("", run);
+  ) => void change({ label }, run, chapterNumber);
+  const changeNotes = (run: () => Promise<unknown>) =>
+    change({ label: "" }, run);
+  /** Draws with the service this page knows of, or asks before it uses one outside the reader's network. */
+  const draw = async (send: (services: Services) => Promise<unknown>) => {
+    const known = servicesOf(settings!, usualOptions);
+    try {
+      await send(known);
+    } catch (error) {
+      if (!(error instanceof ServicesChanged)) throw error;
+      const { services } = error;
+      const now = { ...known, ...services };
+      const painter = newPainter(known, now);
+      const agreed =
+        !painter ||
+        (await new Promise<boolean>((answer) =>
+          setQuestion({ painter, answer }),
+        ));
+      if (!agreed) return false;
+      void agreeTo(services).catch(fail);
+      await send(now);
+    }
+    return true;
+  };
   const actions: WorldActions = {
     chooseVersion: (n, version) =>
       changeChapter("", n, () => api.chooseVersion(world!, n, version)),
     newPicture: (n) =>
       changeChapter("Drawing the picture", n, () =>
-        api.regenerateImage(slug!, n),
+        draw((services) => api.regenerateImage(world!, n, services)),
       ),
     previousPicture: (n) =>
-      changeChapter("", n, () => api.usePreviousImage(slug!, n)),
+      changeChapter("", n, () => api.usePreviousImage(world!, n)),
     deleteChapter: (n) =>
       changeChapter("", n, () => api.deleteChapter(world!, n)),
     drawPortrait: (id, looks) =>
-      changePerson(
-        `Drawing ${world?.state.characters[id]?.name ?? "the portrait"}`,
-        id,
-        () => api.drawPortrait(slug!, id, looks),
+      change(
+        {
+          label: `Drawing ${world?.state.characters[id]?.name ?? "the portrait"}`,
+          person: id,
+        },
+        () => draw((services) => api.drawPortrait(world!, id, looks, services)),
       ),
     previousPortrait: (id) =>
-      void changePerson("", id, () => api.usePreviousPortrait(slug!, id)),
+      void changeNotes(() => api.usePreviousPortrait(world!, id)),
     correct: (kind, id, changes) =>
       changeNotes(() => api.correctEntry(world!, kind, id, changes)),
     join: (kind, id, into, changes) =>
@@ -440,7 +481,7 @@ export function App() {
         <SettingsPage
           settings={settings}
           section={route.section}
-          onChange={changeSettings}
+          onChange={(change) => changeSettings(change, true)}
           onClearKeys={async () => {
             await api.clearKeys();
             setSettings(await api.getSettings());
@@ -532,7 +573,7 @@ export function App() {
         writer={writer}
         options={options}
         busy={!!task}
-        drawing={task?.label ? task.person : undefined}
+        drawing={!question && task?.label ? task.person : undefined}
         people={people}
         covered={covered}
         listening={listening}
@@ -564,7 +605,13 @@ export function App() {
           titleOf={titleOf}
           shown={route.page === "read" ? { slug: slug!, number } : undefined}
           isOutdated={isOutdated}
-          drawing={task?.label ? task : tasks.find(({ label }) => label)}
+          drawing={
+            question
+              ? undefined
+              : task?.label
+                ? task
+                : tasks.find(({ label }) => label)
+          }
           onError={(message) => pushToast(message, { tone: "error" })}
         />
         {narrator && settings && chapter && route.page === "read" && (
@@ -611,6 +658,20 @@ export function App() {
           }}
         >
           All its chapters and pictures are deleted too.
+        </Confirmation>
+      )}
+      {question && (
+        <Confirmation
+          title={`Draw it with ${question.painter}?`}
+          action="Draw it"
+          harmless
+          onConfirm={() => question.answer(true)}
+          onClose={() => {
+            question.answer(false);
+            setQuestion(null);
+          }}
+        >
+          Settings changed since you opened this page.
         </Confirmation>
       )}
       <ToastShelf toasts={toasts} onDismiss={dismissToast} />

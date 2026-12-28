@@ -9,7 +9,12 @@ import {
 import { App } from "./App";
 import { api } from "./api/client";
 import { ServicesChanged } from "./api/errors";
-import type { ChapterSummary, WorldDetail, WorldSummary } from "./api/types";
+import type {
+  ChapterSummary,
+  Services,
+  WorldDetail,
+  WorldSummary,
+} from "./api/types";
 import { servicesOf } from "./features/settings/services";
 import { go } from "./hooks/useRoute";
 import { FakeAudio } from "./testing/fakeAudio";
@@ -24,6 +29,11 @@ let details: Record<string, WorldDetail>;
 
 const click = (role: string, name: string | RegExp) =>
   fireEvent.click(screen.getByRole(role, { name }));
+const choices = [
+  { id: "stay", text: "Stay" },
+  { id: "run", text: "Run" },
+];
+const withPicture = { no_images: false, chapter_length: "medium" as const };
 const textOf = (slug: string, number: number) => `Text ${number} of ${slug}.`;
 const open = async (slug: string, number?: number) => {
   go({ page: "read", slug, chapter: number });
@@ -74,6 +84,23 @@ beforeEach(() => {
         throw new ServicesChanged("Settings changed.", now);
       return { job_id: "job" };
     },
+  );
+  const draw = async (services: Services) => {
+    const { image_provider, image_address } = servicesOf(saved, withPicture);
+    if (
+      services.image_provider !== image_provider ||
+      services.image_address !== image_address
+    )
+      throw new ServicesChanged("Settings changed.", {
+        image_provider,
+        image_address,
+      });
+  };
+  vi.mocked(api.regenerateImage).mockImplementation(
+    (_world, _number, services) => draw(services),
+  );
+  vi.mocked(api.drawPortrait).mockImplementation(
+    (_world, _id, _looks, services) => draw(services),
   );
   vi.mocked(api.stopChapterJob).mockResolvedValue({ message: "Stopping" });
 });
@@ -377,10 +404,6 @@ describe("changing how the text looks", () => {
 });
 
 describe("writing", () => {
-  const choices = [
-    { id: "stay", text: "Stay" },
-    { id: "run", text: "Run" },
-  ];
   const progress = (stage: string, message: string, number = 3) =>
     act(() =>
       FakeStream.latest.emit("progress", {
@@ -762,13 +785,17 @@ describe("writing", () => {
     let drawn = () => {};
     vi.mocked(api.regenerateImage).mockReturnValue(
       new Promise((resolve) => {
-        drawn = () => resolve({ scene: "", chapter: 2 });
+        drawn = resolve;
       }),
     );
     await open("Harbor", 2);
     click("button", "More for this chapter");
     click("button", "Draw a picture");
-    expect(api.regenerateImage).toHaveBeenCalledWith("Harbor", 2);
+    expect(api.regenerateImage).toHaveBeenCalledWith(
+      details.Harbor,
+      2,
+      servicesOf(saved, withPicture),
+    );
     click("button", "Stay");
     expect(screen.getByText("Next chapter is waiting")).toBeInTheDocument();
     expect(api.startChapterGeneration).not.toHaveBeenCalled();
@@ -1027,12 +1054,12 @@ it("shows what has changed when another version is refused", async () => {
 
 it("goes back to the picture before", async () => {
   details.Harbor.chapters = [chapter(1, { has_previous_scene: true })];
+  const before = details.Harbor;
   vi.mocked(api.usePreviousImage).mockImplementation(async () => {
     details.Harbor = {
       ...details.Harbor,
       chapters: [chapter(1, { has_previous_scene: true, scene: "/old.png" })],
     };
-    return { scene: "/old.png", chapter: 1 };
   });
   await open("Harbor");
   click("button", "More for this chapter");
@@ -1040,7 +1067,7 @@ it("goes back to the picture before", async () => {
   expect(
     await screen.findByRole("button", { name: "Illustration for Chapter 1" }),
   ).toBeInTheDocument();
-  expect(api.usePreviousImage).toHaveBeenCalledWith("Harbor", 1);
+  expect(api.usePreviousImage).toHaveBeenCalledWith(before, 1);
 });
 
 it("shows what was changed about a world", async () => {
@@ -1100,9 +1127,10 @@ it("reports a portrait that failed and lets the writing go on", async () => {
   click("button", "Draw portrait of Bryn");
   click("button", "Draw");
   expect(api.drawPortrait).toHaveBeenCalledWith(
-    "Harbor",
+    details.Harbor,
     "bryn",
     "a tall person",
+    servicesOf(saved, withPicture),
   );
   expect(screen.getByText("Drawing Bryn")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Rewrite" })).toBeDisabled();
@@ -1121,10 +1149,17 @@ it("puts a portrait into its own world", async () => {
   const person = { id: "bryn", name: "Bryn", looks: "a tall person" };
   const finish: Record<string, () => Promise<void>> = {};
   vi.mocked(api.drawPortrait).mockImplementation(
-    (slug) =>
+    ({ config: { slug } }) =>
       new Promise((resolve) => {
-        finish[slug] = async () =>
-          resolve({ ...person, portrait: `${slug}.png` });
+        finish[slug] = async () => {
+          const { state } = details[slug];
+          const bryn = { ...person, portrait: `${slug}.png` };
+          details[slug] = {
+            ...details[slug],
+            state: { ...state, characters: { bryn } },
+          };
+          resolve();
+        };
       }),
   );
   const draw = async (slug: string) => {
@@ -1144,7 +1179,7 @@ it("puts a portrait into its own world", async () => {
   expect(screen.getByText("Drawing Bryn")).toBeInTheDocument();
   await act(() => finish.Forest());
   expect(
-    screen.getByRole("button", { name: "Portrait of Bryn" }),
+    await screen.findByRole("button", { name: "Portrait of Bryn" }),
   ).toBeInTheDocument();
   expect(screen.queryByText("Drawing Bryn")).toBeNull();
 });
@@ -1155,19 +1190,150 @@ it("goes back to the portrait before", async () => {
   details.Harbor.state.characters = {
     bryn: { ...person, previous_portrait: "1.png" },
   };
-  vi.mocked(api.usePreviousPortrait).mockResolvedValue({
-    ...person,
-    portrait: "1.png",
+  const before = details.Harbor;
+  vi.mocked(api.usePreviousPortrait).mockImplementation(async () => {
+    const bryn = { ...person, portrait: "1.png" };
+    details.Harbor = {
+      ...before,
+      state: { ...before.state, characters: { bryn } },
+    };
   });
   await open("Harbor");
   click("button", "People");
   await act(async () => click("button", "Previous portrait of Bryn"));
-  expect(api.usePreviousPortrait).toHaveBeenCalledWith("Harbor", "bryn");
+  expect(api.usePreviousPortrait).toHaveBeenCalledWith(before, "bryn");
   expect(
     screen
       .getByRole("button", { name: "Portrait of Bryn" })
       .querySelector("img")!.src,
   ).toContain("1.png");
+});
+
+describe("with another service for pictures in Settings", () => {
+  const drawPicture = () => {
+    click("button", "More for this chapter");
+    click("button", "Draw a picture");
+  };
+  const question = () =>
+    screen.findByRole("dialog", { name: "Draw it with OpenAI?" });
+  const answer = async (dialog: HTMLElement, name: string) =>
+    act(async () =>
+      fireEvent.click(within(dialog).getByRole("button", { name })),
+    );
+  const painters = (
+    request: typeof api.regenerateImage | typeof api.drawPortrait,
+  ) =>
+    vi
+      .mocked(request)
+      .mock.calls.map(
+        (sent) => (sent[sent.length - 1] as Services).image_provider,
+      );
+
+  beforeEach(async () => {
+    saved = { ...saved, image_provider: "comfyui" };
+    details.Harbor.chapters = [
+      chapter(1),
+      chapter(2, { choices, image_prompt: "The pier" }),
+    ];
+    details.Harbor.state.characters = {
+      bryn: { id: "bryn", name: "Bryn", looks: "a tall person" },
+    };
+    await open("Harbor", 2);
+    // In another window
+    saved = { ...saved, image_provider: "openai" };
+  });
+
+  it("asks before a picture goes there, and only once", async () => {
+    drawPicture();
+    expect(screen.getByText("Drawing the picture")).toBeInTheDocument();
+    const asked = await question();
+    expect(screen.queryByText("Drawing the picture")).toBeNull();
+    await answer(asked, "Cancel");
+    expect(painters(api.regenerateImage)).toEqual(["comfyui"]);
+    drawPicture();
+    await answer(await question(), "Draw it");
+    expect(painters(api.regenerateImage).slice(1)).toEqual([
+      "comfyui",
+      "openai",
+    ]);
+    drawPicture();
+    await waitFor(() =>
+      expect(painters(api.regenerateImage).slice(3)).toEqual(["openai"]),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("keeps new looks when their portrait isn't drawn there", async () => {
+    click("button", "People");
+    click("button", "Draw portrait of Bryn");
+    const looks = () => screen.queryByRole("textbox", { name: "Looks" });
+    fireEvent.change(looks()!, { target: { value: "a short person" } });
+    click("button", "Draw");
+    await answer(await question(), "Cancel");
+    expect(looks()).toHaveValue("a short person");
+    click("button", "Draw");
+    await answer(await question(), "Draw it");
+    await waitFor(() => expect(looks()).toBeNull());
+    expect(painters(api.drawPortrait)).toEqual([
+      "comfyui",
+      "comfyui",
+      "openai",
+    ]);
+  });
+
+  it("still asks after another change on this page", async () => {
+    click("button", "Text and colors");
+    await act(async () => click("radio", "Large"));
+    drawPicture();
+    await answer(await question(), "Cancel");
+    expect(painters(api.regenerateImage)).toEqual(["comfyui"]);
+  });
+
+  it("does not ask about one at home", async () => {
+    saved = {
+      ...saved,
+      image_provider: "comfyui",
+      comfyui_base_url: "http://attic:8188",
+    };
+    drawPicture();
+    await waitFor(() =>
+      expect(painters(api.regenerateImage)).toEqual(["comfyui", "comfyui"]),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("still asks when only the writing was agreed to", async () => {
+    saved = { ...saved, text_provider: "gemini" };
+    click("checkbox", "Picture");
+    click("button", "Stay");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "It would now be written by Google Gemini.",
+    );
+    click("button", "Write it");
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+    await act(async () => FakeStream.latest.emit("stopped", {}));
+    drawPicture();
+    await question();
+  });
+
+  it("is what the Settings page shows", async () => {
+    act(() => go({ page: "settings", section: "pictures" }));
+    expect(await screen.findByLabelText("OpenAI API key")).toBeInTheDocument();
+  });
+});
+
+it("asks only once about another service for the chapters", async () => {
+  details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
+  await open("Harbor", 2);
+  // In another window
+  saved = { ...saved, text_provider: "gemini" };
+  click("button", "Stay");
+  fireEvent.click(await screen.findByRole("button", { name: "Write it" }));
+  await waitFor(() => expect(FakeStream.all).toHaveLength(1));
+  await act(async () => FakeStream.latest.emit("stopped", {}));
+  click("button", "Stay");
+  await waitFor(() => expect(FakeStream.all).toHaveLength(2));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("shows a correction everywhere once it is saved", async () => {

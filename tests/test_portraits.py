@@ -338,6 +338,12 @@ class TestPortraitApi:
             LoadedPage(app).post("/api/worlds/harbor/images", json={"prompt": "Bryn sleeps."})
             assert len(service.requests[-1]["references"]) == references
 
+    def test_looks_from_an_old_page_do_not_replace_a_correction(self, draw, service):
+        old = {"looks": "a tall person with a Bryn badge", "portrait": None}
+        LoadedPage(app).put("/api/worlds/harbor/characters/bryn", json={"looks": "a short person"})
+        assert draw("bryn", looks="a tall person with a hat", shown=old).status_code == 409
+        assert load_world("harbor")[1].characters["bryn"].looks == "a short person" and not service.requests
+
     def test_says_what_is_missing(self, draw, service):
         assert draw("nobody").status_code == 404
         assert draw("tove").json()["detail"] == "Describe what they look like first."
@@ -365,6 +371,79 @@ class TestPortraitApi:
         response = draw("bryn", looks="a short person")
         assert response.status_code == 502 and "not answering" in response.json()["detail"]
         assert load_world("harbor")[1].characters["bryn"].looks == "a tall person with a Bryn badge"
+
+
+class TestOtherPages:
+    """Another page can have changed the picture or Settings since this one was loaded."""
+
+    @pytest.fixture(params=["image", "portrait"])
+    def kind(self, request, stored_world, service, monkeypatch):
+        cfg, state, base = stored_world
+        monkeypatch.setattr("living_storyworld.api.dependencies.WORLDS_DIR", base.parent)
+        state.characters = people("Bryn")
+        state.chapters = [Chapter(number=1, title="One", filename="1.md", image_prompt="The pier.")]
+        save_world(cfg.slug, cfg, state)
+        return request.param
+
+    @pytest.fixture
+    def draw(self, kind):
+        image = kind == "image"
+        address = f"/api/worlds/harbor/{'images' if image else 'portraits/bryn'}"
+        body = {"chapter": 1} if image else {}
+        return lambda params=None, **more: LoadedPage(app).post(address, params=params, json={**body, **more})
+
+    @pytest.fixture
+    def go_back(self, kind):
+        address = f"/api/worlds/harbor/{'images/1/previous' if kind == 'image' else 'portraits/bryn'}"
+        return lambda params=None, **body: LoadedPage(app).put(address, params=params, json=body)
+
+    @staticmethod
+    def shown(kind):
+        """What a page that is loaded now would say."""
+        page = LoadedPage(app).get("/api/worlds/harbor").json()
+        if kind == "image":
+            return page["chapters"][0]["scene"] or ""
+        person = page["state"]["characters"]["bryn"]
+        return {field: person.get(field) for field in ("looks", "portrait")}
+
+    def test_a_picture_from_another_page_is_not_replaced(self, kind, draw, go_back, service):
+        nothing = self.shown(kind)
+        assert draw(shown=nothing).status_code == 200
+        first = self.shown(kind)
+        assert draw(shown=first).status_code == 200
+        second, asked = self.shown(kind), len(service.requests)
+        for change in (draw, go_back):
+            for old in (nothing, first):
+                refused = change(shown=old)
+                assert refused.status_code == 409 and "somewhere else" in refused.json()["detail"]
+        assert (self.shown(kind), len(service.requests)) == (second, asked)
+        assert go_back(shown=second).status_code == 200
+        assert self.shown(kind) == first
+
+    def test_an_old_page_changes_nothing(self, kind, draw, go_back, service):
+        assert draw().status_code == draw().status_code == 200
+        now, asked = self.shown(kind), len(service.requests)
+        for change in (draw, go_back):
+            for params, reason in (({"latest": "another.md"}, "has changed"), ({}, "older version of the app")):
+                refused = change(params)
+                assert refused.status_code == 409 and reason in refused.json()["detail"]
+        assert (self.shown(kind), len(service.requests)) == (now, asked)
+
+    def test_nothing_goes_to_a_service_the_page_does_not_know(self, draw, service):
+        here = {"image_provider": "comfyui", "image_address": service.settings.comfyui_base_url}
+        assert draw(services=here).status_code == 200
+        service.requests.clear()
+        service.settings.comfyui_base_url = "http://attic:8188"
+        for provider, address in (("comfyui", "http://attic:8188"), ("openai", "")):
+            service.settings.image_provider = provider
+            refused = draw(services=here)
+            assert refused.status_code == 409 and not service.requests
+            assert refused.json()["detail"] == {
+                "error": "Settings changed since this page was opened.",
+                "services": {"image_provider": provider, "image_address": address},
+            }
+            assert draw(services=refused.json()["detail"]["services"]).status_code == 200
+            service.requests.clear()
 
 
 class TestKlein:

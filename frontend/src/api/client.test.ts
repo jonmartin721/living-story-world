@@ -108,6 +108,59 @@ describe("api client", () => {
     ]);
   });
 
+  it("says which picture the page shows when it gets another one", async () => {
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}"));
+    const world = detail("harbor");
+    world.chapters = [
+      chapter(1, { scene: "/worlds/harbor/1.png" }),
+      chapter(2),
+    ];
+    world.state.characters.bryn = {
+      id: "bryn",
+      name: "Bryn",
+      looks: "tall",
+      portrait: "1.png",
+    };
+    world.state.characters.olin = { id: "olin", name: "Olin" };
+    const services = {
+      text_provider: "local",
+      text_address: "",
+      image_provider: "openai",
+      image_address: "",
+    };
+    await api.regenerateImage(world, 1, services);
+    await api.usePreviousImage(world, 2);
+    await api.drawPortrait(world, "bryn", "short", services);
+    await api.usePreviousPortrait(world, "olin");
+    const sent = send.mock.calls.map(([address, init]) => [
+      address,
+      JSON.parse(init!.body as string),
+    ]);
+    const latest = "?latest=chapter-0002.md";
+    const of = "/api/worlds/harbor";
+    expect(sent).toEqual([
+      [
+        `${of}/images${latest}`,
+        { chapter: 1, shown: "/worlds/harbor/1.png", services },
+      ],
+      [`${of}/images/2/previous${latest}`, { shown: "" }],
+      [
+        `${of}/portraits/bryn${latest}`,
+        {
+          looks: "short",
+          shown: { looks: "tall", portrait: "1.png" },
+          services,
+        },
+      ],
+      [
+        `${of}/portraits/olin${latest}`,
+        { shown: { looks: null, portrait: null } },
+      ],
+    ]);
+  });
+
   it("handles a non-JSON error response without reading its body twice", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response("Unavailable", {
