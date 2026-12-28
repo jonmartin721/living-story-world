@@ -53,8 +53,8 @@ class Speech:
     words: list[tuple[str, float]] = field(default_factory=list)
 
 
-# In bytes. A file with only this much has no sound in it.
-HEADER = 10
+# In bytes, the longest one, which is that of a WAV file. There is no sound in it.
+HEADER = 44
 
 
 def is_recording(data: bytes) -> bool:

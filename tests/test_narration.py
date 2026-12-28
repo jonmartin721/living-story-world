@@ -19,6 +19,9 @@ from living_storyworld.webapp import app
 from living_storyworld.world import save_world
 from tests.conftest import LoadedPage
 
+# What the test server sends before the text, as long as the start of a real recording
+PLAIN, TIMED = b"ID3 plain ".ljust(50), b"ID3 timed ".ljust(50)
+
 
 @pytest.mark.parametrize(
     "sentences",
@@ -119,12 +122,12 @@ def speech_server():
             elif server.answer:
                 self.send(server.answer)
             elif self.path == "/v1/audio/speech":
-                self.send(b"ID3 plain " + body["input"].encode())
+                self.send(PLAIN + body["input"].encode())
             elif self.path == "/dev/phonemize" and server.sounds:
                 self.send({"phonemes": server.sounds[body["text"]]})
             elif self.path == "/dev/captioned_speech" and server.kokoro:
                 words = [{"word": word, "start_time": second} for second, word in enumerate(body["input"].split())]
-                audio = base64.b64encode(b"ID3 timed " + body["input"].encode()).decode()
+                audio = base64.b64encode(TIMED + body["input"].encode()).decode()
                 self.send({"audio": audio, "timestamps": words})
             else:
                 self.send({}, 404)
@@ -160,24 +163,24 @@ class TestSpeechServer:
         assert SpeechProvider(speech_server.url).speak("Hi there.", "af_heart").words == [("Hi", 0.0), ("there.", 1.0)]
         speech_server.kokoro = False
         speech = SpeechProvider(speech_server.url).speak("Hi there.", "af_heart")
-        assert speech.audio == b"ID3 plain Hi there." and speech.words == []
-        assert not is_recording(b"ID3") and not is_recording(b"ID3\x04\x00\x00\x00\x00\x00\x00")
+        assert speech.audio == PLAIN + b"Hi there." and speech.words == []
+        assert not is_recording(b"ID3") and not is_recording(b"RIFF".ljust(44))
 
     def test_american_voices_say_the_end_of_written(self, speech_server):
         text = "It was written. Martin's captain said ‘certain’, and the ten of them had written it on cotton"
         provider = SpeechProvider(speech_server.url)
-        assert provider.speak(text, "af_heart").audio == b"ID3 timed " + text.encode()  # It can't spell them out.
+        assert provider.speak(text, "af_heart").audio == TIMED + text.encode()  # It can't spell them out.
         speech_server.sounds = {"written": "ɹˈɪtn", "certain": "sˈɜɹtᵊn", "cotton": "kˈɑtn"}
-        assert provider.speak(text, "bm_george").audio == b"ID3 timed " + text.encode()
+        assert provider.speak(text, "bm_george").audio == TIMED + text.encode()
         spelled = text.replace("written.", "[written](/ɹˈɪtᵊn/).").replace("on cotton", "on [cotton](/kˈɑtᵊn/)")
-        assert provider.speak(text, "af_heart").audio == b"ID3 timed " + spelled.encode()
+        assert provider.speak(text, "af_heart").audio == TIMED + spelled.encode()
 
     def test_reads_on_without_a_pronunciation_that_takes_too_long(self, speech_server):
         speech_server.silent = "/dev/phonemize"
         provider = SpeechProvider(speech_server.url)
         request = provider._request
         provider._request = lambda url, body=None, timeout=None: request(url, body, timeout=timeout and 0.1)
-        assert provider.speak("It was written.", "af_heart").audio == b"ID3 timed It was written."
+        assert provider.speak("It was written.", "af_heart").audio == TIMED + b"It was written."
 
     def test_errors_name_the_cause(self, speech_server):
         speech_server.fails = True
@@ -237,7 +240,7 @@ class TestNarrationApi:
         assert first == again and first["starts"] == [0.0, 2.0] and len(speech_server.requests) == 1
         assert first["audio"].startswith("/worlds/harbor/media/narration/one/")
         recording = chapter.parent.parent / first["audio"].removeprefix("/worlds/harbor/")
-        assert recording.read_bytes() == b"ID3 timed First one. Second one."
+        assert recording.read_bytes() == TIMED + b"First one. Second one."
         assert speech_server.requests[0][1]["voice"] == "af_heart"
         speech_server.shutdown()
         speech_server.server_close()
