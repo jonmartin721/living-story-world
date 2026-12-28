@@ -226,7 +226,8 @@ def _match(stored: Stored, latest: Mapping[str, Entry], aside: Optional[Mapping[
     """Who or what the stored entries are now, in latest or else among those who were set aside."""
     found = {key: _now(key, entry, latest) or _now(key, entry, aside or {}) for key, entry in stored.items()}
     now: Entries = {}
-    for key in sorted(found, key=lambda key: latest.get(key) is not found[key]):
+    # Of two who were joined, the one that keeps its details comes first.
+    for key in sorted(found, key=lambda key: found[key] not in (latest.get(key), (aside or {}).get(key))):
         entry = found[key]
         # In an older world two entries can have the same name. They are two people until the reader joins them.
         if entry and (entry.joined or not any(entry is other for other in now.values())):

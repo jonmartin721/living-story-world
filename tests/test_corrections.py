@@ -75,6 +75,14 @@ class TestCorrect:
         correct(state, "characters", "lea", {"name": "Anton"})
         assert names(state) == ["Anton"]
 
+    def test_a_short_name_stays_with_who_it_was_about(self):
+        """Since Mary Jane is in the story, it's unclear who Jane is."""
+        jane, mary = person("Jane Doe"), person("Mary Jane")
+        chapters = [chapter(1, "Jane"), chapter(2, "Mary Jane", before=entities(jane))]
+        state = story(jane, mary, chapters=chapters)
+        correct(state, "characters", "jane-doe", {"name": "June"})
+        assert [[item.name for item in people_of(one, state)] for one in state.chapters] == [["June"], ["Mary Jane"]]
+
     def test_a_name_from_earlier_chapters_stays_with_its_owner(self):
         """Those chapters and their pictures would be about both."""
         state = story(person("Ines"), person("Tomas"), chapters=[chapter(1, "Ines", "Tomas")])
@@ -159,14 +167,6 @@ class TestCorrect:
             join(state, kind, "nora", "olin")
         assert state.to_dict() == before
 
-    def test_someone_without_a_name_can_get_one(self):
-        state = story(Character(id="x", name=""), chapters=[chapter(1)])
-        correct(state, "characters", "x", {"name": "Mara"})
-        assert (state.characters["x"].name, state.characters["x"].other_names) == ("Mara", [])
-
-    def test_the_next_chapter_does_not_bring_a_mistake_back(self):
-        state = story(person("Tomas", description="A ghost", looks="see-through", status="hurt", last_seen=1))
-        correct(state, "characters", "tomas", {"description": None, "looks": None, "status": "well"})
     def test_a_name_is_refused_if_somebody_has_it_since_another_version(self):
         """Tomas is only Tomas in the one with both. The reader has called him Anton in another."""
         both = ChapterVersion(chapter(1, "Tomas", "Ines"), entities(person("Tomas"), person("Ines")))
@@ -184,6 +184,14 @@ class TestCorrect:
         correct(state, "characters", "tomas", {"name": "Tomas"})
         assert state.characters["tomas"].other_names == []
 
+    def test_someone_without_a_name_can_get_one(self):
+        state = story(Character(id="x", name=""), chapters=[chapter(1)])
+        correct(state, "characters", "x", {"name": "Mara"})
+        assert (state.characters["x"].name, state.characters["x"].other_names) == ("Mara", [])
+
+    def test_the_next_chapter_does_not_bring_a_mistake_back(self):
+        state = story(person("Tomas", description="A ghost", looks="see-through", status="hurt", last_seen=1))
+        correct(state, "characters", "tomas", {"description": None, "looks": None, "status": "well"})
         noted = {"name": "Tomas", "description": "A ghost", "looks": "pale", "status": ""}
         remember(state, ChapterNotes(characters=[noted]), 2)
         tomas = state.characters["tomas"]
@@ -582,7 +590,7 @@ class TestKeep:
         """The reader has called both Bea, each in a version without the other."""
         make = person if kind == "characters" else lambda name, **details: Location(id=name.lower(), name=name, **details)
         mira, ava = (make("Bea", other_names=[name], noted_as=[name], corrected=["name"]) for name in ("Mira", "Ava"))
-        now = WorldState(**{kind: {"ava": ava}, f"absent_{kind}": {"mira": mira}})
+        now = WorldState(**{kind: {"ava": ava}, f"absent_{kind}": {"mira-2": mira}})
         rewritten = WorldState()
         keep_corrections(rewritten, now, 1)
         notes = ChapterNotes(**{kind: [{"name": name} for name in found]})
@@ -590,6 +598,21 @@ class TestKeep:
         remember(rewritten, notes, 1)
         keep_corrections(rewritten, now, 1)
         assert [item.name for item in getattr(rewritten, kind).values()] == ["Bea", found[1]]
+
+    @pytest.mark.parametrize("kind", ["characters", "locations"])
+    def test_who_was_joined_keeps_their_details_on_every_way_back(self, kind):
+        make = person if kind == "characters" else lambda name, **details: Location(id=name.lower(), name=name, **details)
+        both = {"baker": make("The Baker", description="A baker"), "ines": make("Ines", description="A sailor")}
+        chapters = [chapter(1, versions=[ChapterVersion(chapter(1), WorldState(**{kind: both}).entities())])]
+        state = WorldState(**{kind: {**both, "lea": make("Lea")}}, chapters=chapters)
+        state.chapters[0].version = 3
+        join(state, kind, "baker", "ines")
+        getattr(state, kind)["ines"].corrected.remove("description")
+        # By way of a version that has neither of them
+        elsewhere = WorldState(**{kind: {"lea": make("Lea")}}, chapters=state.chapters)
+        keep_corrections(elsewhere, state, 1)
+        use_version(elsewhere, 1)
+        assert [(key, item.name, item.description) for key, item in getattr(elsewhere, kind).items()] == [("ines", "Ines", "A sailor")]
 
     @pytest.mark.parametrize("kind", ["characters", "locations"])
     def test_a_name_that_is_free_again_leads_to_who_had_it(self, kind):
