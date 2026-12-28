@@ -72,7 +72,6 @@ class TestCorrect:
         state.absent_characters["tomas"] = anton
         with pytest.raises(NameTakenError, match="Earlier chapters call Anton Tomas."):
             correct(state, "characters", "lea", {"name": "Tomas"})
-        # With the same name in both versions, they are the same person.
         correct(state, "characters", "lea", {"name": "Anton"})
         assert names(state) == ["Anton"]
 
@@ -186,6 +185,11 @@ class TestJoin:
         assert (ines.status.removesuffix(" at last"), ines.last_seen) == expected
         assert ("status" in ines.corrected) == (expected[0] == "awake")
 
+    def test_someone_stays_in_a_chapter_that_has_only_half_of_their_name(self):
+        state = story(person("Mary Jane"), person("Jane"), chapters=[chapter(1, "Mary")])
+        join(state, "characters", "jane", "mary-jane")
+        assert people_of(state.chapters[0], state) == [state.characters["mary-jane"]]
+
     def test_what_was_emptied_stays_empty(self):
         state = story(person("Ava", description="A ghost"), person("Bea"), chapters=[chapter(1, "Ava", "Bea")])
         correct(state, "characters", "ava", {"description": None})
@@ -198,6 +202,8 @@ class TestJoin:
         join(state, "locations", "old", "mill")
         assert list(state.locations) == ["mill"]
         assert (state.locations["mill"].description, state.locations["mill"].other_names) == ("Burnt", ["Ruin"])
+        correct(state, "locations", "mill", {"name": "The Forge"})
+        assert state.locations["mill"].other_names == ["Ruin", "The Mill"]
 
 
 class TestForget:
@@ -233,12 +239,35 @@ class TestForget:
         forget(state, "characters", "tom-hale")
         assert state.chapters[0].characters_in_scene == []
 
-    def test_another_version_can_have_someone_under_a_shorter_name(self):
+    def test_someone_with_a_similar_name_in_another_version_stays(self):
         captain, other = person("Captain Tomas"), after(1, person("Tomas"))
         state = story(captain, chapters=[chapter(1, "Captain Tomas", versions=[other])])
         forget(state, "characters", "captain-tomas")
+        use_version(state, 1)
+        assert names(state) == state.chapters[0].characters_in_scene == ["Tomas"]
+
+    @pytest.mark.parametrize("undone", [False, True])
+    def test_a_new_name_does_not_join_two_people_in_another_version(self, undone):
+        places = [Location(id="hall", name="The Hall"), Location(id="cafe", name="The Cafe")]
+        both = after(1, person("Ada", description="A pilot"), person("Nora"), places=places)
+        state = story(person("Nora"), places=places[1:], chapters=[chapter(1, "Nora", versions=[both])])
+        for kind, key, old, new in (("characters", "nora", "Nora", "Ada"), ("locations", "cafe", "The Cafe", "The Hall")):
+            for name in (new, old) if undone else (new,):
+                correct(state, kind, key, {"name": name})
+            forget(state, kind, key)
+        use_version(state, 1)
+        assert [(item.name, item.description) for item in state.characters.values()] == [("Ada", "A pilot")]
+        assert state.chapters[0].characters_in_scene == ["Ada"] and list(state.locations) == ["hall"]
+
+    def test_a_relative_in_another_version_stays_whatever_the_new_name_is(self):
+        ben = after(1, person("Ben Stone", portrait="ben.png"))
+        chapters = [chapter(1, "Stone", versions=[ben]), chapter(2, "Ada Stone", before=entities(person("Stone")))]
+        state = story(person("Stone"), chapters=chapters)
+        correct(state, "characters", "stone", {"name": "Ada"})
+        forget(state, "characters", "stone")
+        assert [chapter.characters_in_scene for chapter in state.chapters] == [[], []]
         (version,) = state.chapters[0].other_versions
-        assert version.after["characters"] == {} and version.chapter.characters_in_scene == []
+        assert list(version.after["characters"]) == ["ben-stone"] and version.chapter.characters_in_scene == ["Ben Stone"]
 
     def test_two_people_in_another_version_are_not_both_taken_for_someone(self):
         two = after(1, person("Tomas Green"), person("Captain Tomas"))
@@ -265,7 +294,7 @@ class TestForget:
 
     @pytest.mark.parametrize("renamed", [False, True])
     def test_both_of_two_joined_people_are_found_in_another_version(self, renamed):
-        apart = after(1, person("Captain Tomas"), person("Lea Smith"))
+        apart = after(1, person("Tomas"), person("Lea"), person("Nora", description="A cook"))
 
         def joined():
             state = story(person("Tomas"), person("Lea"), chapters=[chapter(1, "Tomas", "Lea", versions=[apart])])
@@ -276,12 +305,12 @@ class TestForget:
 
         state = joined()
         use_version(state, 1)
-        assert names(state) == ["Nora" if renamed else "Lea"]
-        assert {"Captain Tomas", "Tomas", "Lea Smith"} <= set(state.characters["captain-tomas"].other_names)
+        # They only get a name that nobody else has there.
+        assert [(item.name, item.description) for item in state.characters.values()] == [("Lea", None), ("Nora", "A cook")]
         state = joined()
         forget(state, "characters", "lea")
         use_version(state, 1)
-        assert names(state) == [] and state.chapters[0].characters_in_scene == []
+        assert names(state) == state.chapters[0].characters_in_scene == ["Nora"]
 
     @pytest.mark.parametrize("key, into", [("mary", "jane"), ("jane", "mary")])
     def test_someone_who_could_be_both_halves_of_a_join_stays(self, key, into):
@@ -306,7 +335,7 @@ class TestForget:
         assert names(earlier) == ["Tomas Black", "Tomas Green"]
         forget(state, "characters", "tomas")
         (version,) = state.chapters[0].other_versions
-        assert names(WorldState.from_dict(version.after)) == ["Tomas Green"]
+        assert names(WorldState.from_dict(version.after)) == ["Tomas Black", "Tomas Green"]
 
     def test_two_people_are_not_both_taken_for_one_half_of_a_join(self):
         two = after(1, person("Tomas Green"), person("Captain Tomas"))
@@ -370,13 +399,12 @@ class TestKeep:
         """As after a rewrite of the chapter they first appeared in."""
         now = story(person("Tomas", description="Ines's son"), chapters=[chapter(1, "Tomas")])
         correct(now, "characters", "tomas", {"name": "Anton", "description": None})
-        for name in ("Tomas", "Captain Tomas", "Anton"):
-            rewritten = story(person(name, description="Ines's nephew"))
-            keep_corrections(rewritten, now, 1)
-            (anton,) = rewritten.characters.values()
-            written = ["Tomas", *([name] if name == "Captain Tomas" else [])]
-            assert (anton.name, anton.description, anton.other_names) == ("Anton", None, written)
-            assert set(anton.corrected) == {"name", "description"}
+        rewritten = story(person("Tomas", description="Ines's nephew"), person("Captain Tomas", description="A sailor"))
+        keep_corrections(rewritten, now, 1)
+        anton, captain = rewritten.characters.values()
+        assert (anton.name, anton.description, anton.other_names) == ("Anton", None, ["Tomas"])
+        assert set(anton.corrected) == {"name", "description"}
+        assert (captain.name, captain.description, captain.corrected) == ("Captain Tomas", "A sailor", [])
 
     def test_a_first_name_that_two_people_have_is_neither(self):
         both, one = after(1, person("Tomas Green"), person("Tomas Black")), after(1, person("Tomas"))

@@ -22,6 +22,7 @@ class Character:
     status: Optional[str] = None  # Where they are and what is true for them now
     last_seen: Optional[int] = None  # Chapter number
     other_names: List[str] = field(default_factory=list)  # In what was written before a correction
+    noted_as: List[str] = field(default_factory=list)  # Their names in the notes, once the reader has changed or joined them
     corrected: List[str] = field(default_factory=list)  # The fields the reader has changed
     joined: bool = False  # Whether the reader made two entries one
 
@@ -42,6 +43,7 @@ class Location:
     description: Optional[str] = None
     tags: List[str] = field(default_factory=list)
     other_names: List[str] = field(default_factory=list)
+    noted_as: List[str] = field(default_factory=list)
     corrected: List[str] = field(default_factory=list)
     joined: bool = False
 

@@ -51,6 +51,8 @@ What you've corrected is marked, so later chapters don't change it. Only a perso
 
 Each chapter is saved with the people and places as they were before it and after its other versions. When you rewrite or delete a chapter or go back to a version, those come back, and your corrections are applied to them again. Someone you've corrected who isn't in the version you choose is set aside in `world.json`, for the next version or chapter they are in.
 
+Between versions, people and places only count as the same if the notes have the same name for them, also after you've changed it. If one version has Tomas and another has Captain Tomas, a correction to the first doesn't change the second, and neither does deleting him.
+
 ## Writing a chapter
 
 A chapter usually takes three requests. A rewrite with a change you asked for has no plan, and the notes are asked for a second time if they can't be used:

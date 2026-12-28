@@ -191,14 +191,12 @@ class TestRemember:
             name: f"{name} is here." for name in found
         }
 
-    @pytest.mark.parametrize("joined", [False, True])
-    def test_two_people_in_one_chapter_are_only_one_if_they_were_joined(self, joined):
-        nora = Character(id="tomas", name="Nora", other_names=["Tomas"], joined=joined)
-        state = WorldState(characters={nora.id: nora})
-        remember(state, ChapterNotes(characters=[{"name": "Captain Tomas"}, {"name": "Nora Smith"}]), 2)
-        assert [person.name for person in state.characters.values()] == (
-            ["Nora"] if joined else ["Nora", "Captain Tomas", "Nora Smith"]
-        )
+    @pytest.mark.parametrize("found", [["Ada Stone", "Stone"], ["Stone", "Ada Stone"]])
+    def test_a_name_can_get_shorter_and_longer_in_the_same_chapter(self, found):
+        state = WorldState()
+        for number, called in enumerate((["Ada", "Dr Ben Stone"], ["Dr Stone"], found), 1):
+            remember(state, ChapterNotes(characters=[{"name": name} for name in called]), number)
+        assert [(person.name, person.last_seen) for person in state.characters.values()] == [("Ada", 3), ("Dr Ben Stone", 3)]
 
     def test_similar_places_stay_apart(self):
         state = WorldState()
