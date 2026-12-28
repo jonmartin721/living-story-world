@@ -29,8 +29,13 @@ TITLES = set(
 
 
 def _words(text: str) -> list[str]:
-    text = unicodedata.normalize("NFC", text).casefold()
-    return [word for word in re.findall(r"\w+", text) if word not in {"a", "an", "the"}]
+    words = _all_words(text)
+    # An is a name too.
+    return [word for word in words if word not in {"a", "an", "the"}] or words
+
+
+def _all_words(text: str) -> list[str]:
+    return re.findall(r"\w+", unicodedata.normalize("NFC", text).casefold())
 
 
 def _is_part_of(short: str, full: str) -> bool:
@@ -41,23 +46,15 @@ def _is_part_of(short: str, full: str) -> bool:
     """
     own = re.split(r"\sof\s", re.sub(r".*(?:['\u2019]s|s['\u2019])\s", "", full))[0]
     words = set(_words(short))
-    return bool(words) and words < set(_words(full)) and words <= set(_words(own))
-
-
-def _may_be(one: str, other: str) -> bool:
-    """Whether one of the names only leaves out a surname or title of the other."""
-    return _is_part_of(one, other) or _is_part_of(other, one)
+    return bool(words) and words != set(_words(full)) and words <= set(_all_words(own))
 
 
 def _is_similar(entry: Character | Location, name: str) -> bool:
     """Whether a name only leaves out or adds a surname or title.
 
-    Ada Stone, who was Stone before a correction, is not Ben Stone.
+    Nothing can be added to an earlier name: Ada Stone, who was Stone before a correction, is not Ben Stone.
     """
-    names = (entry.name, *entry.other_names)
-    similar = [known for known in names if _may_be(known, name)]
-    fuller = [known for known in names if any(_is_part_of(other, known) for other in similar)]
-    return bool(similar) and all(_may_be(known, name) for known in fuller)
+    return _is_part_of(entry.name, name) or any(_is_part_of(name, known) for known in (entry.name, *entry.other_names))
 
 
 def same_name(one: str, other: str) -> bool:

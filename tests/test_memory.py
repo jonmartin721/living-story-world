@@ -142,6 +142,9 @@ class TestRemember:
         "known, name, same",
         [
             ("Hollis", "Hollis Finch", True),
+            ("An Nguyen", "An", True),
+            ("A", "Agent A", True),
+            ("The Baker", "An", False),
             ("Hollis Finch", "Hollis", True),
             ("Hollis", "Hollis of the Orchard", True),
             ("Hollis's mother", "Mother", True),
@@ -189,6 +192,16 @@ class TestRemember:
         remember(state, ChapterNotes(characters=[{"name": name, "status": f"{name} is here."} for name in found]), 2)
         assert {person.name: person.status for person in state.characters.values()} == {
             name: f"{name} is here." for name in found
+        }
+
+    @pytest.mark.parametrize("found", [["Alicia Cole", "Alice Bennett"], ["Alice Bennett", "Alicia Cole"], ["Alice Bennett"]])
+    def test_somebody_new_with_an_earlier_first_name_is_somebody_else(self, found):
+        alicia = Character(id="alice", name="Alicia", other_names=["Alice"], status="At home")
+        state = WorldState(characters={alicia.id: alicia})
+        remember(state, ChapterNotes(characters=[{"name": name, "status": f"{name} is here."} for name in found]), 2)
+        assert {person.name: person.status for person in state.characters.values()} == {
+            "Alicia": "Alicia Cole is here." if len(found) > 1 else "At home",
+            "Alice Bennett": "Alice Bennett is here.",
         }
 
     @pytest.mark.parametrize("found", [["Ada Stone", "Stone"], ["Stone", "Ada Stone"]])
