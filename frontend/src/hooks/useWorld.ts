@@ -67,5 +67,5 @@ export function useWorld(slug?: string, number?: number) {
     };
   }, [key, text]);
 
-  return { world, text, error, reload, setWorld: setDetail };
+  return { world, text, error, reload };
 }

@@ -2,7 +2,6 @@ import type {
   ChapterJobStatus,
   ChapterOptions,
   ChapterSummary,
-  Character,
   Correction,
   DamagedWorld,
   EntryKind,
@@ -44,10 +43,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     let detail = response.statusText;
-    let services: Services | undefined;
+    let services: Partial<Services> | undefined;
     try {
       const payload = (await response.json()) as {
-        detail?: string | { error?: string; services?: Services } | unknown[];
+        detail?:
+          string | { error?: string; services?: Partial<Services> } | unknown[];
       };
       if (typeof payload.detail === "string") detail = payload.detail;
       else if (payload.detail && !Array.isArray(payload.detail)) {
@@ -94,6 +94,11 @@ function shown(
     fields.map((field) => [field, entry.get(field) ?? null]),
   );
 }
+
+const pictureOf = (world: WorldDetail, chapterNumber: number) =>
+  world.chapters.find(({ number }) => number === chapterNumber)?.scene ?? "";
+const portraitOf = (world: WorldDetail, id: string) =>
+  shown(world, "characters", id, ["looks", "portrait"]);
 
 /** The address of a short recording in one voice. */
 export const voiceSample = (voice: string) =>
@@ -214,27 +219,40 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ version }),
     }),
-  regenerateImage: (slug: string, chapterNumber: number) =>
-    request<{ scene: string; chapter: number }>(`/api/worlds/${slug}/images`, {
+  regenerateImage: (
+    world: WorldDetail,
+    chapterNumber: number,
+    services: Services,
+  ) =>
+    request<void>(ofPage(world, "images"), {
       method: "POST",
-      body: JSON.stringify({ chapter: chapterNumber }),
+      body: JSON.stringify({
+        chapter: chapterNumber,
+        shown: pictureOf(world, chapterNumber),
+        services,
+      }),
     }),
-  usePreviousImage: (slug: string, chapterNumber: number) =>
-    request<{ scene: string; chapter: number }>(
-      `/api/worlds/${slug}/images/${chapterNumber}/previous`,
-      { method: "PUT" },
-    ),
+  usePreviousImage: (world: WorldDetail, chapterNumber: number) =>
+    request<void>(ofPage(world, `images/${chapterNumber}/previous`), {
+      method: "PUT",
+      body: JSON.stringify({ shown: pictureOf(world, chapterNumber) }),
+    }),
   checkExport: (slug: string) => request<void>(`/api/worlds/${slug}/export`),
-  drawPortrait: (slug: string, characterId: string, looks: string) =>
-    request<Character>(
-      `/api/worlds/${slug}/portraits/${encodeURIComponent(characterId)}`,
-      { method: "POST", body: JSON.stringify({ looks }) },
-    ),
-  usePreviousPortrait: (slug: string, characterId: string) =>
-    request<Character>(
-      `/api/worlds/${slug}/portraits/${encodeURIComponent(characterId)}`,
-      { method: "PUT" },
-    ),
+  drawPortrait: (
+    world: WorldDetail,
+    id: string,
+    looks: string,
+    services: Services,
+  ) =>
+    request<void>(ofPage(world, `portraits/${encodeURIComponent(id)}`), {
+      method: "POST",
+      body: JSON.stringify({ looks, shown: portraitOf(world, id), services }),
+    }),
+  usePreviousPortrait: (world: WorldDetail, id: string) =>
+    request<void>(ofPage(world, `portraits/${encodeURIComponent(id)}`), {
+      method: "PUT",
+      body: JSON.stringify({ shown: portraitOf(world, id) }),
+    }),
   correctEntry: (
     world: WorldDetail,
     kind: EntryKind,

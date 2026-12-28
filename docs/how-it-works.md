@@ -42,8 +42,8 @@ Models get things wrong when they take these notes, so you can correct them in *
 
 An old page must not undo what a newer one did, so two things are checked first:
 
-- **The latest chapter.** Every chapter and version has a file name of its own, and `?latest=<filename>` says which one the page shows last. If it isn't the latest one anymore, the app refuses with a 409. That goes for these requests and for deleting a chapter and choosing a version. Writing and rewriting start a job first, and that ends with the error. Leave `latest` empty for a world without chapters. A request without `latest` is refused too, since it comes from a page of an older version
-- **The text itself.** A correction can include what the page has now, as in `"shown":{"description":"..."}`. If that field is different by then, nothing changes. The body of a `DELETE` takes the same fields and `other_names`, which tells whether someone was joined into them, and `join` takes them as `into_shown` for the second entry
+- **The latest chapter.** Every chapter and version has a file name of its own, and `?latest=<filename>` says which one the page shows last. If it isn't the latest one anymore, the app refuses with a 409. That goes for these requests, for pictures and portraits, and for deleting a chapter and choosing a version. Writing and rewriting start a job first, and that ends with the error. Leave `latest` empty for a world without chapters. A request without `latest` is refused too, since it comes from a page of an older version
+- **The text itself.** A correction can include what the page has now, as in `"shown":{"description":"..."}`. If that field is different by then, nothing changes. The body of a `DELETE` takes the same fields and `other_names`, which tells whether someone was joined into them, and `join` takes them as `into_shown` for the second entry. A picture request takes the address of the chapter's picture, and a portrait request the person's `looks` and `portrait`
 
 For the same reason, the folder name of a deleted world isn't given to a new one.
 
@@ -105,6 +105,17 @@ With FLUX.2 klein in ComfyUI, anyone new gets a portrait first. The scene is the
 A person's looks are written down when they first appear and stay the same until you change them in **People**. Trousers and shoes are left out of the portrait's prompt, because they make the model draw the whole person instead of the face.
 
 Some art styles leave blank paper around a picture. If it's on all four sides, the app cuts it off, so the picture fills the page.
+
+A picture or portrait can be drawn again, and the one before is kept:
+
+| Request | What it does |
+| --- | --- |
+| `POST /api/worlds/{slug}/images` with `{"chapter":2}` | Draws the picture of a chapter. `"prompt":"..."` draws something else than the chapter's own description |
+| `PUT /api/worlds/{slug}/images/{chapter}/previous` | Swaps it with the one before |
+| `POST /api/worlds/{slug}/portraits/{id}` with `{"looks":"..."}` | Draws a person, from new looks if there are any |
+| `PUT /api/worlds/{slug}/portraits/{id}` | Swaps the portrait with the one before |
+
+All four need `?latest=`, as [corrections](#memory) do. With `"services":{"image_provider":"comfyui","image_address":"..."}`, nothing is sent if Settings has another one by now, and the 409 says which. The page asks before it goes on with one outside your network.
 
 The chapter can be read as soon as its text and notes are saved, and the picture appears when it's done. The page's background and buttons get their colors from the pictures of the world. They are shifted until text on them has enough contrast.
 

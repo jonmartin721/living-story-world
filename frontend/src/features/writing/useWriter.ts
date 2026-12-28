@@ -51,6 +51,7 @@ export type Failure = {
 export function useWriter({
   settings,
   waiting,
+  onServices,
   onSaved,
   onFinished,
   onFailed,
@@ -58,6 +59,8 @@ export function useWriter({
   settings: SettingsResponse | null;
   /** Something else has to be done before the next chapter. */
   waiting: boolean;
+  /** A chapter went to other services than those on the page. Without a picture, only what writes it is known. */
+  onServices: (services: Partial<Services>) => void;
   /** The chapter can be read. Its picture may still be on its way. */
   onSaved: (slug: string, number: number) => Promise<void>;
   onFinished: (slug: string, chapter: FinishedChapter | null) => void;
@@ -133,8 +136,9 @@ export function useWriter({
         started = await send(request);
       } catch (reason) {
         if (!(reason instanceof ServicesChanged)) throw reason;
-        const news = newlyAway(request.services!, reason.services);
-        request = { ...request, services: reason.services };
+        const services = { ...request.services!, ...reason.services };
+        const news = newlyAway(request.services!, services);
+        request = { ...request, services };
         if (news) {
           const message = `Settings changed since you asked for this chapter. It would now be ${news}.`;
           fail({ slug, message, request, action: "Write it" });
@@ -143,6 +147,12 @@ export function useWriter({
         started = await send(request);
       }
       setJob({ slug, id: started.job_id, number, request });
+      const { text_provider, text_address } = request.services!;
+      onServices(
+        request.options.no_images
+          ? { text_provider, text_address }
+          : request.services!,
+      );
     } catch (reason) {
       const { message } = reason as Error;
       fail({ slug, message, request });

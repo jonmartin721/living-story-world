@@ -36,6 +36,7 @@ class Shown(BaseModel):
     description: Optional[str] = None
     looks: Optional[str] = None
     status: Optional[str] = None
+    portrait: Optional[str] = None
     other_names: Optional[list[str]] = None  # Has more once another one was joined with it
 
 

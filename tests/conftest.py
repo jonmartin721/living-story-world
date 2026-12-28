@@ -32,7 +32,7 @@ class LoadedPage(TestClient):
     """Says which chapter is the latest one, like a page that was just loaded."""
 
     def request(self, method, url, params=None, **options):
-        world = re.match(r"/api/worlds/([^/]+)/(chapters|characters|locations)", url)
+        world = re.match(r"/api/worlds/([^/]+)/(chapters|characters|locations|images|portraits)", url)
         if world and method != "GET" and params is None:
             state = load_world(world[1])[1]
             params = {"latest": state.chapters[-1].filename if state.chapters else ""}

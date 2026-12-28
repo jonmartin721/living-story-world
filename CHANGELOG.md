@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **New picture** and **New portrait** ask before they use a service outside your network that was chosen in another window, as chapters already did. Changing the text size or the voice no longer makes a window use that service without asking
+- Once you agree to another service, the app doesn't ask again for every chapter from that window
+- A window that still shows an older picture or portrait can no longer replace the newer one, or draw over looks you've corrected since. It shows what is there now instead
+- Settings shows what was changed in another window
+
 ## [3.2.0] - 2026-12-28
 
 ### Added
