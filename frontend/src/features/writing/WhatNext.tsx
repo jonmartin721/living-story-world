@@ -42,6 +42,7 @@ export function WhatNext({
     const press = (event: KeyboardEvent) => {
       const choice = choices[Number(event.key) - 1];
       if (!choice || queued || !isForPage(event)) return;
+      if (root.current!.closest("[inert]")) return;
       const box = root.current!.getBoundingClientRect();
       if (box.top < window.innerHeight && box.bottom >= 0)
         onNext({ choice_id: choice.id });

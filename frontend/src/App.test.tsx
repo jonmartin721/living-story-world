@@ -79,6 +79,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const onNarrowScreen = () =>
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      ({
+        matches: query.includes("max-width: 1100px"),
+        addEventListener() {},
+        removeEventListener() {},
+      }) as unknown as MediaQueryList,
+  );
+
 it("can try again when the app does not answer at first", async () => {
   vi.mocked(api.listWorlds).mockRejectedValueOnce(new Error("Not answering"));
   render(<App />);
@@ -512,6 +522,20 @@ describe("writing", () => {
       "chapter-0002.md",
       expect.objectContaining({ choice_id: "stay" }),
     );
+  });
+
+  it("ignores the keys of a page that is behind the people", async () => {
+    onNarrowScreen();
+    details.Harbor.chapters = [chapter(1), chapter(2, { choices })];
+    await open("Harbor", 2);
+    click("button", "People");
+    fireEvent.keyDown(document.body, { key: "1" });
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    expect(api.startChapterGeneration).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/worlds/Harbor/2");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "1" });
+    await waitFor(() => expect(FakeStream.all).toHaveLength(1));
   });
 
   it("does not ask about another server at home", async () => {
@@ -1358,14 +1382,7 @@ describe("listening", () => {
   });
 
   it("is out of reach while the people are on top of it", async () => {
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query) =>
-        ({
-          matches: query.includes("max-width: 1100px"),
-          addEventListener() {},
-          removeEventListener() {},
-        }) as unknown as MediaQueryList,
-    );
+    onNarrowScreen();
     await listen();
     const dock = (await player()).closest(".dock");
     expect(dock).not.toHaveAttribute("inert");

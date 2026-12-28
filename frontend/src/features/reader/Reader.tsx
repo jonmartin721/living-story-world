@@ -193,8 +193,9 @@ export function Reader({
     const press = (event: KeyboardEvent) => {
       if (!isForPage(event)) return;
       // With Shift they select text.
-      if (event.key === "ArrowLeft" && !event.shiftKey) open(before);
-      if (event.key === "ArrowRight" && !event.shiftKey) open(after);
+      const turns = !covered && !event.shiftKey;
+      if (event.key === "ArrowLeft" && turns) open(before);
+      if (event.key === "ArrowRight" && turns) open(after);
       if (event.key === "Escape" && people) {
         // The same key would close the question that may come next.
         event.preventDefault();
