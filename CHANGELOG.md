@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.2.0] - 2026-12-27
+## [3.2.0] - 2026-12-28
 
 ### Added
 - Correct what the story remembers. In **People** you can change or delete a person or a place, join two entries for the same person, and rewrite the summary of a chapter. The next chapters are written with your corrections, and they stay when you rewrite a chapter or go back to a version
