@@ -98,6 +98,10 @@ def model_server(request, pages):
                 chunk = f"data: {json.dumps({'id': 'local', 'choices': [{'index': 0, **empty}]})}\n\n"
                 self.stream([lines.get(self.path, chunk)] * 40)
                 return
+            if body["model"] == "thinks-at-once":
+                delta = {"index": 0, "delta": {"reasoning": "Private reasoning " * 2}, "finish_reason": "stop"}
+                self.stream([f"data: {json.dumps({'id': 'local', 'choices': [delta]})}\n\n"])
+                return
             if body["model"] == "says-nothing":
                 self.stream([f"data: {json.dumps({'id': 'local', 'choices': []})}\n\n"] * 40)
                 return
@@ -409,7 +413,7 @@ def test_a_model_that_never_stops_thinking_is_stopped(model_server, monkeypatch,
     for module in ("text", "local"):
         monkeypatch.setattr(f"living_storyworld.providers.{module}.LONGEST_REASONING", 20)
     seen = []
-    for model in (None, "thinks-forever", *(["thinks-aside", "says-nothing"] if server is LocalProvider else [])):
+    for model in (None, "thinks-forever", *(["thinks-aside", "thinks-at-once", "says-nothing"] if server is LocalProvider else [])):
         with pytest.raises(LivingStoryworldError, match="did not stop writing"):
             server(base_url=model_server[0]).generate(STORY, model=model, on_text=seen.append)
     assert not "".join(seen)

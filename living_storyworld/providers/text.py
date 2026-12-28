@@ -197,16 +197,14 @@ class OpenAICompatibleProvider(TextProvider):
             for chunk in chunks:
                 # Some servers send empty pieces for as long as the model thinks.
                 received += 1
+                for choice in chunk.choices[:1]:
+                    finish_reason = choice.finish_reason or finish_reason
+                    reply += choice.delta.content or ""
+                    # Servers send the reasoning in a field of its own, which has two names, or as part of the reply.
+                    fields = ("content", "reasoning_content", "reasoning")
+                    received += sum(len(getattr(choice.delta, name, None) or "") for name in fields)
                 if received > LONGEST_REASONING:
                     raise endless_reply()
-                if not chunk.choices:
-                    continue
-                choice = chunk.choices[0]
-                finish_reason = choice.finish_reason or finish_reason
-                reply += choice.delta.content or ""
-                # Servers send the reasoning in a field of its own, which has two names, or as part of the reply.
-                fields = ("content", "reasoning_content", "reasoning")
-                received += sum(len(getattr(choice.delta, name, None) or "") for name in fields)
                 on_text(without_reasoning(reply))
         return reply, finish_reason, None
 
