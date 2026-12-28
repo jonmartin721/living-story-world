@@ -18,6 +18,8 @@ RECENT_SUMMARIES = 3
 MAX_PASSAGES = 5
 # In characters, for the previous chapter
 SHORTEST_RECAP = 400
+# In characters. More without a space is a text in a language that has none.
+LONGEST_WORD = 40
 TITLES = set(
     "the a an mr mrs ms miss dr sir lady lord dame old young little big king queen prince princess captain "
     "professor father mother brother sister uncle aunt master madam saint".split()
@@ -40,13 +42,13 @@ def _is_part_of(short: str, full: str) -> bool:
     return bool(words) and words < set(_words(full)) and words <= set(_words(own))
 
 
-def same_name(one: str, other: str) -> bool:
-    """Whether two names are the same apart from capitals, articles and the order of the words."""
 def may_be(one: str, other: str) -> bool:
     """Whether one of the names only leaves out a surname or title of the other."""
     return _is_part_of(one, other) or _is_part_of(other, one)
 
 
+def same_name(one: str, other: str) -> bool:
+    """Whether two names are the same apart from capitals, articles and the order of the words."""
     words = set(_words(one)), set(_words(other))
     if any(words):
         return words[0] == words[1]
@@ -285,7 +287,10 @@ def _described(entry: Character | Location, limit: int) -> str:
 
 def _shortened(text: str, limit: int) -> str:
     """One long description must not leave the others without a place."""
-    return text if len(text) <= limit else f"{text[:limit].rsplit(' ', 1)[0]}..."
+    if len(text) <= limit:
+        return text
+    start, _, word = text[:limit].rpartition(" ")
+    return f"{start if len(word) < LONGEST_WORD else text[:limit]}..."
 
 
 def _that_fit(lines: list[str], limit: int) -> list[str]:
@@ -373,29 +378,31 @@ def without_number(heading: str) -> str:
 
 
 def _ending(text: str, limit: int) -> str:
-    """The text, or as many of its last paragraphs as fit."""
+    """The text, or as much of its end as fits. Nothing if that would say less than a summary."""
     if len(text) <= limit:
         return text
-    kept = _within(reversed(re.split(r"\n+", text)), limit)
-    return "\n\n".join(["[...]", *reversed(kept)]) if kept else ""
+    return f"[...]\n\n{_last_part(text, limit)}" if limit >= SHORTEST_RECAP else ""
 
 
 def without_middle(text: str, limit: int) -> str:
-    """The text, or as many of its first and last paragraphs as fit. A last one that is too long is cut."""
+    """The text, or its first paragraphs and as much of its end as fits."""
     if len(text) <= limit:
         return text
-    paragraphs, ending = re.split(r"\n+", text), limit - limit // 3
-    start = _within(paragraphs, limit // 3)
-    end = _within(reversed(paragraphs[len(start) :]), ending) or [text[-ending:].partition(" ")[2] or text[-ending:]]
-    return "\n\n".join([*start, "[...]", *reversed(end)])
-
-
-def _within(texts, limit: int) -> list[str]:
-    """The first texts that fit in limit characters together, with the empty lines between them."""
-    kept = []
-    for text in texts:
-        limit -= len(text) + 2
-        if limit < 0:
+    start, room = [], limit // 3
+    for paragraph in re.split(r"\n+", text):
+        room -= len(paragraph) + 2
+        if room < 0:
             break
-        kept.append(text)
-    return kept
+        start.append(paragraph)
+    return "\n\n".join([*start, "[...]", _last_part(text, limit - limit // 3)])
+
+
+def _last_part(text: str, limit: int) -> str:
+    """The end of a text, from the start of a paragraph or at least of a word."""
+    part = text[len(text) - limit :]
+    # The last paragraphs can be a single line, or no more than the sign for another scene.
+    for gap, most in (("\n", limit // 2), (" ", LONGEST_WORD)):
+        cut_off, _, rest = part.partition(gap)
+        if len(cut_off) < most:
+            return rest.strip()
+    return part

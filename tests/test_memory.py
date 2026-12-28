@@ -6,7 +6,7 @@ import pytest
 
 from living_storyworld import generator
 from living_storyworld.generator import write_chapter
-from living_storyworld.memory import remember, story_so_far, with_looks
+from living_storyworld.memory import remember, story_so_far, with_looks, without_middle
 from living_storyworld.models import Chapter, ChapterNotes, Character, Choice, WorldConfig, WorldState
 from living_storyworld.providers.local import LocalProvider
 from living_storyworld.providers.text import TextGenerationResult
@@ -102,6 +102,34 @@ def test_passages_come_from_earlier_chapters_when_there_is_room(story, tmp_path)
 def test_a_story_too_long_for_its_titles_still_fits(story, tmp_path):
     state = story(*((FILLER, "Short.") for _ in range(100)))
     assert len(story_so_far(state, tmp_path, "", 600)) < 800
+
+
+def test_a_summary_without_spaces_is_not_cut_down_to_its_title(story, tmp_path):
+    summary = "\u8239\u957f\u5728\u7801\u5934\u7b49\u7740\u3002" * 100
+    text = story_so_far(story((summary, "The sailor saw a boat. " * 400)), tmp_path, "", 0)
+    assert summary[:300] in text and summary not in text
+
+
+@pytest.mark.parametrize(
+    "text, ending",
+    [
+        ("Rain fell. " * 100 + "She rowed.", "fell. Rain fell. She rowed."),
+        ("Rain fell. " * 100 + "\u96e8\u304c\u964d\u3063\u305f\u3002" * 100 + " Rain.", "\u96e8\u304c\u964d\u3063\u305f\u3002 Rain."),
+        ("Rain fell. " * 100 + "\n\n***", "fell. Rain fell. \n\n***"),
+        ("Rain fell. " * 100 + "\n\nEnd.", "fell. Rain fell. \n\nEnd."),
+    ],
+)
+def test_the_ending_of_a_long_paragraph_is_kept(text, ending):
+    cut = without_middle(text, 300)
+    assert cut.startswith("[...]\n\n") and cut.endswith(ending)
+    assert 150 < len(cut) <= 300
+    assert len(without_middle(text, 0)) < 10
+
+
+def test_the_previous_chapter_is_more_than_the_sign_after_it(story, tmp_path):
+    state = story(("Long.", "Rain fell. " * 400 + "\n\n***"))
+    ending = story_so_far(state, tmp_path, "", 2_000).partition("## How the previous chapter ended\n")[2]
+    assert ending.endswith("Rain fell. \n\n***\n\n") and 900 < len(ending) < 1100
 
 
 class TestRemember:

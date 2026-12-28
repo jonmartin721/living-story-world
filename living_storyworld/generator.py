@@ -47,7 +47,9 @@ CHARACTERS_PER_TOKEN = 3.6
 # Models take about a token for each of these, and about half of one for a letter of the other alphabets.
 WHOLE_TOKENS = re.compile(f"[{UNSPACED}\uac00-\ud7a3]")
 HALF_TOKENS = re.compile("[\u0370-\u0dff]")
-PLAN_CHARACTERS = 2000
+PLAN_TOKENS = 550
+# Without room for this many, there is no point in asking for a chapter.
+SHORTEST_REPLY_TOKENS = 500
 NOTES_TOKENS = 1200
 # Room for the people and places in the notes, however long the chapter is.
 KNOWN_CHARACTERS = 1500
@@ -199,6 +201,15 @@ def _characters(tokens: float, like: str) -> int:
     return max(0, int(tokens * (len(like) / _tokens(like) if like else CHARACTERS_PER_TOKEN)))
 
 
+def _fitting(cut: Callable[[int], str], size: int, tokens: float) -> str:
+    """cut(size), or less of it if it takes more than tokens. Parts of a text can take more of them than the rest."""
+    text = cut(size)
+    while size and (taken := _tokens(text)) > tokens:
+        size = int(size * min(0.9, max(0, tokens) / taken))
+        text = cut(size)
+    return text
+
+
 def _reasoning_tokens(settings: UserSettings, context: int) -> int:
     local = settings.text_provider in {"local", "ollama"}
     return context // 4 if local and settings.local_reasoning_effort != "none" else 0
@@ -229,26 +240,32 @@ def write_chapter(
     ask_writer = partial(ask, temperature=WRITING_TEMPERATURE, cfg=cfg, settings=settings, provider=provider)
     context = provider.context_for(resolve_text_model(cfg, settings))
     words = expected_words(chapter_length, revision)
-    # Without the story so far, which is made to fit in the rest.
-    needed = _prompt_tokens(prompt(""))
-    if needed > context:
+    # Without the story so far and the plan, which are made to fit in the rest.
+    needed = _prompt_tokens(prompt("", plan="-"))
+    if needed + SHORTEST_REPLY_TOKENS > context:
         raise LivingStoryworldError(
-            f"This needs a context size of more than {needed:,.0f} tokens, and the model runs with {context:,}",
+            f"This needs a context size of more than {needed + SHORTEST_REPLY_TOKENS:,.0f} tokens, and the model runs "
+            f"with {context:,}",
             help_text="Shorten the world's lore, notes and instructions, or give the model more context",
         )
     # Prose takes about 1.4 tokens per word, and models often write more than they are asked to.
     reply = min(int(words * 2.5), context // 2)
     chapters_dir = base_dir / "chapters"
     previous = prose(chapters_dir, state.chapters[-1]) if state.chapters else ""
-    room = _characters(context - needed - reply - _reasoning_tokens(settings, context), like=previous)
-    budget = max(0, room - PLAN_CHARACTERS)
-    story = story_so_far(state, chapters_dir, "\n".join(filter(None, wanted)), budget)
+    room = context - needed - reply - _reasoning_tokens(settings, context) - PLAN_TOKENS
+    tell = partial(story_so_far, state, chapters_dir, "\n".join(filter(None, wanted)))
+    story = _fitting(tell, _characters(room, like=previous), room)
+    # Even without room, the story so far has a few lines about the previous chapter.
+    room = context - SHORTEST_REPLY_TOKENS - _prompt_tokens(prompt(story, plan="-"))
+    if room < 0:
+        story, room = "", context - SHORTEST_REPLY_TOKENS - needed
     plan = ""
     if not revision:
         # The plan is not shown, but writing it can be stopped.
         unseen = _up_to(LONGEST_REPLY, on_text and (lambda _: on_text("")))
         planning = plan_messages(cfg, state, story, focus, settings.global_instructions)
-        plan = ask_writer(planning, on_text=unseen).content[:PLAN_CHARACTERS]
+        whole = ask_writer(planning, on_text=unseen).content
+        plan = _fitting(lambda size: whole[:size], len(whole), min(PLAN_TOKENS, room))
         unseen("")  # The chapter is not asked for once the reader has stopped it.
 
     written = ""
@@ -306,16 +323,17 @@ def _notes_request(
     # They can be in another alphabet than the chapter, which gets most of a small context.
     least = min(KNOWN_CHARACTERS, _characters(room / 4, like=people + places))
     people, places = known(least)
-    fits = _characters(room - _tokens(people + places), like=markdown)
-    if fits < min(len(markdown), SHORTEST_PART):
+    left = room - _tokens(people + places)
+    chapter = _fitting(partial(without_middle, markdown), _characters(left, like=markdown), left)
+    if len(chapter) < min(len(markdown), SHORTEST_PART):
         raise LivingStoryworldError(
             f"The model's context size of {context:,} tokens is too small to read the chapter again",
             help_text=f"Give it {USUAL_CONTEXT_TOKENS:,} or more",
         )
-    chapter = without_middle(markdown, fits)
-    left = _characters(room - _reasoning_tokens(settings, context) - _tokens(chapter), like=people + places)
-    if left > least:
-        people, places = known(left)
+    room -= _tokens(chapter) + _reasoning_tokens(settings, context)
+    more = known(max(least, _characters(room, like=people + places)))
+    if _tokens("".join(more)) <= room:
+        people, places = more
     return notes_messages(cfg, chapter, people, places)
 
 
@@ -439,6 +457,7 @@ def persist_generated_chapter(
 ) -> Chapter:
     entity_context = state.entities()
     remember(state, notes, chapter_number)
+    bring_back(state, entity_context, chapter_number)
 
     chapters_dir = base_dir / "chapters"
     # Every chapter and version has a name of its own, which tells them apart on a page that is out of date.
@@ -457,7 +476,6 @@ def persist_generated_chapter(
         summary=notes.summary,
         image_prompt=notes.image_prompt,
         characters_in_scene=[entry["name"] for entry in notes.characters],
-    bring_back(state, entity_context, chapter_number)
         choices=list(notes.choices),
         text_model_used=draft.text_model_used,
         entity_context=entity_context,

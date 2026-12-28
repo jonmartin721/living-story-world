@@ -310,6 +310,34 @@ class TestWriteChapter:
             write_chapter(tmp_path, full, state, focus="The gate. " * 1000)
         assert len(model.requests) == 2
 
+    @pytest.mark.parametrize("context", [2048, 4096, 8192])
+    @pytest.mark.parametrize("dense", ["lore", "summary", "plan", "ending", "people"])
+    def test_the_request_fits_with_parts_in_another_alphabet(self, model, tmp_path, monkeypatch, context, dense):
+        rain, storm = "Rain fell all day. ", "\u96e8\u304c\u964d\u3063\u3066\u3044\u305f\u3002"
+        part = {name: (storm if name == dense else rain) for name in ("lore", "summary", "plan", "ending", "people")}
+        (tmp_path / "chapters").mkdir()
+        text = "\n\n".join(["# One", *[rain * 5] * 60, *[part["ending"] * 5] * 60])
+        (tmp_path / "chapters" / "1.md").write_text(text, encoding="utf-8")
+        one = Chapter(number=1, title="One", filename="1.md", summary=part["summary"] * 100)
+        people = {str(n): Character(id=str(n), name=f"Bryn{n}", description=part["people"] * 9, last_seen=1) for n in range(90)}
+        model.context_for.return_value = context
+        model.replies = ["# Two\n\nBryn rows out."]
+        written = TextGenerationResult("# Two\n\nBryn rows out.", "local", "story-model", 0.0)
+        planned = TextGenerationResult(part["plan"] * 300, "local", "story-model", 0.0)
+        requests = []
+
+        def generate(messages, *args, **kwargs):
+            requests.append(messages)
+            return planned if PLANNER in messages[0]["content"] else written
+
+        monkeypatch.setattr(model, "generate", generate)
+        state = WorldState(next_chapter=2, chapters=[one], characters=people)
+        write_chapter(tmp_path, world(memory=part["lore"] * 10), state)
+        assert len(requests) == 2
+        for messages in requests:
+            assert generator._prompt_tokens(messages) + generator.SHORTEST_REPLY_TOKENS <= context
+        assert part["plan"] * 5 in requests[1][1]["content"]
+
     def test_the_context_size_is_the_one_of_the_worlds_own_model(self, model):
         model.settings.default_text_model = "everyday-model"
         model.replies = ["# One\n\nRain."]
@@ -374,6 +402,25 @@ class TestTakeNotes:
         assert generator._prompt_tokens(asked) + generator.NOTES_TOKENS <= context
         text = asked[1]["content"].partition("## Chapter\n")[2].partition("\n\n## ")[0]
         assert len(text) > 180 and text.endswith(paragraphs[-1][-40:])
+
+    @pytest.mark.parametrize(
+        "context, beginning, ending",
+        [
+            (4096, "Sea. " * 4800, "\u4e00\u9635\u6d77\u98ce\u5439\u6765\u3002" * 700),
+            (8192, "A storm. " * 3000, "\u6d77\u6d6a\u62cd\u6253\u7740\u8239\u8237\u3002" * 1100),
+            (8192, "\u6d77\u6d6a\u62cd\u6253\u7740\u8239\u8237\u3002" * 1100, "A storm. " * 3000),
+        ],
+    )
+    @pytest.mark.parametrize("name", ["Bryn", "\u6d77\u6597\u6625\u4e00"])
+    def test_the_request_fits_when_the_ending_is_in_another_alphabet(self, model, context, beginning, ending, name):
+        model.context_for.return_value = context
+        model.replies = [json.dumps(NOTES)]
+        named = [*[f"Olin{number}" for number in range(90)], *[f"{name}{number}" for number in range(90)]]
+        everyone = {key: Character(id=key, name=key, looks="tall", last_seen=90 - number) for number, key in enumerate(named)}
+        take_notes(world(enable_choices=True), WorldState(characters=everyone), f"# Sea\n\n{beginning}{ending}")
+        asked = model.requests[-1]["messages"]
+        assert generator._prompt_tokens(asked) + generator.NOTES_TOKENS <= context
+        assert ending[-200:].strip() in asked[1]["content"]
 
     def test_no_notes_are_made_up_when_the_chapter_does_not_fit(self, model):
         model.context_for.return_value = 1900
