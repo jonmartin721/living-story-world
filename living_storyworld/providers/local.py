@@ -178,6 +178,14 @@ class LocalProvider(OpenAICompatibleProvider):
         reply = requests.get(root, timeout=self.check_timeout, allow_redirects=False)
         return "Ollama is running" in reply.text
 
+    def _is_listed_as_remote(self, model: str) -> bool:
+        try:
+            return model in self._read_remote()
+        except requests.RequestException as exc:
+            if _gave_no_answer(exc) and self._is_ollama():
+                raise
+            return False
+
     def _in_the_cloud(self, model: str) -> bool:
         """Whether Ollama passes the model's requests on to its own servers. A copy can have any name."""
         if _named_as_cloud(model):
@@ -187,9 +195,7 @@ class LocalProvider(OpenAICompatibleProvider):
                 details = self._ask_ollama(model)
                 self._remote[model] = bool(details.get("remote_host")) or (
                     # Without an answer about the model, the list has to do.
-                    not {"details", "model_info"} & details.keys()
-                    and self._is_ollama()
-                    and model in self._read_remote()
+                    not (details.get("details") or details.get("model_info")) and self._is_listed_as_remote(model)
                 )
             return self._remote[model]
         except requests.ConnectionError as exc:

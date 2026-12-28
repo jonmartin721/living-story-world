@@ -386,7 +386,7 @@ def test_nothing_is_sent_while_ollama_does_not_say_where_a_model_runs(model_serv
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
-@pytest.mark.parametrize("answer", [404, {"error": "unknown"}, "not an object"])
+@pytest.mark.parametrize("answer", [404, {"error": "unknown"}, {"details": {}}, "not an object"])
 @pytest.mark.parametrize("model", ["my-writer", "my-writer:latest"])
 def test_the_list_of_ollama_counts_when_it_does_not_know_a_model(model_server, pages, server, answer, model):
     url, requests = model_server
@@ -406,6 +406,13 @@ def test_other_servers_may_fail_on_a_path_only_ollama_has(model_server, pages):
     url, _ = model_server
     pages["/api/show"] = 500
     assert LocalProvider(base_url=url).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
+
+
+def test_a_server_that_knows_no_path_of_ollama_is_not_asked_for_its_first_page(model_server, pages):
+    url, requests = model_server
+    pages["/api/show"] = pages["/api/tags"] = 404
+    assert LocalProvider(base_url=url).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
+    assert "/" not in [path for path, _ in requests]
 
 
 @pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
