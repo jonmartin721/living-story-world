@@ -6,6 +6,7 @@ places as they were stored at the time. keep_corrections puts the corrections si
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Iterable, Iterator, Literal, Optional, Union
 
 from .memory import find_entry, may_be, new_id, same_name
@@ -113,12 +114,13 @@ def keep_corrections(earlier: WorldState, now: WorldState, chapter: int) -> None
 def bring_back(state: WorldState, before: dict, chapter: int) -> None:
     """Give people and places who are new in this chapter the corrections from when they were set aside.
 
-    before has everyone and everything from before the chapter.
+    before has everyone and everything from before the chapter. Somebody new with only a part of the
+    same name, such as another Tomas, is not taken for them.
     """
     for kind in ("characters", "locations"):
         entries, absent_kind = getattr(state, kind), f"absent_{kind}"
         absent = getattr(state, absent_kind)
-        back = _keep(entries, absent, chapter, set(before[kind]), partial=kind == "characters")
+        back = _keep(entries, absent, chapter, set(before[kind]), partial=False)
         setattr(state, absent_kind, {key: entry for key, entry in absent.items() if id(entry) not in back})
 
 
@@ -199,19 +201,20 @@ def _match(stored: dict[str, str], latest: Entries, partial: bool) -> dict[str, 
     now = {key: _now(key, name, latest) for key, name in stored.items()}
     if partial:
         similar = {key: _now(key, stored[key], latest, partial=True) for key, entry in now.items() if entry is None}
-        found = {key: (id(entry), _known_as(entry, stored[key])) for key, entry in (now | similar).items() if entry}
+        found = {key: _known_as(entry, stored[key]) for key, entry in (now | similar).items() if entry}
         # Tomas can be Tomas Green or Captain Tomas, but not both.
-        taken = list(found.values())
-        now.update({key: entry for key, entry in similar.items() if entry and taken.count(found[key]) == 1})
+        taken = Counter(known for names in found.values() for known in names)
+        now.update({key: entry for key, entry in similar.items() if entry and all(taken[name] == 1 for name in found[key])})
     return now
 
 
-def _known_as(entry: Entry, name: str) -> Optional[str]:
-    """Which of the names of someone who was joined from two people a stored one is. A version can have both."""
+def _known_as(entry: Entry, name: str) -> set[tuple[int, str]]:
+    """Whose name a stored one can be. Someone who was joined from two people can be in a version as both of them."""
     if not entry.joined:
-        return None
+        return {(id(entry), "")}
     names = (entry.name, *entry.other_names)
-    return next((known for test in (same_name, may_be) for known in names if test(known, name)), None)
+    same = {(id(entry), known) for known in names if same_name(known, name)}
+    return same or {(id(entry), known) for known in names if may_be(known, name)}
 
 
 def _now(key: str, name: str, latest: Entries, *, partial: bool = False) -> Optional[Entry]:

@@ -282,6 +282,19 @@ class TestForget:
         use_version(state, 1)
         assert names(state) == [] and state.chapters[0].characters_in_scene == []
 
+    @pytest.mark.parametrize("key, into", [("mary", "jane"), ("jane", "mary")])
+    def test_someone_who_could_be_both_halves_of_a_join_stays(self, key, into):
+        others = after(1, person("Mary Jane"), person("Mary Green"))
+        state = story(person("Mary"), person("Jane"), chapters=[chapter(1, "Mary", "Jane", versions=[others])])
+        join(state, "characters", key, into)
+        earlier = WorldState.from_dict(others.after)
+        keep_corrections(earlier, state, 1)
+        assert names(earlier) == ["Mary Jane", "Mary Green"]
+        forget(state, "characters", into)
+        (version,) = state.chapters[0].other_versions
+        assert names(WorldState.from_dict(version.after)) == ["Mary Jane", "Mary Green"]
+        assert version.chapter.characters_in_scene == ["Mary Jane", "Mary Green"]
+
     def test_two_people_are_not_both_taken_for_one_half_of_a_join(self):
         two = after(1, person("Tomas Green"), person("Captain Tomas"))
         state = story(person("Tomas"), person("Lea"), chapters=[chapter(1, "Tomas", "Lea", versions=[two])])

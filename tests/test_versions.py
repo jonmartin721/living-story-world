@@ -328,6 +328,22 @@ class TestVersions:
         assert corrected() == both
 
     @pytest.mark.asyncio
+    async def test_someone_new_does_not_get_the_corrections_of_a_namesake(self, client, stored_world):
+        slug = stored_world[0].slug
+        world = f"/api/worlds/{slug}"
+        await write(slug, "Tomas waits.", notes("Tomas"))
+        client.put(f"{world}/characters/tomas", json={"name": "Anton", "description": "A baker"})
+        await write(slug, "Two wait.", notes("Captain Tomas", "Tomas Green"), rewrite=1)
+        await write(slug, "A pilot arrives.", notes("Tomas Black"), own_choice="Wait")
+        pilot = load_world(slug)[1].characters["tomas-black"]
+        assert (pilot.name, pilot.description, pilot.other_names) == ("Tomas Black", None, [])
+        client.delete(f"{world}/characters/tomas-black")
+        client.delete(f"{world}/chapters/2")
+        client.put(f"{world}/chapters/1/version", json={"version": 1})
+        (anton,) = load_world(slug)[1].characters.values()
+        assert (anton.name, anton.description) == ("Anton", "A baker")
+
+    @pytest.mark.asyncio
     async def test_corrections_are_gone_with_the_last_chapter_they_were_about(self, client, stored_world):
         slug = stored_world[0].slug
         chapters = f"/api/worlds/{slug}/chapters"
