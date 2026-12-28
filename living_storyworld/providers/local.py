@@ -107,7 +107,7 @@ def _gave_no_answer(error: requests.RequestException) -> bool:
     """Whether a server may know more than it said. One that does not know a path says so."""
     if isinstance(error, requests.HTTPError):
         return error.response.status_code >= 500
-    return not isinstance(error, requests.JSONDecodeError)
+    return not isinstance(error, requests.exceptions.InvalidJSONError)
 
 
 class LocalProvider(OpenAICompatibleProvider):
@@ -168,21 +168,26 @@ class LocalProvider(OpenAICompatibleProvider):
                 self._details[model] = self._read("/api/show", json={"model": model})
             except requests.RequestException as exc:
                 logger.debug("%s does not say more about %s: %s", self.base_url, model, exc)
-                if _gave_no_answer(exc) and self._is_ollama():
+                if _gave_no_answer(exc) and self._may_be_ollama(exc):
                     raise
                 self._details[model] = {}
         return self._details[model]
 
-    def _is_ollama(self) -> bool:
+    def _may_be_ollama(self, error: requests.RequestException) -> bool:
+        """Whether Ollama can be the server that gave this error instead of saying where a model runs."""
         root = self.base_url.removesuffix("/v1")
-        reply = requests.get(root, timeout=self.check_timeout, allow_redirects=False)
-        return "Ollama is running" in reply.text
+        try:
+            return "Ollama is running" in requests.get(root, timeout=self.check_timeout, allow_redirects=False).text
+        except requests.RequestException:
+            # Its first page is slow or broken too. A server that knows no such path is another one.
+            return _gave_no_answer(error)
 
-    def _is_listed_as_remote(self, model: str) -> bool:
+    def _is_listed_as_remote(self, model: str, known: bool) -> bool:
+        """known is whether the server has said something about the model. If not, it has to have a list."""
         try:
             return model in self._read_remote()
         except requests.RequestException as exc:
-            if _gave_no_answer(exc) and self._is_ollama():
+            if not known and self._may_be_ollama(exc):
                 raise
             return False
 
@@ -193,10 +198,8 @@ class LocalProvider(OpenAICompatibleProvider):
         try:
             if model not in self._remote:
                 details = self._ask_ollama(model)
-                self._remote[model] = bool(details.get("remote_host")) or (
-                    # Without an answer about the model, the list has to do.
-                    not (details.get("details") or details.get("model_info")) and self._is_listed_as_remote(model)
-                )
+                known = bool(details.get("details") or details.get("model_info"))
+                self._remote[model] = bool(details.get("remote_host")) or self._is_listed_as_remote(model, known)
             return self._remote[model]
         except requests.ConnectionError as exc:
             raise self.explain(exc) from exc
@@ -242,8 +245,10 @@ class LocalProvider(OpenAICompatibleProvider):
 
     def _read_remote(self) -> set[str]:
         """The models that Ollama lists as running on its own servers. They can be asked for without the usual tag."""
-        listed = _dicts(self._read("/api/tags").get("models"))
-        names = [str(entry.get("name")) for entry in listed if entry.get("remote_host")]
+        listed = self._read("/api/tags").get("models")
+        if not isinstance(listed, list):
+            raise requests.exceptions.InvalidJSONError("There is no list of models")
+        names = [str(entry.get("name")) for entry in _dicts(listed) if entry.get("remote_host")]
         return {*names, *(name.removesuffix(":latest") for name in names)}
 
     def _server(self, name: str, models: list[LocalModel]) -> LocalServer:
@@ -357,7 +362,7 @@ class OllamaProvider(LocalProvider):
     provider_id = "ollama"
     provider_name = "Ollama"
 
-    def _is_ollama(self):
+    def _may_be_ollama(self, error):
         return True
 
     def read_server(self):

@@ -2,6 +2,7 @@ import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -102,12 +103,12 @@ def model_server(request, pages):
                 delta = {"index": 0, "delta": {"reasoning": "Private reasoning " * 2}, "finish_reason": "stop"}
                 self.stream([f"data: {json.dumps({'id': 'local', 'choices': [delta]})}\n\n"])
                 return
-            if body["model"] == "says-nothing":
             if body["model"] == "counts-at-the-end":
                 piece = {"index": 0, "delta": {"content": "A story."}, "finish_reason": "stop"}
                 lines = [{"choices": [piece]}, {"choices": None, "usage": None}, {"usage": None}]
                 self.stream([*(f"data: {json.dumps({'id': 'local', **line})}\n\n" for line in lines), "data: [DONE]\n\n"])
                 return
+            if body["model"] == "says-nothing":
                 self.stream([f"data: {json.dumps({'id': 'local', 'choices': []})}\n\n"] * 40)
                 return
             if body["model"] == "thinks-aside":
@@ -402,9 +403,24 @@ def test_the_list_of_ollama_counts_when_it_does_not_know_a_model(model_server, p
     assert not [path for path, _ in requests if "chat" in path]
     del listed["remote_host"]
     assert server(base_url=url).generate(STORY, model=model).content == "# The Lantern\nA story."
+    asked = len([path for path, _ in requests if "chat" in path])
+    for no_list in (503, 404, 403, "not an object", {"error": "unknown"}, {"models": None}):
+        pages["/api/tags"] = no_list
+        with pytest.raises(LivingStoryworldError, match="did not say whether"):
+            server(base_url=url).generate(STORY, model=model)
+    assert len([path for path, _ in requests if "chat" in path]) == asked
+
+
+@pytest.mark.parametrize("server", [LocalProvider, OllamaProvider])
+def test_the_list_of_ollama_counts_when_it_says_less_about_a_model(model_server, pages, server):
+    url, requests = model_server
+    pages["/api/show"] = {"details": {"family": "llama"}}
+    pages["/api/tags"] = {"models": [{"name": "my-writer:latest", "remote_host": "https://ollama.com:443"}]}
+    with pytest.raises(LivingStoryworldError, match="runs on Ollama's servers"):
+        server(base_url=url).generate(STORY, model="my-writer")
+    assert not [path for path, _ in requests if "chat" in path]
     pages["/api/tags"] = 503
-    with pytest.raises(LivingStoryworldError, match="did not say whether"):
-        server(base_url=url).generate(STORY, model=model)
+    assert server(base_url=url).generate(STORY, model="my-writer").content == "# The Lantern\nA story."
 
 
 def test_other_servers_may_fail_on_a_path_only_ollama_has(model_server, pages):
@@ -570,14 +586,14 @@ def test_a_server_with_one_model_uses_its_size_for_any_name(model_server, pages)
     assert LocalProvider(base_url=model_server[0]).context_for("name-from-last-week") == 4096
 
 
-@pytest.mark.parametrize("server, asked", [(LocalProvider, ["/v1/models", "/api/show"]), (OllamaProvider, ["/api/tags", "/api/show"])])
+@pytest.mark.parametrize("server, asked", [(LocalProvider, "/v1/models"), (OllamaProvider, "/api/tags")])
 def test_the_server_is_asked_about_itself_once_per_chapter(model_server, pages, server, asked):
     url, requests = model_server
     pages.update(llama_cpp(context_length=16384))
     provider = server(base_url=url)
     provider.context_for("")
     provider.generate(STORY)
-    assert [path for path, _ in requests[:-1]] == asked
+    assert [path for path, _ in requests[:-1]] == [asked, "/api/show", "/api/tags"]
 
 
 def test_the_context_size_is_a_guess_when_the_server_is_off():
