@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from contextlib import suppress
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
@@ -37,7 +36,6 @@ def init_world(
     settings = load_user_settings()
 
     with new_world(title, slug) as slug:
-        dirs = world_dirs(slug, create_new=True)
         cfg = WorldConfig(
             title=title,
             slug=slug,
@@ -52,12 +50,7 @@ def init_world(
             authors_note=authors_note,
             world_instructions=world_instructions,
         )
-        try:
-            save_world(slug, cfg, WorldState(), dirs)
-        except OSError:
-            # Half a world could not be opened, and its name would be taken.
-            shutil.rmtree(dirs["base"], ignore_errors=True)
-            raise
+        save_world(slug, cfg, WorldState(), world_dirs(slug, create_new=True))
     # Only the command line needs it, and the world is there either way.
     with suppress(OSError):
         set_current_world(slug)

@@ -255,6 +255,8 @@ def new_world(title: str, slug: Optional[str] = None) -> Iterator[str]:
         with WorldLock(name):
             yield name
     except OSError:
+        # Half a world could not be opened, and its name would be taken.
+        delete_folder(WORLDS_DIR / name)
         delete_file(WORLDS_DIR / LOCKS / name)
         raise
 

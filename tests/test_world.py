@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -263,10 +264,20 @@ def test_existing_world_cannot_be_overwritten(stored_world):
 
 
 def test_a_world_that_could_not_be_saved_leaves_its_name_free(stored_world):
-    with patch("living_storyworld.world.write_json", side_effect=[None, OSError("disk full")]):
-        with pytest.raises(OSError):
-            init_world("Lake", "Boats")
-    assert init_world("Lake", "Boats") == "lake"
+    mkdir = Path.mkdir
+
+    def full(folder, *args, **options):
+        if folder.name == "scenes":
+            raise OSError("disk full")
+        mkdir(folder, *args, **options)
+
+    for failure in (
+        patch("living_storyworld.world.write_json", side_effect=[None, OSError("disk full")]),
+        patch.object(Path, "mkdir", full),
+    ):
+        with failure, pytest.raises(OSError, match="disk full"):
+            init_world("Lake", "Boats", slug="lake")
+    assert init_world("Lake", "Boats", slug="lake") == "lake"
 
 
 def test_a_counter_that_is_behind_does_not_reuse_a_chapters_number(stored_world):
