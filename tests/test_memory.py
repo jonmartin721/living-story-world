@@ -327,6 +327,13 @@ def test_people_from_older_worlds_still_load():
     old = {"characters": {"bryn": {"id": "bryn", "name": "Bryn", "description": "A lamplighter."}}}
     person = WorldState.from_dict(json.loads(json.dumps(old))).characters["bryn"]
     assert (person.status, person.last_seen) == (None, None)
+def test_the_status_of_people_from_older_worlds_is_what_is_true_now(tmp_path):
+    """They don't say which chapter they were last in."""
+    bryn = Character(id="bryn", name="Bryn", description="A lamplighter.", status="at sea")
+    state = WorldState(characters={bryn.id: bryn}, chapters=[Chapter(number=1, title="One", filename="1.md")])
+    assert "- Bryn: A lamplighter. Now: at sea\n" in story_so_far(state, tmp_path, "", 4_000)
+
+
 
 
 def test_long_chapter_with_single_line_breaks_still_gives_its_ending(story, tmp_path):

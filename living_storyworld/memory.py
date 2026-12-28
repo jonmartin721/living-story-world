@@ -281,7 +281,9 @@ def _people(state: WorldState, limit: int) -> list[str]:
         if person.looks:
             line += f" Looks: {shortened(person.looks, limit // 6)}"
         if person.status:
-            line += f" After chapter {person.last_seen}: {shortened(person.status, limit // 6)}"
+            # People from older worlds don't say when they were seen.
+            when = f"After chapter {person.last_seen}" if person.last_seen else "Now"
+            line += f" {when}: {shortened(person.status, limit // 6)}"
         lines.append(line)
     return _that_fit(lines, limit)
 
